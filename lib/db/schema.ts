@@ -28,14 +28,32 @@ export const budgetAccounts = pgTable("budget_accounts", {
   ownerPolicy(t.userId),
 ]).enableRLS();
 
-export const budgetCategories = pgTable("budget_categories", {
+export const budgetCategoryGroups = pgTable("budget_category_groups", {
   id: uuid("id").defaultRandom().primaryKey(),
   userId: userId(),
   name: text("name").notNull(),
 }, t => [
+  unique("budget_category_groups_user_id_id_key").on(t.userId, t.id),
+  unique("budget_category_groups_user_id_name_key").on(t.userId, t.name),
+  check("budget_category_groups_name_check", sql`length(trim(${t.name})) between 1 and 100`),
+  ownerPolicy(t.userId),
+]).enableRLS();
+
+export const budgetCategories = pgTable("budget_categories", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  userId: userId(),
+  name: text("name").notNull(),
+  groupId: uuid("group_id").notNull(),
+  description: text("description").notNull().default(""),
+  notes: text("notes").notNull().default(""),
+  targetAmount: bigint("target_amount", { mode: "number" }),
+  targetPeriod: text("target_period"),
+}, t => [
   unique("budget_categories_user_id_name_key").on(t.userId, t.name),
   unique("budget_categories_user_id_id_key").on(t.userId, t.id),
+  foreignKey({ name: "budget_category_group_fk", columns: [t.userId, t.groupId], foreignColumns: [budgetCategoryGroups.userId, budgetCategoryGroups.id] }),
   check("budget_categories_name_check", sql`length(trim(${t.name})) between 1 and 100`),
+  check("budget_categories_target_check", sql`(${t.targetAmount} is null and ${t.targetPeriod} is null) or (${t.targetAmount} is not null and ${t.targetPeriod} is not null and ${t.targetAmount} between 0 and 9007199254740991 and ${t.targetPeriod} in ('weekly', 'monthly', 'one-time'))`),
   ownerPolicy(t.userId),
 ]).enableRLS();
 

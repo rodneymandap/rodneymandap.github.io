@@ -1,5 +1,15 @@
 export type Account = { id: string; name: string };
-export type Category = { id: string; name: string };
+export type CategoryGroup = { id: string; name: string };
+export type TargetPeriod = "weekly" | "monthly" | "one-time";
+export type Category = {
+  id: string;
+  name: string;
+  group_id: string;
+  description: string;
+  notes: string;
+  target_amount: number | null;
+  target_period: TargetPeriod | null;
+};
 export type Transaction = {
   id: string;
   account_id: string;

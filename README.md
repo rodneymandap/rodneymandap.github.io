@@ -20,6 +20,14 @@ balances, carry forward; assigning more than recorded income is allowed and
 shown as a negative ready-to-assign balance. The route is not linked from the
 public portfolio.
 
+Categories belong to groups. Existing categories are moved into a General group;
+add groups or move categories by opening their details. Each category can store a
+description, notes, and an optional weekly, monthly, or one-time target. Targets
+are planning references and do not automatically change assignments or transactions.
+Select a category to set its assignment for the selected month. Target progress
+compares its available balance with the target amount; weekly targets are shown
+without converting them to monthly amounts.
+
 Use the theme switch in the tracker header to choose light or dark mode. The
 preference is saved in the current browser and does not change the portfolio.
 
