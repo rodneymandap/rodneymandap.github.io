@@ -24,6 +24,12 @@ export function parseAmount(value: string): number | null {
   return Number.isSafeInteger(amount) ? amount : null;
 }
 
+export function parseBalance(value: string): number | null {
+  const negative = value.startsWith("-");
+  const amount = parseAmount(negative ? value.slice(1) : value);
+  return amount === null ? null : negative && amount !== 0 ? -amount : amount;
+}
+
 export function accountBalance(id: string, transactions: Transaction[]): number {
   return transactions.reduce((sum, tx) => {
     if (tx.kind === "income" && tx.account_id === id) return sum + tx.amount;

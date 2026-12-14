@@ -12,7 +12,10 @@
     "test:coverage": "jest --coverage --watchAll=false",
     "db:generate": "drizzle-kit generate && yarn db:export",
     "db:export": "node --experimental-strip-types scripts/sync-migrations.ts",
-    "db:check": "node --experimental-strip-types scripts/sync-migrations.ts --check"
+    "db:check": "node --experimental-strip-types scripts/sync-migrations.ts --check",
+    "supabase:start": "supabase start --exclude realtime,storage-api,imgproxy,edge-runtime,logflare,vector,supavisor",
+    "supabase:stop": "supabase stop",
+    "budget:local": "node scripts/setup-local-budget.mjs"
   },
   "dependencies": {
     "@material-ui/core": "^4.11.3",
@@ -43,6 +46,7 @@
     "node-mocks-http": "^1.17.2",
     "prettier": "^2.8.6",
     "prettier-plugin-tailwindcss": "^0.2.5",
+    "supabase": "2.119.0",
     "typescript": "5.9.3"
   },
   "packageManager": "yarn@1.22.22+sha512.a6b2f7906b721bba3d67d4aff083df04dad64c399707841b7acf00f6b133b7ac24255f2652fa22ae3534329dc6180534e98d17432037ff6fd140556e2bb3137e"

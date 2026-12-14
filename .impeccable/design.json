@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-11-16T23:10:34.054+08:00",
+  "generatedAt": "2026-12-14T14:03:39Z",
   "title": "Design System: Rodney Jan Mandap Portfolio",
   "extensions": {
     "colorMeta": {
@@ -218,6 +218,13 @@
         "purpose": "Form labels and bold action text."
       }
     },
+    "shadows": [
+      {
+        "name": "notification",
+        "value": "0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1)",
+        "purpose": "Raises transient contact feedback; ordinary surfaces remain flat."
+      }
+    ],
     "motion": [
       {
         "name": "interaction-transition",

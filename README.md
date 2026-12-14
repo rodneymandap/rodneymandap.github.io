@@ -20,6 +20,16 @@ balances, carry forward; assigning more than recorded income is allowed and
 shown as a negative ready-to-assign balance. The route is not linked from the
 public portfolio.
 
+Use the theme switch in the tracker header to choose light or dark mode. The
+preference is saved in the current browser and does not change the portfolio.
+
+In Accounts, reconcile an account by entering its current actual balance. The
+tracker records the difference as a transaction dated today: an increase is
+income ready to assign, while a decrease is an expense in the selected category.
+Existing transactions are not changed; delete the adjustment if it was entered
+in error. Review the updated difference if the tracked balance changes during
+reconciliation.
+
 To configure the existing Supabase and Vercel GitHub integrations:
 
 1. Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` to the
@@ -50,6 +60,38 @@ To configure the existing Supabase and Vercel GitHub integrations:
 
 The tracker requires a network connection. Its data is stored in Supabase, not
 in the browser; configure backups in Supabase as appropriate for your data.
+
+### Local budget development
+
+The local stack uses Docker and the checked-in Supabase migrations; it does not
+connect to the cloud project. Install Node.js 22, Yarn, and a running Docker
+daemon, then run:
+
+```bash
+yarn install
+yarn supabase:start
+yarn budget:local
+yarn dev
+```
+
+Open `http://localhost:3000/budget` and sign in with the local-only account:
+
+- Email: `budget-local@example.test`
+- Password: `local-budget-only`
+
+These are public development credentials; never use them in production or
+expose the local Supabase services publicly. The setup creates an allowlisted
+local account and writes the local public API URL and anon key to
+`.env.development.local`, preserving other entries and refusing to overwrite
+conflicting Supabase values. Restart the dev server after setup. The local
+database persists across restarts; `yarn supabase:stop` stops the services.
+
+The devcontainer includes Docker-in-Docker and forwards ports 3000, 54321
+(Supabase API), and 54323 (Studio). After the container is created, run the
+same commands inside it. The browser must be able to reach its forwarded
+`localhost:54321` port (as with VS Code desktop port forwarding).
+`yarn supabase db reset` destroys local database data and reapplies migrations;
+after a deliberate reset, rerun `yarn budget:local` to restore the local user.
 
 For later schema changes, edit `lib/db/schema.ts` and run `yarn db:generate`.
 review and commit both the Drizzle files and their generated copies in

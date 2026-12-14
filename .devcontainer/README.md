@@ -5,7 +5,8 @@ This directory contains the configuration for GitHub Codespaces and VS Code Remo
 ## What's Included
 
 ### Base Image
-- **Node.js 20** with TypeScript support (using Microsoft's official devcontainer image)
+- **Node.js 22** with TypeScript support (using Microsoft's official devcontainer image)
+- **Docker-in-Docker** for the local Supabase stack
 - Pre-configured for Next.js development
 
 ### VS Code Extensions
@@ -24,6 +25,8 @@ The following extensions are automatically installed:
 ### Ports
 - **Port 3000**: Development server (automatically forwarded and notified)
 - **Port 5000**: Production server (forwarded but no notification)
+- **Port 54321**: Local Supabase API
+- **Port 54323**: Local Supabase Studio
 
 ### Automatic Setup
 When you open this project in a Codespace or VS Code Remote Container:
@@ -37,6 +40,11 @@ When you open this project in a Codespace or VS Code Remote Container:
 yarn dev
 ```
 The development server will be available at `http://localhost:3000`
+
+### Local budget tracker
+
+Run `yarn supabase:start`, then `yarn budget:local`, before `yarn dev`.
+The local-only sign-in and port-forwarding details are in the root README.
 
 ### Building for Production
 ```bash
