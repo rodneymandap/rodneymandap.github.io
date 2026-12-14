@@ -11,11 +11,68 @@ This is a [Next.js](https://nextjs.org/) project bootstrapped with [`create-next
 - 🎨 **Modern UI** - Responsive design with Tailwind CSS
 - ✨ **Toast Notifications** - User-friendly success/error feedback
 
+## Private budget tracker
+
+The `/budget` route supports PHP savings accounts, manual income, expenses and
+transfers, monthly category assignments, rollover, and overspending warnings.
+Opening balances are recorded as income. Category balances, including negative
+balances, carry forward; assigning more than recorded income is allowed and
+shown as a negative ready-to-assign balance. The route is not linked from the
+public portfolio.
+
+To configure the existing Supabase and Vercel GitHub integrations:
+
+1. Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` to the
+   project's URL and publishable/anon key in `.env.local` and in the deployment
+   environment. Never put a service-role key in a `NEXT_PUBLIC_` variable.
+2. In Vercel, configure those two variables for the production environment.
+   Keep the existing contact form environment variables intact. Redeploy after
+   changing Vercel environment variables.
+3. In the Supabase GitHub integration, set the working directory to `.` and
+   enable **Deploy to production** for the production branch. Once the changes
+   are merged, Supabase applies `supabase/migrations/` automatically and Vercel
+   deploys the application. Check the Supabase deployment logs before using the
+   tracker; the two integrations run independently and may finish at different
+   times.
+4. After the migration succeeds, create or identify your password-enabled
+   Supabase Auth user. In the SQL editor, add that user's UUID to the private
+   allowlist:
+
+   ```sql
+   insert into public.budget_owners (user_id) values ('YOUR-AUTH-USER-UUID');
+   ```
+
+5. Open `/budget` and sign in with that user's email and password. Only
+   explicitly allowlisted users can access their own budget data; signing in
+   alone does not grant access. Protect access to the Supabase dashboard and
+   SQL editor, and disable public signups if they are not needed by your other
+   applications.
+
+The tracker requires a network connection. Its data is stored in Supabase, not
+in the browser; configure backups in Supabase as appropriate for your data.
+
+For later schema changes, edit `lib/db/schema.ts` and run `yarn db:generate`.
+review and commit both the Drizzle files and their generated copies in
+`supabase/migrations/`. CI checks for schema drift and verifies the copies match.
+Use `yarn db:export` after generating a custom Drizzle SQL migration. Never edit
+an exported migration; add another migration instead.
+
+Supabase owns the migration history. Do not run `drizzle-kit migrate` or
+`drizzle-kit push` on this database, as that would create a second migration
+history. The initial migration includes the manually maintained
+`is_budget_owner()` function and grants, which are not represented by Drizzle's
+schema model. Use custom Drizzle migrations for future changes to them.
+
+Vercel and Supabase deploy independently, so a failed or slower database
+deployment does not stop Vercel. Use backward-compatible migrations and review
+both deployment statuses. Configure the repository's CI and Supabase checks as
+required branch checks to prevent merging unverified changes.
+
 ## Getting Started
 
 ### Prerequisites
 
-- Node.js 14+ or Yarn
+- Node.js 22.6+ and Yarn
 - A [Resend](https://resend.com) API key for email functionality
 
 ### Installation
