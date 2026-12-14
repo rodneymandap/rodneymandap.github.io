@@ -1,0 +1,238 @@
+.page {
+  min-height: 100vh;
+  background: #f7f8f5;
+  color: #1d302c;
+  font-family: Inter, system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.page button,
+.page input,
+.page select {
+  font: inherit;
+}
+.page button {
+  border: 1px solid #bfcac3;
+  border-radius: 0.55rem;
+  padding: 0.55rem 0.85rem;
+  background: white;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+.page button:hover {
+  background: #edf3ec;
+}
+.page button:disabled {
+  opacity: 0.55;
+}
+.page button.primary {
+  color: white;
+  background: #205b48;
+  border-color: #205b48;
+}
+.top {
+  padding: 1rem clamp(1rem, 5vw, 5rem);
+  border-bottom: 1px solid #d8dfd6;
+  background: white;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  font-weight: 700;
+}
+.brand b {
+  background: #205b48;
+  color: white;
+  border-radius: 0.55rem;
+  padding: 0.25rem 0.65rem;
+}
+.layout {
+  display: grid;
+  grid-template-columns: minmax(12rem, 15rem) minmax(0, 1fr);
+  max-width: 78rem;
+  margin: auto;
+  padding: 2.5rem 1.25rem;
+  gap: 2.25rem;
+}
+.layout aside {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.35rem;
+}
+.layout aside a {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.7rem;
+  border-radius: 0.6rem;
+  overflow-wrap: anywhere;
+}
+.layout aside h2 {
+  margin: 1.5rem 0.7rem 0.2rem;
+  font-size: 0.85rem;
+}
+.layout aside button {
+  align-self: flex-start;
+  margin: 0.5rem;
+}
+.selected {
+  background: #deebdf;
+  font-weight: 650;
+}
+.content {
+  min-width: 0;
+}
+.heading,
+.actions,
+.dialog footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+}
+.heading h1 {
+  font-size: clamp(1.7rem, 3vw, 2.5rem);
+  font-weight: 650;
+  letter-spacing: -0.045em;
+  overflow-wrap: anywhere;
+}
+.heading label {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.85rem;
+}
+.page input,
+.page select {
+  border: 1px solid #bac8be;
+  border-radius: 0.45rem;
+  padding: 0.5rem;
+  background: white;
+  color: #172d24;
+}
+.balance {
+  margin: 1.5rem 0;
+  padding: 1.5rem;
+  background: #204f40;
+  color: white;
+  border-radius: 1rem;
+}
+.balance strong {
+  display: block;
+  font-size: clamp(2rem, 5vw, 3.4rem);
+  letter-spacing: -0.05em;
+}
+.panel {
+  background: white;
+  border: 1px solid #d5ddd6;
+  border-radius: 1rem;
+  padding: 1.25rem;
+}
+.panel h2,
+.dialog h2 {
+  font-size: 1.3rem;
+  font-weight: 650;
+}
+.panel p {
+  margin: 0.8rem 0;
+  color: #48594e;
+}
+.scroll {
+  overflow-x: auto;
+  margin-top: 1rem;
+}
+.panel table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.94rem;
+}
+.panel th,
+.panel td {
+  text-align: right;
+  padding: 0.85rem 0.45rem;
+  border-top: 1px solid #e1e6df;
+}
+.panel thead {
+  color: #657365;
+  font-size: 0.8rem;
+}
+.panel th:first-child {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.available {
+  color: #205b48;
+  font-weight: 650;
+}
+.shortfall,
+.page [role="alert"] {
+  color: #a12828;
+}
+.page small {
+  display: block;
+  font-size: 0.8rem;
+}
+.register li {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  border-top: 1px solid #e1e6df;
+  padding: 0.9rem 0;
+}
+.register {
+  margin-top: 1rem;
+}
+.register li span {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.dialog {
+  margin: auto;
+  width: min(26rem, 94vw);
+  max-height: 90vh;
+  overflow: auto;
+  border-radius: 1rem;
+  padding: 1.5rem;
+  color: #1d302c;
+}
+.dialog::backdrop {
+  background: rgb(14 33 25 / 0.55);
+}
+.dialog label {
+  display: grid;
+  gap: 0.3rem;
+  margin-top: 0.9rem;
+}
+.dialog footer {
+  justify-content: flex-end;
+  margin-top: 1.5rem;
+}
+@media (max-width: 700px) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.25rem;
+    padding: 1rem;
+  }
+  .layout aside {
+    flex-direction: row;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .layout aside h2 {
+    width: 100%;
+    margin: 0;
+  }
+  .layout aside a {
+    border: 1px solid #d5ddd6;
+  }
+  .panel {
+    padding: 0.85rem;
+  }
+}
