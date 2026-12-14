@@ -9,16 +9,21 @@
     "lint": "eslint . --ext .js,.ts,.tsx",
     "test": "jest --watch",
     "test:ci": "jest --coverage --watchAll=false",
-    "test:coverage": "jest --coverage --watchAll=false"
+    "test:coverage": "jest --coverage --watchAll=false",
+    "db:generate": "drizzle-kit generate && yarn db:export",
+    "db:export": "node --experimental-strip-types scripts/sync-migrations.ts",
+    "db:check": "node --experimental-strip-types scripts/sync-migrations.ts --check"
   },
   "dependencies": {
     "@material-ui/core": "^4.11.3",
     "@material-ui/icons": "^4.11.2",
+    "@supabase/supabase-js": "^2.120.0",
     "@testing-library/jest-dom": "^5.16.5",
     "@testing-library/react": "^14.0.0",
     "@vercel/analytics": "^0.1.8",
     "@vercel/speed-insights": "^1.3.1",
     "autoprefixer": "^10.4.13",
+    "drizzle-orm": "^0.45.4",
     "lint": "^0.8.19",
     "next": "^15.5.21",
     "postcss": "^8.5.18",
@@ -29,6 +34,7 @@
     "zod": "^4.5.4"
   },
   "devDependencies": {
+    "drizzle-kit": "^0.31.11",
     "eslint": "8.57.1",
     "eslint-config-next": "15.5.10",
     "eslint-config-prettier": "^8.8.0",

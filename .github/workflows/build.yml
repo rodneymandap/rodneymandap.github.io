@@ -15,8 +15,22 @@ jobs:
         with:
           fetch-depth: 0
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
       - name: Install dependencies
-        run: yarn
+        run: yarn install --frozen-lockfile
+
+      - name: Check database migration exports
+        run: |
+          yarn db:generate
+          if [ -n "$(git status --porcelain -- drizzle supabase/migrations)" ]; then
+            echo "Database schema changes must include generated migrations and exports."
+            git status --short -- drizzle supabase/migrations
+            exit 1
+          fi
+          yarn db:check
 
       - name: Code lint
         run: yarn lint
