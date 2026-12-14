@@ -45,7 +45,14 @@ const mockClient = {
         if (upsert && table === "budget_assignments") {
           rows[table] = rows[table].filter(r => r.category_id !== row.category_id || r.month !== row.month);
         }
-        rows[table].push({ id: `row${++sequence}`, ...row });
+        if (table === "budget_categories") {
+          if (!row.group_id && !rows.budget_category_groups.some(group => group.name === "General")) {
+            rows.budget_category_groups.push({ id: "general", user_id: row.user_id, name: "General" });
+          }
+          rows[table].push({ id: `row${++sequence}`, group_id: row.group_id || "general", description: "", notes: "", target_amount: null, target_period: null, ...row });
+        } else {
+          rows[table].push({ id: `row${++sequence}`, ...row });
+        }
       }
       return { error: null };
     };
@@ -53,6 +60,17 @@ const mockClient = {
       select: () => select,
       insert: (value: Row) => mutate(value),
       upsert: (value: Row | Row[]) => mutate(value, true),
+      update: (value: Row) => ({
+        eq: async (_field: string, id: string) => {
+          if (nextError) {
+            const message = nextError;
+            nextError = null;
+            return { error: { message } };
+          }
+          rows[table] = rows[table].map(row => row.id === id ? { ...row, ...value } : row);
+          return { error: null };
+        },
+      }),
       delete: () => ({
         eq: async (_field: string, id: string) => {
           rows[table] = rows[table].filter(row => row.id !== id);
@@ -68,8 +86,13 @@ process.env.NEXT_PUBLIC_SUPABASE_URL = "https://example.supabase.co";
 process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "test-public-key";
 const BudgetPage = require("../pages/budget").default as () => ReactElement;
 
+beforeAll(() => {
+  HTMLDialogElement.prototype.showModal = function () { this.setAttribute("open", ""); };
+  HTMLDialogElement.prototype.close = function () { this.removeAttribute("open"); };
+});
+
 beforeEach(() => {
-  rows = { budget_accounts: [], budget_categories: [], budget_transactions: [], budget_assignments: [] };
+  rows = { budget_accounts: [], budget_categories: [], budget_category_groups: [], budget_transactions: [], budget_assignments: [] };
   allowed = true;
   session = { user: { id: "owner" } };
   nextError = null;
@@ -120,10 +143,11 @@ test("records income, assignments, spending, transfers, and corrections", async 
 
   fireEvent.click(screen.getByRole("button", { name: "budget" }));
   expect(screen.getByText("Groceries", { selector: "strong" })).toBeInTheDocument();
-  fireEvent.click(screen.getByText("Add a category"));
+  fireEvent.click(screen.getByRole("button", { name: "Add a category" }));
   fireEvent.change(screen.getByLabelText("New category name"), { target: { value: "Travel" } });
   fireEvent.click(screen.getByRole("button", { name: "Add category" }));
   await screen.findByText("Travel", { selector: "strong" });
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: "transactions" }));
   expect(screen.queryByLabelText("Type")).not.toBeVisible();
@@ -137,7 +161,7 @@ test("records income, assignments, spending, transfers, and corrections", async 
 
   fireEvent.click(screen.getByRole("button", { name: "budget" }));
   const category = rows.budget_categories.find(row => row.name === "Groceries")!;
-  fireEvent.change(screen.getByLabelText("Category"), { target: { value: category.id } });
+  fireEvent.click(screen.getByRole("button", { name: /^Groceries/ }));
   fireEvent.change(screen.getByLabelText("Set this month’s assignment (PHP)"), { target: { value: "20" } });
   fireEvent.click(screen.getByRole("button", { name: "Set amount" }));
   await waitFor(() => expect(rows.budget_assignments).toHaveLength(1));
@@ -169,6 +193,71 @@ test("records income, assignments, spending, transfers, and corrections", async 
   await waitFor(() => expect(screen.queryByText("Overspent")).not.toBeInTheDocument());
 });
 
+test("category creation dialogs preserve drafts, restore focus, and show errors", async () => {
+  render(<BudgetPage />);
+  await screen.findByText("Your budget");
+  const categoryButton = screen.getByRole("button", { name: "Add a category" });
+  const groupButton = screen.getByRole("button", { name: "Add a category group" });
+  fireEvent.click(categoryButton);
+  expect(screen.getByRole("dialog", { name: "Add a category" })).toBeVisible();
+  expect(screen.getByLabelText("New category name")).toHaveFocus();
+  fireEvent.change(screen.getByLabelText("New category name"), { target: { value: "Travel" } });
+  fireEvent(screen.getByRole("dialog"), new Event("cancel", { bubbles: false, cancelable: true }));
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(categoryButton).toHaveFocus();
+  fireEvent.click(groupButton);
+  expect(screen.getByRole("dialog", { name: "Add a category group" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(groupButton).toHaveFocus();
+  fireEvent.click(categoryButton);
+  expect(screen.getByLabelText("New category name")).toHaveValue("Travel");
+  nextError = "Could not add category";
+  fireEvent.click(screen.getByRole("button", { name: "Add category" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not add category");
+  expect(screen.getByLabelText("New category name")).toHaveValue("Travel");
+});
+
+test("edits assignments in category details and compares available balance with the target", async () => {
+  rows.budget_category_groups = [{ id: "general", name: "General" }];
+  rows.budget_categories = [{ id: "food", name: "Groceries", group_id: "general", description: "", notes: "", target_amount: 10000, target_period: "weekly" }];
+  rows.budget_assignments = [{ category_id: "food", month: "2026-01-01", amount: 6000 }];
+  rows.budget_transactions = [{ id: "expense", kind: "expense", category_id: "food", account_id: "bank", destination_account_id: null, date: "2026-01-15", amount: 2000, description: "Food" }];
+  render(<BudgetPage />);
+  await screen.findByText("Your budget");
+  fireEvent.change(screen.getByLabelText("Budget month"), { target: { value: "2026-01" } });
+  expect(screen.getByRole("progressbar", { name: "Groceries target progress" })).toHaveAttribute("value", "4000");
+  expect(screen.getByText(/₱40.00 available of ₱100.00 weekly target/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: /Groceries/ }));
+  expect(screen.getByLabelText("Set this month’s assignment (PHP)")).toHaveValue("60.00");
+  fireEvent.change(screen.getByLabelText("Set this month’s assignment (PHP)"), { target: { value: "80" } });
+  fireEvent.click(screen.getByRole("button", { name: "Set amount" }));
+  await waitFor(() => expect(rows.budget_assignments).toEqual(expect.arrayContaining([expect.objectContaining({ category_id: "food", month: "2026-01-01", amount: 8000 })])));
+  await waitFor(() => expect(screen.getByRole("progressbar", { name: "Groceries target progress" })).toHaveAttribute("value", "6000"));
+  fireEvent.click(screen.getByRole("button", { name: "Next month" }));
+  expect(screen.getByLabelText("Budget month")).toHaveValue("2026-02");
+  expect(screen.getByLabelText("Set this month’s assignment (PHP)")).toHaveValue("");
+  fireEvent.click(screen.getByRole("button", { name: "Previous month" }));
+  expect(screen.getByLabelText("Set this month’s assignment (PHP)")).toHaveValue("80.00");
+  fireEvent.click(screen.getByRole("button", { name: "Previous month" }));
+  expect(screen.getByLabelText("Budget month")).toHaveValue("2025-12");
+});
+
+test("keeps target progress within its range when a category is overspent or overfunded", async () => {
+  rows.budget_category_groups = [{ id: "general", name: "General" }];
+  rows.budget_categories = [
+    { id: "food", name: "Groceries", group_id: "general", description: "", notes: "", target_amount: 10000, target_period: "monthly" },
+    { id: "save", name: "Savings", group_id: "general", description: "", notes: "", target_amount: 5000, target_period: "one-time" },
+  ];
+  rows.budget_assignments = [{ category_id: "save", month: "2026-01-01", amount: 8000 }];
+  rows.budget_transactions = [{ id: "expense", kind: "expense", category_id: "food", account_id: "bank", destination_account_id: null, date: "2026-01-15", amount: 2000, description: "Food" }];
+  render(<BudgetPage />);
+  await screen.findByText("Your budget");
+  fireEvent.change(screen.getByLabelText("Budget month"), { target: { value: "2026-01" } });
+  expect(screen.getByRole("progressbar", { name: "Groceries target progress" })).toHaveAttribute("value", "0");
+  expect(screen.getByRole("progressbar", { name: "Savings target progress" })).toHaveAttribute("value", "5000");
+  expect(screen.getByText(/-₱20.00 available of ₱100.00 monthly target/)).toBeInTheDocument();
+});
+
 test("denies users outside the allowlist", async () => {
   allowed = false;
   render(<BudgetPage />);
@@ -191,9 +280,55 @@ test("keeps a transaction draft while switching sections", async () => {
   expect(screen.getByLabelText("Description")).toHaveValue("Draft");
 });
 
+test("groups categories and persists their details and flexible targets", async () => {
+  const { unmount } = render(<BudgetPage />);
+  await screen.findByText("Your budget");
+  fireEvent.click(screen.getByRole("button", { name: "Add a category group" }));
+  fireEvent.change(screen.getByLabelText("Group name"), { target: { value: "Essentials" } });
+  fireEvent.click(screen.getByRole("button", { name: "Add group" }));
+  await screen.findByText("Essentials", { selector: "span" });
+
+  fireEvent.click(screen.getByRole("button", { name: /^Groceries/ }));
+  fireEvent.change(screen.getByLabelText("Category group"), { target: { value: rows.budget_category_groups.find(g => g.name === "Essentials")!.id } });
+  fireEvent.change(screen.getByLabelText("Category description"), { target: { value: "Food for home" } });
+  fireEvent.change(screen.getByLabelText("Category notes"), { target: { value: "Shop on Fridays" } });
+  fireEvent.change(screen.getByLabelText("Target budget (PHP)"), { target: { value: "250.50" } });
+  fireEvent.change(screen.getByLabelText("Target frequency"), { target: { value: "weekly" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save category details" }));
+  await waitFor(() => expect(rows.budget_categories.find(c => c.name === "Groceries")).toMatchObject({
+    group_id: rows.budget_category_groups.find(g => g.name === "Essentials")!.id,
+    description: "Food for home", notes: "Shop on Fridays", target_amount: 25050, target_period: "weekly",
+  }));
+  unmount();
+  render(<BudgetPage />);
+  await screen.findByText("Your budget");
+  fireEvent.click(screen.getByRole("button", { name: /^Groceries/ }));
+  expect(screen.getByLabelText("Category description")).toHaveValue("Food for home");
+  expect(screen.getByLabelText("Category notes")).toHaveValue("Shop on Fridays");
+  expect(screen.getByLabelText("Target budget (PHP)")).toHaveValue("250.50");
+  expect(screen.getByLabelText("Target frequency")).toHaveValue("weekly");
+  fireEvent.change(screen.getByLabelText("Target frequency"), { target: { value: "one-time" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save category details" }));
+  await waitFor(() => expect(rows.budget_categories.find(c => c.name === "Groceries")?.target_period).toBe("one-time"));
+  fireEvent.change(screen.getByLabelText("Target budget (PHP)"), { target: { value: "" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save category details" }));
+  await waitFor(() => expect(rows.budget_categories.find(c => c.name === "Groceries")).toMatchObject({ target_amount: null, target_period: null }));
+});
+
+test("rejects an invalid category target without saving", async () => {
+  render(<BudgetPage />);
+  await screen.findByText("Your budget");
+  fireEvent.click(screen.getByRole("button", { name: /^Groceries/ }));
+  fireEvent.change(screen.getByLabelText("Target budget (PHP)"), { target: { value: "1.234" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save category details" }));
+  expect(screen.getByRole("alert")).toHaveTextContent("valid target amount");
+  expect(rows.budget_categories.find(c => c.name === "Groceries")?.target_amount).toBeNull();
+});
+
 test("reconciles an account with income and categorized expense adjustments", async () => {
   rows.budget_accounts = [{ id: "bank", name: "Bank" }];
-  rows.budget_categories = [{ id: "food", name: "Groceries" }];
+  rows.budget_category_groups = [{ id: "general", name: "General" }];
+  rows.budget_categories = [{ id: "food", name: "Groceries", group_id: "general" }];
   render(<BudgetPage />);
   await screen.findByText("Your budget");
   fireEvent.click(screen.getByRole("button", { name: "accounts" }));
@@ -221,7 +356,8 @@ test("reconciles an account with income and categorized expense adjustments", as
 
 test("requires review if the account balance changed before reconciliation", async () => {
   rows.budget_accounts = [{ id: "bank", name: "Bank" }];
-  rows.budget_categories = [{ id: "food", name: "Groceries" }];
+  rows.budget_category_groups = [{ id: "general", name: "General" }];
+  rows.budget_categories = [{ id: "food", name: "Groceries", group_id: "general" }];
   render(<BudgetPage />);
   await screen.findByText("Your budget");
   fireEvent.click(screen.getByRole("button", { name: "accounts" }));
