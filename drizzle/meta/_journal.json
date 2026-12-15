@@ -15,6 +15,41 @@
       "when": 1797258837221,
       "tag": "0001_misty_rictor",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797296565248,
+      "tag": "0002_account_opening_balance",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797300787031,
+      "tag": "0003_strange_squadron_sinister",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797301111937,
+      "tag": "0004_solid_imperial_guard",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797302069795,
+      "tag": "0005_graceful_mathemanic",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797302580530,
+      "tag": "0006_loan_schedule_validation",
+      "breakpoints": true
     }
   ]
 }

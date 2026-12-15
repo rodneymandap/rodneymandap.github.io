@@ -1,4 +1,11 @@
-export type Account = { id: string; name: string };
+export type AccountType = "cash" | "checking" | "savings" | "e_wallet" | "credit_card" | "loan" | "other";
+export type Account = { id: string; name: string; type: AccountType };
+export const ACCOUNT_TYPES: { value: AccountType; label: string }[] = [
+  { value: "cash", label: "Cash" }, { value: "checking", label: "Checking account" },
+  { value: "savings", label: "Savings account" }, { value: "e_wallet", label: "E-wallet" },
+  { value: "credit_card", label: "Credit card" }, { value: "loan", label: "Loan" }, { value: "other", label: "Other" },
+];
+export const isLiability = (type: AccountType) => type === "loan" || type === "credit_card";
 export type CategoryGroup = { id: string; name: string };
 export type TargetPeriod = "weekly" | "monthly" | "one-time";
 export type Category = {
@@ -17,8 +24,11 @@ export type Transaction = {
   category_id: string | null;
   date: string;
   description: string;
+  payee: string | null;
   amount: number;
-  kind: "income" | "expense" | "transfer";
+  kind: "income" | "expense" | "transfer" | "adjustment";
+  adjustment_direction?: "increase" | "decrease" | null;
+  budget_effect?: "none" | "loan_disbursement" | "loan_repayment";
 };
 export type Assignment = { category_id: string; month: string; amount: number };
 
@@ -42,6 +52,7 @@ export function parseBalance(value: string): number | null {
 
 export function accountBalance(id: string, transactions: Transaction[]): number {
   return transactions.reduce((sum, tx) => {
+    if (tx.kind === "adjustment" && tx.account_id === id) return sum + (tx.adjustment_direction === "increase" ? tx.amount : -tx.amount);
     if (tx.kind === "income" && tx.account_id === id) return sum + tx.amount;
     if (tx.kind !== "income" && tx.account_id === id) return sum - tx.amount;
     if (tx.kind === "transfer" && tx.destination_account_id === id) return sum + tx.amount;
@@ -63,8 +74,11 @@ export function dashboardSummary(accounts: Account[], transactions: Transaction[
       }
     }
   }
+  const balances = accounts.map(account => accountBalance(account.id, transactions));
   return {
-    balance: accounts.reduce((sum, account) => sum + accountBalance(account.id, transactions), 0),
+    balance: balances.reduce((sum, balance) => sum + balance, 0),
+    assets: balances.reduce((sum, balance) => sum + Math.max(balance, 0), 0),
+    liabilities: balances.reduce((sum, balance) => sum + Math.max(-balance, 0), 0),
     income,
     expenses,
     cashflow: income - expenses,
@@ -82,7 +96,7 @@ export function monthlyCashflow(transactions: Transaction[], endMonth: string): 
   const byMonth = new Map(months.map(month => [month.month, month]));
   for (const transaction of transactions) {
     const month = byMonth.get(transaction.date.slice(0, 7));
-    if (!month || transaction.kind === "transfer") continue;
+    if (!month || transaction.kind === "transfer" || transaction.kind === "adjustment") continue;
     if (transaction.kind === "income") month.income += transaction.amount;
     else month.expenses += transaction.amount;
     month.cashflow = month.income - month.expenses;
@@ -93,13 +107,13 @@ export function monthlyCashflow(transactions: Transaction[], endMonth: string): 
 export function categoryAvailable(id: string, month: string, assignments: Assignment[], transactions: Transaction[]): number {
   const end = `${month}-31`;
   const assigned = assignments.filter(a => a.category_id === id && a.month <= end).reduce((s, a) => s + a.amount, 0);
-  const spent = transactions.filter(t => t.kind === "expense" && t.category_id === id && t.date <= end).reduce((s, t) => s + t.amount, 0);
+  const spent = transactions.filter(t => (t.kind === "expense" || t.budget_effect === "loan_repayment") && t.category_id === id && t.date <= end).reduce((s, t) => s + t.amount, 0);
   return assigned - spent;
 }
 
 export function readyToAssign(month: string, assignments: Assignment[], transactions: Transaction[]): number {
   const end = `${month}-31`;
-  const income = transactions.filter(t => t.kind === "income" && t.date <= end).reduce((s, t) => s + t.amount, 0);
+  const income = transactions.filter(t => (t.kind === "income" || t.budget_effect === "loan_disbursement") && t.date <= end).reduce((s, t) => s + t.amount, 0);
   const assigned = assignments.filter(a => a.month <= end).reduce((s, a) => s + a.amount, 0);
   return income - assigned;
 }

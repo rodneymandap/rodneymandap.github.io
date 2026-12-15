@@ -1,6 +1,6 @@
 {
   "name": "Next.js Portfolio Development",
-  "image": "mcr.microsoft.com/devcontainers/typescript-node:1-22-bullseye",
+  "image": "mcr.microsoft.com/devcontainers/typescript-node:1-22-bookworm",
   
   // Configure tool-specific properties
   "customizations": {
@@ -34,6 +34,14 @@
     }
   },
 
+  // The Copilot app's CLI-based run does not provide VS Code port forwarding.
+  "appPort": ["127.0.0.1:3001:3001"],
+  "mounts": [
+    "source=${devcontainerId}-node_modules,target=${containerWorkspaceFolder}/node_modules,type=volume",
+    "source=${devcontainerId}-next-cache,target=${containerWorkspaceFolder}/.next,type=volume"
+  ],
+  "waitFor": "postCreateCommand",
+
   // Use 'forwardPorts' to make a list of ports inside the container available locally
   "forwardPorts": [3000, 5000, 54321, 54323],
   
@@ -58,7 +66,7 @@
   },
 
   // Use 'postCreateCommand' to run commands after the container is created
-  "postCreateCommand": "yarn install",
+  "postCreateCommand": "sudo chown node:node node_modules .next && yarn install --frozen-lockfile",
 
   // Use 'postStartCommand' to run commands after the container starts
   "postStartCommand": "echo 'Welcome to the Next.js Portfolio development environment! Run \"yarn dev\" to start the development server.'",
