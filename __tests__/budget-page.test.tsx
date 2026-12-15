@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactElement } from "react";
 
 type Row = Record<string, string | number | null>;
@@ -82,6 +82,14 @@ const mockClient = {
 };
 
 jest.mock("@supabase/supabase-js", () => ({ createClient: () => mockClient }));
+jest.mock("recharts", () => {
+  const charts = jest.requireActual<typeof import("recharts")>("recharts");
+  return {
+    ...charts,
+    ResponsiveContainer: ({ children, height }: { children: ReactElement; height: number }) =>
+      <charts.ResponsiveContainer width={600} height={height}>{children}</charts.ResponsiveContainer>,
+  };
+});
 process.env.NEXT_PUBLIC_SUPABASE_URL = "https://example.supabase.co";
 process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "test-public-key";
 const BudgetPage = require("../pages/budget").default as () => ReactElement;
@@ -103,14 +111,14 @@ beforeEach(() => {
 
 test("switches themes and restores the preference on the next visit", async () => {
   const { unmount } = render(<BudgetPage />);
-  await screen.findByText("Your budget");
+  await screen.findByRole("heading", { name: "Dashboard" });
   expect(screen.getByRole("main").parentElement).not.toHaveClass("dark");
   fireEvent.click(screen.getByRole("button", { name: "Switch to dark mode" }));
   expect(screen.getByRole("main").parentElement).toHaveClass("dark");
   expect(window.localStorage.getItem("budget-tracker-theme")).toBe("dark");
   unmount();
   render(<BudgetPage />);
-  await screen.findByText("Your budget");
+  await screen.findByRole("heading", { name: "Dashboard" });
   expect(screen.getByRole("main").parentElement).toHaveClass("dark");
   fireEvent.click(screen.getByRole("button", { name: "Switch to light mode" }));
   expect(window.localStorage.getItem("budget-tracker-theme")).toBe("light");
@@ -120,7 +128,7 @@ test("switches themes and restores the preference on the next visit", async () =
 test("keeps the theme usable if browser storage is unavailable", async () => {
   const storage = jest.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("blocked"); });
   render(<BudgetPage />);
-  await screen.findByText("Your budget");
+  await screen.findByRole("heading", { name: "Dashboard" });
   fireEvent.click(screen.getByRole("button", { name: "Switch to dark mode" }));
   expect(screen.getByRole("main").parentElement).toHaveClass("dark");
   expect(screen.getByRole("status")).toHaveTextContent("Could not save your theme preference");
@@ -129,7 +137,7 @@ test("keeps the theme usable if browser storage is unavailable", async () => {
 
 test("records income, assignments, spending, transfers, and corrections", async () => {
   render(<BudgetPage />);
-  await screen.findByText("Your budget");
+  await screen.findByRole("heading", { name: "Dashboard" });
   expect(screen.queryByLabelText("Account name")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "accounts" }));
   await screen.findByText("Add your first savings account.");
@@ -195,7 +203,8 @@ test("records income, assignments, spending, transfers, and corrections", async 
 
 test("category creation dialogs preserve drafts, restore focus, and show errors", async () => {
   render(<BudgetPage />);
-  await screen.findByText("Your budget");
+  await screen.findByRole("heading", { name: "Dashboard" });
+  fireEvent.click(screen.getByRole("button", { name: "budget" }));
   const categoryButton = screen.getByRole("button", { name: "Add a category" });
   const groupButton = screen.getByRole("button", { name: "Add a category group" });
   fireEvent.click(categoryButton);
@@ -223,7 +232,8 @@ test("edits assignments in category details and compares available balance with 
   rows.budget_assignments = [{ category_id: "food", month: "2026-01-01", amount: 6000 }];
   rows.budget_transactions = [{ id: "expense", kind: "expense", category_id: "food", account_id: "bank", destination_account_id: null, date: "2026-01-15", amount: 2000, description: "Food" }];
   render(<BudgetPage />);
-  await screen.findByText("Your budget");
+  await screen.findByRole("heading", { name: "Dashboard" });
+  fireEvent.click(screen.getByRole("button", { name: "budget" }));
   fireEvent.change(screen.getByLabelText("Budget month"), { target: { value: "2026-01" } });
   expect(screen.getByRole("progressbar", { name: "Groceries target progress" })).toHaveAttribute("value", "4000");
   expect(screen.getByText(/₱40.00 available of ₱100.00 weekly target/)).toBeInTheDocument();
@@ -251,7 +261,8 @@ test("keeps target progress within its range when a category is overspent or ove
   rows.budget_assignments = [{ category_id: "save", month: "2026-01-01", amount: 8000 }];
   rows.budget_transactions = [{ id: "expense", kind: "expense", category_id: "food", account_id: "bank", destination_account_id: null, date: "2026-01-15", amount: 2000, description: "Food" }];
   render(<BudgetPage />);
-  await screen.findByText("Your budget");
+  await screen.findByRole("heading", { name: "Dashboard" });
+  fireEvent.click(screen.getByRole("button", { name: "budget" }));
   fireEvent.change(screen.getByLabelText("Budget month"), { target: { value: "2026-01" } });
   expect(screen.getByRole("progressbar", { name: "Groceries target progress" })).toHaveAttribute("value", "0");
   expect(screen.getByRole("progressbar", { name: "Savings target progress" })).toHaveAttribute("value", "5000");
@@ -267,8 +278,8 @@ test("denies users outside the allowlist", async () => {
 
 test("keeps a transaction draft while switching sections", async () => {
   render(<BudgetPage />);
-  await screen.findByText("Your budget");
-  expect(screen.getByRole("button", { name: "budget" })).toHaveAttribute("aria-current", "page");
+  await screen.findByRole("heading", { name: "Dashboard" });
+  expect(screen.getByRole("button", { name: "dashboard" })).toHaveAttribute("aria-current", "page");
   fireEvent.click(screen.getByRole("button", { name: "transactions" }));
   expect(screen.queryByText("Categories")).not.toBeInTheDocument();
   fireEvent.click(screen.getByText("New transaction"));
@@ -282,7 +293,8 @@ test("keeps a transaction draft while switching sections", async () => {
 
 test("groups categories and persists their details and flexible targets", async () => {
   const { unmount } = render(<BudgetPage />);
-  await screen.findByText("Your budget");
+  await screen.findByRole("heading", { name: "Dashboard" });
+  fireEvent.click(screen.getByRole("button", { name: "budget" }));
   fireEvent.click(screen.getByRole("button", { name: "Add a category group" }));
   fireEvent.change(screen.getByLabelText("Group name"), { target: { value: "Essentials" } });
   fireEvent.click(screen.getByRole("button", { name: "Add group" }));
@@ -301,7 +313,8 @@ test("groups categories and persists their details and flexible targets", async 
   }));
   unmount();
   render(<BudgetPage />);
-  await screen.findByText("Your budget");
+  await screen.findByRole("heading", { name: "Dashboard" });
+  fireEvent.click(screen.getByRole("button", { name: "budget" }));
   fireEvent.click(screen.getByRole("button", { name: /^Groceries/ }));
   expect(screen.getByLabelText("Category description")).toHaveValue("Food for home");
   expect(screen.getByLabelText("Category notes")).toHaveValue("Shop on Fridays");
@@ -317,7 +330,8 @@ test("groups categories and persists their details and flexible targets", async 
 
 test("rejects an invalid category target without saving", async () => {
   render(<BudgetPage />);
-  await screen.findByText("Your budget");
+  await screen.findByRole("heading", { name: "Dashboard" });
+  fireEvent.click(screen.getByRole("button", { name: "budget" }));
   fireEvent.click(screen.getByRole("button", { name: /^Groceries/ }));
   fireEvent.change(screen.getByLabelText("Target budget (PHP)"), { target: { value: "1.234" } });
   fireEvent.click(screen.getByRole("button", { name: "Save category details" }));
@@ -330,7 +344,7 @@ test("reconciles an account with income and categorized expense adjustments", as
   rows.budget_category_groups = [{ id: "general", name: "General" }];
   rows.budget_categories = [{ id: "food", name: "Groceries", group_id: "general" }];
   render(<BudgetPage />);
-  await screen.findByText("Your budget");
+  await screen.findByRole("heading", { name: "Dashboard" });
   fireEvent.click(screen.getByRole("button", { name: "accounts" }));
   fireEvent.click(screen.getByRole("button", { name: "Reconcile Bank" }));
   fireEvent.change(screen.getByLabelText("Actual balance (PHP)"), { target: { value: "100.25" } });
@@ -359,7 +373,7 @@ test("requires review if the account balance changed before reconciliation", asy
   rows.budget_category_groups = [{ id: "general", name: "General" }];
   rows.budget_categories = [{ id: "food", name: "Groceries", group_id: "general" }];
   render(<BudgetPage />);
-  await screen.findByText("Your budget");
+  await screen.findByRole("heading", { name: "Dashboard" });
   fireEvent.click(screen.getByRole("button", { name: "accounts" }));
   fireEvent.click(screen.getByRole("button", { name: "Reconcile Bank" }));
   fireEvent.change(screen.getByLabelText("Actual balance (PHP)"), { target: { value: "100" } });
@@ -376,7 +390,7 @@ test("signs in and shows database errors", async () => {
   fireEvent.change(await screen.findByLabelText("Email"), { target: { value: "person@example.com" } });
   fireEvent.change(screen.getByLabelText("Password"), { target: { value: "password" } });
   fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
-  await screen.findByText("Your budget");
+  await screen.findByRole("heading", { name: "Dashboard" });
   fireEvent.click(screen.getByRole("button", { name: "accounts" }));
   nextError = "Database unavailable";
   fireEvent.change(screen.getByLabelText("Account name"), { target: { value: "Bank" } });
@@ -384,4 +398,89 @@ test("signs in and shows database errors", async () => {
   expect(await screen.findByRole("alert")).toHaveTextContent("Database unavailable");
   fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
   await screen.findByLabelText("Password");
+});
+
+test("shows monthly cashflow, recent transactions, and opens the existing transaction form", async () => {
+  rows.budget_accounts = [{ id: "bank", name: "Bank" }, { id: "reserve", name: "Reserve" }];
+  rows.budget_categories = [{ id: "food", name: "Groceries" }, { id: "travel", name: "Travel" }];
+  rows.budget_transactions = [
+    { id: "1", account_id: "bank", destination_account_id: null, category_id: null, date: "2026-01-01", kind: "income", amount: 10000, description: "Salary" },
+    { id: "2", account_id: "bank", destination_account_id: null, category_id: "food", date: "2026-01-02", kind: "expense", amount: 2500, description: "Groceries" },
+    { id: "3", account_id: "bank", destination_account_id: "reserve", category_id: null, date: "2026-01-03", kind: "transfer", amount: 1000, description: "Transfer" },
+    { id: "4", account_id: "bank", destination_account_id: null, category_id: "food", date: "2026-02-01", kind: "expense", amount: 3000, description: "Food" },
+    { id: "5", account_id: "bank", destination_account_id: null, category_id: "travel", date: "2026-02-02", kind: "expense", amount: 2000, description: "Bus" },
+    { id: "6", account_id: "bank", destination_account_id: null, category_id: "food", date: "2026-02-03", kind: "expense", amount: 1000, description: "Lunch" },
+  ];
+  render(<BudgetPage />);
+  await screen.findByRole("heading", { name: "Dashboard" });
+  fireEvent.change(screen.getByLabelText("Dashboard month"), { target: { value: "2026-02" } });
+  expect(screen.getByText("₱15.00")).toBeInTheDocument();
+  expect(screen.getByText("-₱60.00", { selector: "dd" })).toBeInTheDocument();
+  expect(screen.getByText("₱40.00")).toBeInTheDocument();
+  expect(within(screen.getByText("Travel", { selector: "li span" }).closest("li")!).getByText("₱20.00")).toBeInTheDocument();
+  expect(screen.queryByText("Salary")).not.toBeInTheDocument();
+  expect(screen.getByText("Transfer")).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Dashboard month"), { target: { value: "2026-01" } });
+  expect(within(screen.getByRole("figure", { name: "Cashflow by month" })).getByText("₱100.00")).toBeInTheDocument();
+  expect(screen.getByText("₱75.00", { selector: "dd" })).toBeInTheDocument();
+  expect(screen.getByText("₱15.00")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Add transaction" }));
+  expect(screen.getByLabelText("Type")).toBeVisible();
+  expect(screen.getByLabelText("Type")).toHaveFocus();
+  fireEvent.change(screen.getByLabelText("Description"), { target: { value: "Draft" } });
+  fireEvent.click(screen.getByRole("button", { name: "dashboard" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add transaction" }));
+  expect(screen.getByLabelText("Description")).toHaveValue("Draft");
+});
+
+test("explains dashboard empty states", async () => {
+  render(<BudgetPage />);
+  await screen.findByRole("heading", { name: "Dashboard" });
+  expect(screen.getByText("No expenses in this month.")).toBeInTheDocument();
+  expect(screen.getByText("No income or expenses in these six months.")).toBeInTheDocument();
+  expect(screen.getByText("No transactions yet. Add one to get started.")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "adding an account" }));
+  expect(screen.getByLabelText("Account name")).toBeInTheDocument();
+});
+
+test("renders vertical monthly cashflow bars and a selected-month expense donut", async () => {
+  rows.budget_accounts = [{ id: "bank", name: "Bank" }];
+  rows.budget_categories = [{ id: "food", name: "Groceries" }, { id: "travel", name: "Travel" }];
+  rows.budget_transactions = [
+    { id: "1", account_id: "bank", date: "2026-01-01", kind: "income", amount: 10000, description: "Salary" },
+    { id: "2", account_id: "bank", category_id: "food", date: "2026-01-02", kind: "expense", amount: 2000, description: "Food" },
+    { id: "3", account_id: "bank", category_id: "travel", date: "2026-01-03", kind: "expense", amount: 1000, description: "Bus" },
+    { id: "4", account_id: "bank", category_id: "food", date: "2026-02-01", kind: "expense", amount: 5000, description: "Shop" },
+  ];
+  render(<BudgetPage />);
+  await screen.findByRole("heading", { name: "Dashboard" });
+  fireEvent.change(screen.getByLabelText("Dashboard month"), { target: { value: "2026-01" } });
+  const comparison = screen.getByRole("figure", { name: "Cashflow by month" });
+  const categories = screen.getByRole("figure", { name: "Spending by category" });
+  const bars = () => Array.from(comparison.querySelectorAll(".recharts-bar-rectangle path")).filter(bar => Number(bar.getAttribute("height")) > 0);
+  const slices = () => categories.querySelectorAll("path.recharts-sector");
+  expect(comparison.querySelector(".recharts-surface")).toBeInTheDocument();
+  const [income, expenses] = bars();
+  expect(Number(income.getAttribute("height"))).toBeGreaterThan(Number(income.getAttribute("width")));
+  expect(Number(expenses.getAttribute("height")) / Number(income.getAttribute("height"))).toBeCloseTo(0.3);
+  expect(within(comparison).getByText("Aug 2025 – Jan 2026")).toBeInTheDocument();
+  expect(slices()).toHaveLength(2);
+  expect(slices()[0].getAttribute("d")?.match(/A/g)).toHaveLength(2);
+  expect(within(screen.getByText("Groceries", { selector: "li span" }).closest("li")!).getByText("66.7%")).toBeInTheDocument();
+  expect(within(screen.getByText("Travel", { selector: "li span" }).closest("li")!).getByText("33.3%")).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Dashboard month"), { target: { value: "2026-02" } });
+  const february = within(comparison).getByRole("rowheader", { name: "Feb 2026" }).closest("tr")!;
+  expect(within(february).getByText("-₱50.00")).toBeInTheDocument();
+  expect(bars()).toHaveLength(3);
+  expect(slices()).toHaveLength(1);
+  expect(within(categories).getByText("100%")).toBeInTheDocument();
+  expect(within(categories).queryByText("Travel")).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Dashboard month"), { target: { value: "" } });
+  expect(screen.getByLabelText("Dashboard month")).toHaveValue("2026-02");
+  fireEvent.change(screen.getByLabelText("Dashboard month"), { target: { value: "2026-03" } });
+  expect(comparison.querySelector("svg")).toBeInTheDocument();
+  expect(categories.querySelector("svg")).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Dashboard month"), { target: { value: "2026-08" } });
+  expect(comparison.querySelector("svg")).not.toBeInTheDocument();
+  expect(within(comparison).getByText("No income or expenses in these six months.")).toBeInTheDocument();
 });

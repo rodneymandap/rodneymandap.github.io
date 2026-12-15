@@ -49,6 +49,47 @@ export function accountBalance(id: string, transactions: Transaction[]): number 
   }, 0);
 }
 
+export function dashboardSummary(accounts: Account[], transactions: Transaction[], month: string) {
+  const expensesByCategory = new Map<string, number>();
+  let income = 0;
+  let expenses = 0;
+  for (const transaction of transactions) {
+    if (!transaction.date.startsWith(`${month}-`)) continue;
+    if (transaction.kind === "income") income += transaction.amount;
+    if (transaction.kind === "expense") {
+      expenses += transaction.amount;
+      if (transaction.category_id) {
+        expensesByCategory.set(transaction.category_id, (expensesByCategory.get(transaction.category_id) ?? 0) + transaction.amount);
+      }
+    }
+  }
+  return {
+    balance: accounts.reduce((sum, account) => sum + accountBalance(account.id, transactions), 0),
+    income,
+    expenses,
+    cashflow: income - expenses,
+    expensesByCategory,
+  };
+}
+
+export function monthlyCashflow(transactions: Transaction[], endMonth: string): { month: string; income: number; expenses: number; cashflow: number }[] {
+  const end = new Date(`${endMonth}-01T00:00:00Z`);
+  const months = Array.from({ length: 6 }, (_, index) => {
+    const date = new Date(end);
+    date.setUTCMonth(date.getUTCMonth() - 5 + index);
+    return { month: date.toISOString().slice(0, 7), income: 0, expenses: 0, cashflow: 0 };
+  });
+  const byMonth = new Map(months.map(month => [month.month, month]));
+  for (const transaction of transactions) {
+    const month = byMonth.get(transaction.date.slice(0, 7));
+    if (!month || transaction.kind === "transfer") continue;
+    if (transaction.kind === "income") month.income += transaction.amount;
+    else month.expenses += transaction.amount;
+    month.cashflow = month.income - month.expenses;
+  }
+  return months;
+}
+
 export function categoryAvailable(id: string, month: string, assignments: Assignment[], transactions: Transaction[]): number {
   const end = `${month}-31`;
   const assigned = assignments.filter(a => a.category_id === id && a.month <= end).reduce((s, a) => s + a.amount, 0);
