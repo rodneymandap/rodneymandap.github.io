@@ -28,8 +28,22 @@ Select a category to set its assignment for the selected month. Target progress
 compares its available balance with the target amount; weekly targets are shown
 without converting them to monthly amounts.
 
+The Dashboard opens by default and shows the combined account balance, income,
+expenses, net cashflow, and spending by category for a selectable month, plus
+the five most recent transactions and a shortcut to add one. The Recharts cashflow
+chart uses grouped vertical bars to compare income and expenses over the six months
+ending in the selected month, including months without activity. Its tooltips show
+exact PHP income, expenses, and net cashflow; the same values are available in a
+screen-reader table. A donut chart shows the selected month's spending by category,
+with exact PHP amounts and percentages in its legend. Transfers are
+excluded from cashflow. Recorded opening balances and reconciliation adjustments
+are included according to their transaction type. The total balance and recent
+transactions are independent of the selected month.
+
 Use the theme switch in the tracker header to choose light or dark mode. The
 preference is saved in the current browser and does not change the portfolio.
+The tracker uses a responsive workspace layout with mobile navigation,
+consistent form controls, and side-by-side dashboard charts on wide screens.
 
 In Accounts, reconcile an account by entering its current actual balance. The
 tracker records the difference as a transaction dated today: an increase is
