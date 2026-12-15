@@ -1,10 +1,10 @@
 import { accountBalance, categoryAvailable, dashboardSummary, monthlyCashflow, parseAmount, parseBalance, readyToAssign, Transaction } from "../lib/budget";
 
 const transactions: Transaction[] = [
-  { id: "1", kind: "income", account_id: "a", destination_account_id: null, category_id: null, date: "2026-01-01", amount: 100000, description: "Pay" },
-  { id: "2", kind: "expense", account_id: "a", destination_account_id: null, category_id: "food", date: "2026-01-10", amount: 30000, description: "Food" },
-  { id: "3", kind: "transfer", account_id: "a", destination_account_id: "b", category_id: null, date: "2026-01-15", amount: 20000, description: "Transfer" },
-  { id: "4", kind: "expense", account_id: "b", destination_account_id: null, category_id: "food", date: "2026-02-01", amount: 10000, description: "Food" },
+  { id: "1", kind: "income", account_id: "a", destination_account_id: null, category_id: null, date: "2026-01-01", amount: 100000, description: "Pay", payee: null },
+  { id: "2", kind: "expense", account_id: "a", destination_account_id: null, category_id: "food", date: "2026-01-10", amount: 30000, description: "Food", payee: null },
+  { id: "3", kind: "transfer", account_id: "a", destination_account_id: "b", category_id: null, date: "2026-01-15", amount: 20000, description: "Transfer", payee: null },
+  { id: "4", kind: "expense", account_id: "b", destination_account_id: null, category_id: "food", date: "2026-02-01", amount: 10000, description: "Food", payee: null },
 ];
 const assignments = [
   { category_id: "food", month: "2026-01-01", amount: 20000 },
@@ -40,7 +40,7 @@ test("over-assigning makes ready to assign negative", () => {
 });
 
 test("summarizes monthly cashflow without counting transfers and keeps total balance independent of month", () => {
-  const accounts = [{ id: "a", name: "Bank" }, { id: "b", name: "Reserve" }];
+  const accounts = [{ id: "a", name: "Bank", type: "other" as const }, { id: "b", name: "Reserve", type: "other" as const }];
   const january = dashboardSummary(accounts, transactions, "2026-01");
   expect(january).toMatchObject({ balance: 60000, income: 100000, expenses: 30000, cashflow: 70000 });
   expect([...january.expensesByCategory]).toEqual([["food", 30000]]);
@@ -69,4 +69,27 @@ test("groups six cashflow months across years, fills gaps, and excludes transfer
   expect(monthlyCashflow([], "2024-03").map(month => month.month)).toEqual([
     "2023-10", "2023-11", "2023-12", "2024-01", "2024-02", "2024-03",
   ]);
+});
+
+test("tracks liabilities, loan funding, repayments and adjustments without changing cashflow", () => {
+  const accounts = [
+    { id: "bank", name: "Bank", type: "checking" as const },
+    { id: "loan", name: "Loan", type: "loan" as const },
+  ];
+  const base = transactions[0];
+  const ledger: Transaction[] = [
+    { ...base, id: "opening", account_id: "loan", kind: "adjustment", adjustment_direction: "decrease", amount: 100000 },
+    { ...base, id: "funding", account_id: "loan", destination_account_id: "bank", kind: "transfer", budget_effect: "loan_disbursement", amount: 50000 },
+    { ...base, id: "payment", account_id: "bank", destination_account_id: "loan", kind: "transfer", budget_effect: "loan_repayment", category_id: "food", amount: 10000 },
+    { ...base, id: "charge", account_id: "loan", kind: "expense", category_id: "food", amount: 1000 },
+  ];
+  expect(accountBalance("loan", ledger)).toBe(-141000);
+  expect(accountBalance("bank", ledger)).toBe(40000);
+  expect(dashboardSummary(accounts, ledger, "2026-01")).toMatchObject({ assets: 40000, liabilities: 141000, balance: -101000, income: 0, expenses: 1000 });
+  expect(readyToAssign("2026-01", assignments, ledger)).toBe(30000);
+  expect(categoryAvailable("food", "2026-01", assignments, ledger)).toBe(9000);
+  expect(monthlyCashflow(ledger, "2026-01")[5]).toMatchObject({ income: 0, expenses: 1000 });
+  const reclassified = [{ ...accounts[0], type: "loan" as const }, { ...accounts[1], type: "other" as const }];
+  expect(dashboardSummary(reclassified, ledger, "2026-01")).toEqual(dashboardSummary(accounts, ledger, "2026-01"));
+  expect(readyToAssign("2026-01", assignments, ledger)).toBe(30000);
 });

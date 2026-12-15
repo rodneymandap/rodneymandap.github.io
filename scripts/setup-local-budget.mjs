@@ -7,6 +7,7 @@ const credentialsPath = ".budget-local-credentials";
 const envPath = ".env.development.local";
 const email = "budget-local@example.test";
 const credentials = { email, password: "local-budget-only" };
+const configureEnv = !process.argv.slice(2).includes("--no-env");
 
 function run(...args) {
   try {
@@ -17,14 +18,21 @@ function run(...args) {
 }
 
 async function main() {
-  const status = JSON.parse(run("status", "-o", "json"));
-  const apiUrl = new URL(status.API_URL);
+  const rawStatus = run("status", "-o", "json");
+  let status;
+  let apiUrl;
+  try {
+    status = JSON.parse(rawStatus);
+    apiUrl = new URL(status.API_URL);
+  } catch {
+    throw new Error("Local Supabase returned invalid status.");
+  }
   if (apiUrl.protocol !== "http:" || !["127.0.0.1", "localhost"].includes(apiUrl.hostname) || apiUrl.port !== "54321") {
     throw new Error("Refusing to configure a non-local Supabase API.");
   }
   if (!status.ANON_KEY || !status.SERVICE_ROLE_KEY) throw new Error("Supabase status did not include the local API keys.");
 
-  const currentEnv = existsSync(envPath) ? readFileSync(envPath, "utf8") : "";
+  const currentEnv = configureEnv && existsSync(envPath) ? readFileSync(envPath, "utf8") : "";
   const values = {
     NEXT_PUBLIC_SUPABASE_URL: apiUrl.origin,
     NEXT_PUBLIC_SUPABASE_ANON_KEY: status.ANON_KEY,
@@ -38,7 +46,11 @@ async function main() {
 
   let previousCredentials;
   if (existsSync(credentialsPath)) {
-    previousCredentials = JSON.parse(readFileSync(credentialsPath, "utf8"));
+    try {
+      previousCredentials = JSON.parse(readFileSync(credentialsPath, "utf8"));
+    } catch {
+      throw new Error(`Invalid ${credentialsPath}; inspect it before continuing.`);
+    }
     if (previousCredentials.email !== email || typeof previousCredentials.password !== "string" || !previousCredentials.password) {
       throw new Error(`Invalid ${credentialsPath}; inspect it before continuing.`);
     }
@@ -85,13 +97,13 @@ async function main() {
   }
   run("db", "query", "--local", `insert into public.budget_owners (user_id) values ('${user.id}') on conflict do nothing`);
 
-  const missing = Object.entries(values).filter(([name]) => !new RegExp(`^\\s*(?:export\\s+)?${name}\\s*=`, "m").test(currentEnv));
+  const missing = configureEnv ? Object.entries(values).filter(([name]) => !new RegExp(`^\\s*(?:export\\s+)?${name}\\s*=`, "m").test(currentEnv)) : [];
   if (missing.length) {
     const prefix = currentEnv && !currentEnv.endsWith("\n") ? "\n" : "";
     writeFileSync(envPath, currentEnv + prefix + missing.map(([name, value]) => `${name}=${value}\n`).join(""), { mode: 0o600 });
   }
   if (previousCredentials) writeFileSync(credentialsPath, JSON.stringify(credentials, null, 2) + "\n", { mode: 0o600 });
-  console.log(`Local budget ready. Use the development credentials in README.md. Restart the Next.js dev server to load ${envPath}.`);
+  console.log(`Local budget ready. Use the development credentials in README.md.${configureEnv ? ` Restart the Next.js dev server to load ${envPath}.` : ""}`);
 }
 
 main().catch((error) => {

@@ -1,16 +1,27 @@
 import Head from "next/head";
+import MonthPicker from "../components/month-picker";
 import { createClient, Session, SupabaseClient } from "@supabase/supabase-js";
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import {
-  Account, Assignment, Category, CategoryGroup, DEFAULT_CATEGORIES, TargetPeriod, Transaction,
-  accountBalance, categoryAvailable, dashboardSummary, monthlyCashflow, parseAmount, parseBalance, readyToAssign,
+  Account, AccountType, ACCOUNT_TYPES, Assignment, Category, CategoryGroup, DEFAULT_CATEGORIES, TargetPeriod, Transaction,
+  accountBalance, categoryAvailable, dashboardSummary, isLiability, monthlyCashflow, parseAmount, parseBalance, readyToAssign,
 } from "../lib/budget";
+import LoanScheduleEditor from "../components/loan-schedule-editor";
+import { LoanSchedule } from "../lib/loan-schedule";
 
-const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+const url = process.env.NODE_ENV === "development" && process.env.NEXT_PUBLIC_COPILOT_LOCAL_BUDGET === "1" && typeof window !== "undefined"
+  ? `${window.location.origin}/__local_supabase`
+  : process.env.NEXT_PUBLIC_SUPABASE_URL;
 const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 const client: SupabaseClient | null = url && key ? createClient(url, key) : null;
 const money = (cents: number) => new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP" }).format(cents / 100);
+const typeLabel = (type: AccountType) => ACCOUNT_TYPES.find(item => item.value === type)?.label ?? "Other";
+const accountBalanceLabel = (account: Account, balance: number) =>
+  isLiability(account.type) ? `${money(Math.abs(balance))} ${balance > 0 ? "credit" : "owed"}` : money(balance);
+const transactionTitle = (transaction: Transaction) => transaction.description.trim() || (
+  transaction.kind === "income" ? "Income" : transaction.kind === "expense" ? "Expense" : transaction.kind === "adjustment" ? "Balance adjustment" : "Transfer"
+);
 const today = () => {
   const date = new Date();
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
@@ -23,7 +34,6 @@ const themeKey = "budget-tracker-theme";
 const sectionPaths = {
   dashboard: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
   budget: "M4 4h16v16H4z M8 8h8 M8 12h3 M8 16h3 M15 12h1 M15 16h1",
-  transactions: "M4 7h15 M15 3l4 4-4 4 M20 17H5 M9 13l-4 4 4 4",
   accounts: "M3 7h18v13H3z M3 7V4h15v3 M16 12h5v4h-5z",
 };
 
@@ -128,10 +138,24 @@ export default function BudgetPage() {
   const [categories, setCategories] = useState<Category[]>([]);
   const [groups, setGroups] = useState<CategoryGroup[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [loanSchedules, setLoanSchedules] = useState<LoanSchedule[]>([]);
   const [assignments, setAssignments] = useState<Assignment[]>([]);
   const [month, setMonth] = useState(today().slice(0, 7));
   const [dashboardMonth, setDashboardMonth] = useState(today().slice(0, 7));
   const [accountName, setAccountName] = useState("");
+  const [accountType, setAccountType] = useState<AccountType>("other");
+  const [editAccountType, setEditAccountType] = useState<AccountType>("other");
+  const [editingType, setEditingType] = useState(false);
+  const [openingBalance, setOpeningBalance] = useState("");
+  const [openingCategory, setOpeningCategory] = useState("");
+  const [createAccountOpen, setCreateAccountOpen] = useState(false);
+  const accountDialogRef = useRef<HTMLDialogElement>(null);
+  const accountTriggerRef = useRef<HTMLButtonElement>(null);
+  const accountDialogWasOpen = useRef(false);
+  const [selectedAccountId, setSelectedAccountId] = useState("");
+  const [renameAccount, setRenameAccount] = useState("");
+  const [editingAccount, setEditingAccount] = useState(false);
+  const accountDetailsRef = useRef<HTMLElement>(null);
   const [categoryName, setCategoryName] = useState("");
   const [newCategoryGroup, setNewCategoryGroup] = useState("");
   const [groupName, setGroupName] = useState("");
@@ -147,16 +171,19 @@ export default function BudgetPage() {
   const [detailPeriod, setDetailPeriod] = useState<TargetPeriod>("monthly");
   const [amount, setAmount] = useState("");
   const [description, setDescription] = useState("");
+  const [payee, setPayee] = useState("");
   const [date, setDate] = useState(today());
   const [kind, setKind] = useState<"income" | "expense" | "transfer">("expense");
-  const [account, setAccount] = useState("");
   const [destination, setDestination] = useState("");
+  const [budgetEffect, setBudgetEffect] = useState<"none" | "loan_disbursement" | "loan_repayment">("none");
   const [category, setCategory] = useState("");
+  const [transactionOpen, setTransactionOpen] = useState(false);
+  const transactionDialogRef = useRef<HTMLDialogElement>(null);
+  const transactionTriggerRef = useRef<HTMLButtonElement>(null);
+  const transactionDialogWasOpen = useRef(false);
   const [assignAmount, setAssignAmount] = useState("");
   const [busy, setBusy] = useState(false);
-  const [view, setView] = useState<"dashboard" | "budget" | "transactions" | "accounts">("dashboard");
-  const [openTransactionOnArrival, setOpenTransactionOnArrival] = useState(false);
-  const transactionDetails = useRef<HTMLDetailsElement>(null);
+  const [view, setView] = useState<"dashboard" | "budget" | "accounts">("dashboard");
   const [reconcileAccount, setReconcileAccount] = useState("");
   const [actualBalance, setActualBalance] = useState("");
   const [reconcileCategory, setReconcileCategory] = useState("");
@@ -203,14 +230,15 @@ export default function BudgetPage() {
       setError(accessError?.message || "This account is not authorized to use the tracker.");
       return;
     }
-    let loadedAccounts: Account[], loadedCategories: Category[], loadedGroups: CategoryGroup[], loadedTransactions: Transaction[], loadedAssignments: Assignment[];
+    let loadedAccounts: Account[], loadedCategories: Category[], loadedGroups: CategoryGroup[], loadedTransactions: Transaction[], loadedAssignments: Assignment[], loadedSchedules: LoanSchedule[];
     try {
-      [loadedAccounts, loadedCategories, loadedGroups, loadedTransactions, loadedAssignments] = await Promise.all([
-        readAll<Account>(client, "budget_accounts", "id,name", "id"),
+      [loadedAccounts, loadedCategories, loadedGroups, loadedTransactions, loadedAssignments, loadedSchedules] = await Promise.all([
+        readAll<Account>(client, "budget_accounts", "id,name,type", "id"),
         readAll<Category>(client, "budget_categories", "id,name,group_id,description,notes,target_amount,target_period", "id"),
         readAll<CategoryGroup>(client, "budget_category_groups", "id,name", "id"),
-        readAll<Transaction>(client, "budget_transactions", "id,account_id,destination_account_id,category_id,date,description,amount,kind", "id"),
+        readAll<Transaction>(client, "budget_transactions", "id,account_id,destination_account_id,category_id,date,description,payee,amount,kind,adjustment_direction,budget_effect", "id"),
         readAll<Assignment>(client, "budget_assignments", "category_id,month,amount", "category_id"),
+        readAll<LoanSchedule>(client, "budget_loan_schedules", "account_id,principal,annual_rate_bps,term_months,first_due_date,installments", "account_id"),
       ]);
     } catch (loadError) {
       setAuthorized(false);
@@ -238,15 +266,20 @@ export default function BudgetPage() {
     setGroups(loadedGroups.sort((a, b) => a.name.localeCompare(b.name)));
     setTransactions(loadedTransactions.sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id)));
     setAssignments(loadedAssignments);
+    setLoanSchedules(loadedSchedules);
     setAuthorized(true);
   }, [session]);
 
   useEffect(() => {
     setAuthorized(false);
-    setAccounts([]); setCategories([]); setGroups([]); setTransactions([]); setAssignments([]);
+    setAccounts([]); setCategories([]); setGroups([]); setTransactions([]); setAssignments([]); setLoanSchedules([]);
     setSelectedCategory(""); setNewCategoryGroup(""); setCreateCategoryForm(null);
-    setView("dashboard"); setOpenTransactionOnArrival(false);
+    setView("dashboard");
     setReconcileAccount(""); setActualBalance(""); setReconcileCategory(""); setReconcileNotice("");
+    setAccountName(""); setAccountType("other"); setEditingType(false); setOpeningBalance(""); setOpeningCategory(""); setCreateAccountOpen(false); setSelectedAccountId(""); setRenameAccount(""); setEditingAccount(false);
+    accountDialogWasOpen.current = false;
+    setTransactionOpen(false); setAmount(""); setDescription(""); setPayee(""); setDate(today()); setKind("expense"); setDestination(""); setBudgetEffect("none"); setCategory("");
+    transactionDialogWasOpen.current = false;
     if (session) void load();
   }, [session, load]);
 
@@ -272,12 +305,36 @@ export default function BudgetPage() {
   }, [createCategoryForm, busy]);
 
   useEffect(() => {
-    if (view === "transactions" && openTransactionOnArrival && transactionDetails.current) {
-      transactionDetails.current.open = true;
-      transactionDetails.current.querySelector("select")?.focus();
-      setOpenTransactionOnArrival(false);
+    const dialog = accountDialogRef.current;
+    if (!dialog) return;
+    if (createAccountOpen && !dialog.open) {
+      dialog.showModal();
+      accountDialogWasOpen.current = true;
+      dialog.querySelector("input")?.focus();
+    } else if (!createAccountOpen && dialog.open) {
+      dialog.close();
     }
-  }, [view, openTransactionOnArrival]);
+    if (!createAccountOpen && !busy && accountDialogWasOpen.current) {
+      accountTriggerRef.current?.focus();
+      accountDialogWasOpen.current = false;
+    }
+  }, [createAccountOpen, busy]);
+
+  useEffect(() => {
+    const dialog = transactionDialogRef.current;
+    if (!dialog) return;
+    if (transactionOpen && !dialog.open) {
+      dialog.showModal();
+      transactionDialogWasOpen.current = true;
+      dialog.querySelector("select")?.focus();
+    } else if (!transactionOpen && dialog.open) {
+      dialog.close();
+    }
+    if (!transactionOpen && !busy && transactionDialogWasOpen.current) {
+      transactionTriggerRef.current?.focus();
+      transactionDialogWasOpen.current = false;
+    }
+  }, [transactionOpen, busy]);
 
   async function perform(action: () => PromiseLike<{ error: { message: string } | null }>, clear?: () => void) {
     setBusy(true); setError("");
@@ -301,13 +358,51 @@ export default function BudgetPage() {
     event.preventDefault();
     if (!client || !session) return;
     const cents = parseAmount(amount);
-    if (!cents || !account || (kind === "expense" && !category) || (kind === "transfer" && (!destination || destination === account))) {
-      setError("Enter a positive amount and choose valid accounts and category."); return;
+    const source = accounts.find(item => item.id === selectedAccountId);
+    const targetAccount = accounts.find(item => item.id === destination);
+    if (!cents || !source || (kind === "expense" && !categories.some(item => item.id === category))
+      || (kind === "transfer" && (!accounts.some(item => item.id === destination) || destination === source.id))) {
+      setError("Enter a positive amount and choose a valid category or destination account."); return;
+    }
+    if (kind === "transfer" && budgetEffect !== "none") {
+      const sourceSpending = source && !isLiability(source.type);
+      const targetSpending = targetAccount && !isLiability(targetAccount.type);
+      if ((budgetEffect === "loan_disbursement" && !(source?.type === "loan" && targetSpending))
+        || (budgetEffect === "loan_repayment" && !(targetAccount?.type === "loan" && sourceSpending))) {
+        setError("Choose a loan and a spending account for this transfer."); return;
+      }
+      if (budgetEffect === "loan_repayment" && !categories.some(item => item.id === category)) {
+        setError("Choose a category for the loan principal payment."); return;
+      }
+    }
+    if (kind !== "transfer" && !payee.trim()) {
+      setError(kind === "income" ? "Enter who the money was received from." : "Enter a payee."); return;
     }
     await perform(() => client!.from("budget_transactions").insert({
-      user_id: session.user.id, account_id: account, category_id: kind === "expense" ? category : null,
-      destination_account_id: kind === "transfer" ? destination : null, date, kind, description, amount: cents,
-    }), () => { setAmount(""); setDescription(""); });
+      user_id: session.user.id, account_id: source.id, category_id: kind === "expense" || (kind === "transfer" && budgetEffect === "loan_repayment") ? category : null,
+      destination_account_id: kind === "transfer" ? destination : null, date, kind, description: description.trim(),
+      payee: kind === "transfer" ? null : payee.trim(), amount: cents, budget_effect: kind === "transfer" ? budgetEffect : "none",
+    }), () => {
+      resetTransactionDraft(); setTransactionOpen(false); setReconcileNotice("Transaction added.");
+    });
+  }
+  function resetTransactionDraft() {
+    setAmount(""); setDescription(""); setPayee(""); setDate(today()); setKind("expense"); setDestination(""); setBudgetEffect("none"); setCategory("");
+  }
+  function closeTransactionDialog() {
+    if (busy) return;
+    setTransactionOpen(false); resetTransactionDraft(); setError("");
+  }
+  function showAccountsForTransactions() {
+    setSelectedAccountId(""); setEditingAccount(false); setRenameAccount("");
+    setReconcileAccount(""); setActualBalance(""); setReconcileCategory(""); setReconcileNotice(""); setError("");
+    setView("accounts");
+  }
+  async function deleteTransaction(transaction: Transaction) {
+    if (!client) return;
+    const message = transaction.kind === "transfer" ? "Delete this transfer from both accounts?" : "Delete this transaction?";
+    if (!window.confirm(message)) return;
+    await perform(() => client!.from("budget_transactions").delete().eq("id", transaction.id), () => setReconcileNotice("Transaction deleted."));
   }
   async function assign(event: FormEvent) {
     event.preventDefault();
@@ -360,31 +455,102 @@ export default function BudgetPage() {
   async function reconcile(event: FormEvent) {
     event.preventDefault();
     if (!client || !session) return;
-    const target = parseBalance(actualBalance);
     const selectedAccount = accounts.find(a => a.id === reconcileAccount);
+    const entered = parseBalance(actualBalance);
+    const target = entered !== null && selectedAccount && isLiability(selectedAccount.type) ? -entered : entered;
     const current = accountBalance(reconcileAccount, transactions);
     const difference = target === null ? null : target - current;
     if (!selectedAccount || difference === null || !Number.isSafeInteger(current) || !Number.isSafeInteger(difference)) {
       setError("Enter a valid balance with up to two decimal places."); return;
     }
     if (difference === 0) { setError("The balances already match; no adjustment is needed."); return; }
-    if (difference < 0 && !categories.some(c => c.id === reconcileCategory)) {
+    if (!isLiability(selectedAccount.type) && difference < 0 && !categories.some(c => c.id === reconcileCategory)) {
       setError("Choose a category for the expense adjustment."); return;
     }
     await perform(async () => {
-      const latest = await readAll<Transaction>(client!, "budget_transactions", "id,account_id,destination_account_id,category_id,date,description,amount,kind", "id");
+      const latest = await readAll<Transaction>(client!, "budget_transactions", "id,account_id,destination_account_id,category_id,date,description,payee,amount,kind,adjustment_direction,budget_effect", "id");
       if (accountBalance(selectedAccount.id, latest) !== current) {
         setTransactions(latest.sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id)));
         return { error: { message: "The account balance changed. Review the updated difference before saving." } };
       }
       return client!.from("budget_transactions").insert({
-        user_id: session.user.id, account_id: selectedAccount.id, category_id: difference < 0 ? reconcileCategory : null,
-        destination_account_id: null, date: today(), kind: difference < 0 ? "expense" : "income",
+        user_id: session.user.id, account_id: selectedAccount.id, category_id: !isLiability(selectedAccount.type) && difference < 0 ? reconcileCategory : null,
+        destination_account_id: null, date: today(), kind: isLiability(selectedAccount.type) ? "adjustment" : difference < 0 ? "expense" : "income",
+        adjustment_direction: isLiability(selectedAccount.type) ? difference < 0 ? "decrease" : "increase" : null,
         description: "Balance reconciliation", amount: Math.abs(difference),
       });
     }, () => {
       setReconcileAccount(""); setActualBalance(""); setReconcileCategory("");
       setReconcileNotice(`${selectedAccount.name} reconciled. The adjustment was added to transactions.`);
+    });
+  }
+  async function createAccount(event: FormEvent) {
+    event.preventDefault();
+    if (!client || !session) return;
+    const entered = openingBalance.trim() ? parseBalance(openingBalance.trim()) : 0;
+    const balance = entered !== null && isLiability(accountType) ? -entered : entered;
+    if (!accountName.trim()) { setError("Enter an account name."); return; }
+    if (balance === null) { setError("Enter a valid opening balance with up to two decimal places."); return; }
+    if (!isLiability(accountType) && balance < 0 && !categories.some(c => c.id === openingCategory)) {
+      setError("Choose a category for the negative opening balance."); return;
+    }
+    await perform(async () => {
+      const result = await client!.rpc("create_budget_account", {
+        account_name: accountName.trim(), opening_balance: balance,
+        opening_category: !isLiability(accountType) && balance < 0 ? openingCategory : null, opening_date: today(), account_type: accountType,
+      });
+      if (!result.error && typeof result.data !== "string") return { error: { message: "The account was created, but its identifier could not be retrieved. Refresh before trying again." } };
+      return result;
+    }, () => {
+      setAccountName(""); setAccountType("other"); setOpeningBalance(""); setOpeningCategory("");
+      setCreateAccountOpen(false);
+      setEditingAccount(false);
+      setReconcileAccount(""); setReconcileNotice("Account added.");
+    });
+  }
+  function closeAccountDialog() {
+    if (busy) return;
+    setCreateAccountOpen(false); setAccountName(""); setAccountType("other"); setOpeningBalance(""); setOpeningCategory(""); setError("");
+  }
+  function openAccountDialog() {
+    setError(""); setView("accounts"); setCreateAccountOpen(true);
+  }
+  function selectAccount(id: string) {
+    setSelectedAccountId(id); setEditingAccount(false); setEditingType(false); setRenameAccount("");
+    setReconcileAccount(""); setActualBalance(""); setReconcileCategory(""); setReconcileNotice(""); setError("");
+    if (typeof window.matchMedia === "function" && window.matchMedia("(max-width: 1279px)").matches) {
+      accountDetailsRef.current?.scrollIntoView({ block: "start" });
+    }
+  }
+  async function saveAccountName(event: FormEvent) {
+    event.preventDefault();
+    if (!client || !activeAccount) return;
+    const name = renameAccount.trim();
+    if (!name) { setError("Enter an account name."); return; }
+    await perform(() => client!.from("budget_accounts").update({ name }).eq("id", activeAccount.id), () => {
+      setEditingAccount(false); setReconcileNotice("Account renamed.");
+    });
+  }
+  async function saveAccountType(event: FormEvent) {
+    event.preventDefault();
+    if (!client || !activeAccount || !ACCOUNT_TYPES.some(item => item.value === editAccountType)) return;
+    await perform(() => client!.from("budget_accounts").update({ type: editAccountType }).eq("id", activeAccount.id), () => {
+      setEditingType(false); setReconcileAccount(""); setReconcileNotice("Account type updated. Existing transactions remain unchanged.");
+    });
+  }
+  async function deleteAccount(selectedAccount: Account) {
+    if (!client) return;
+    if (transactions.some(t => t.account_id === selectedAccount.id || t.destination_account_id === selectedAccount.id)) {
+      setError("This account has transactions. Delete them from account details before deleting the account."); return;
+    }
+    if (!window.confirm(`Delete ${selectedAccount.name}? This cannot be undone.`)) return;
+    await perform(async () => {
+      const result = await client!.from("budget_accounts").delete().eq("id", selectedAccount.id);
+      if (result.error?.code === "23503") return { error: { message: "This account has transactions. Delete them from account details before deleting the account." } };
+      return result;
+    }, () => {
+      setSelectedAccountId(""); setEditingAccount(false); setReconcileAccount("");
+      setReconcileNotice("Account deleted.");
     });
   }
   const field = (label: string, child: React.ReactNode) => <label className="grid min-w-0 gap-2 text-sm font-medium">{label}{child}</label>;
@@ -397,9 +563,13 @@ export default function BudgetPage() {
     .filter(c => c.amount > 0)
     .sort((a, b) => b.amount - a.amount || a.name.localeCompare(b.name));
   const selectedBalance = reconcileAccount ? accountBalance(reconcileAccount, transactions) : 0;
-  const parsedBalance = parseBalance(actualBalance);
+  const enteredBalance = parseBalance(actualBalance);
+  const parsedBalance = enteredBalance !== null && accounts.find(a => a.id === reconcileAccount && isLiability(a.type)) ? -enteredBalance : enteredBalance;
   const difference = parsedBalance === null ? null : parsedBalance - selectedBalance;
   const validDifference = difference !== null && Number.isSafeInteger(selectedBalance) && Number.isSafeInteger(difference);
+  const activeAccount = accounts.find(a => a.id === selectedAccountId);
+  const activeTransactions = activeAccount ? transactions.filter(t => t.account_id === activeAccount.id || t.destination_account_id === activeAccount.id) : [];
+  const initialBalance = openingBalance.trim() ? parseBalance(openingBalance.trim()) : 0;
 
   return <div className={theme === "dark" ? "dark" : ""}><main className="min-h-screen bg-slate-50 text-slate-900 antialiased dark:bg-slate-900 dark:text-slate-100 dark:[color-scheme:dark]">
     <Head><title>Budget tracker</title><meta name="robots" content="noindex, nofollow" /></Head>
@@ -415,7 +585,7 @@ export default function BudgetPage() {
         </div>
       </header>
       {themeError && <p role="status" className="mt-5 text-sm text-slate-700 dark:text-slate-300">{themeError}</p>}
-      {error && !createCategoryForm && <p role="alert" className="mt-5 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-900 dark:border-red-800 dark:bg-red-900/30 dark:text-red-200">{error}</p>}
+      {error && !createCategoryForm && !createAccountOpen && !transactionOpen && <p role="alert" className="mt-5 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-900 dark:border-red-800 dark:bg-red-900/30 dark:text-red-200">{error}</p>}
       {!client ? <p className="mt-8">Supabase is not configured. Set the project URL and public key before using the tracker.</p>
         : checking ? <p className="mt-8">Loading…</p>
         : !session ? <form onSubmit={signIn} className={`${panel} mx-auto my-12 grid max-w-md gap-5 p-6 sm:my-20 sm:p-8`}>
@@ -425,8 +595,8 @@ export default function BudgetPage() {
           <button className={button} disabled={busy}>Sign in</button>
         </form> : !authorized ? <p className="mt-8">Your budget is unavailable. Check your account access or sign out.</p> : <div className="mt-5 grid items-start gap-5 md:grid-cols-[12rem_minmax(0,1fr)] lg:gap-6">
           <aside className={`${panel} min-w-0 p-2 md:sticky md:top-6 md:p-3`}>
-          <nav aria-label="Budget tracker sections" className="grid grid-cols-4 gap-1 md:grid-cols-1 md:gap-2">
-            {(["dashboard", "budget", "transactions", "accounts"] as const).map(section => <button
+          <nav aria-label="Budget tracker sections" className="grid grid-cols-3 gap-1 md:grid-cols-1 md:gap-2">
+            {(["dashboard", "budget", "accounts"] as const).map(section => <button
               key={section}
               type="button"
               aria-current={view === section ? "page" : undefined}
@@ -437,12 +607,12 @@ export default function BudgetPage() {
           {view === "budget" && <div className="mt-6 hidden border-t border-slate-200 px-2 pb-2 pt-5 dark:border-slate-700 md:block">
             <div className="flex items-center justify-between gap-2"><h2 className="text-sm font-bold">Accounts</h2><button type="button" className="text-sm font-semibold text-blue-800 underline dark:text-blue-300" onClick={() => setView("accounts")}>Manage</button></div>
             <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">Current balances</p>
-            {accounts.length === 0 ? <p className="mt-3 text-sm text-slate-600 dark:text-slate-300">No accounts yet.</p> : <ul className="mt-3 space-y-3">{accounts.map(a => <li key={a.id} className="text-sm"><span className="block break-words font-medium">{a.name}</span><span className="tabular-nums text-slate-600 dark:text-slate-300">{money(accountBalance(a.id, transactions))}</span></li>)}</ul>}
+            {accounts.length === 0 ? <p className="mt-3 text-sm text-slate-600 dark:text-slate-300">No accounts yet.</p> : <ul className="mt-3 space-y-3">{accounts.map(a => <li key={a.id} className="text-sm"><span className="block break-words font-medium">{a.name}</span><span className="tabular-nums text-slate-600 dark:text-slate-300">{accountBalanceLabel(a, accountBalance(a.id, transactions))}</span></li>)}</ul>}
           </div>}
           {view === "budget" && <details className="mx-2 mt-3 border-t border-slate-200 py-3 dark:border-slate-700 md:hidden">
             <summary className="cursor-pointer text-sm font-bold">Account overview</summary>
             <p className="mt-2 text-xs text-slate-600 dark:text-slate-300">Current balances</p>
-            {accounts.length === 0 ? <p className="mt-2 text-sm">No accounts yet.</p> : <ul className="mt-2 space-y-2">{accounts.map(a => <li key={a.id} className="flex justify-between gap-4 text-sm"><span className="break-words">{a.name}</span><span className="tabular-nums">{money(accountBalance(a.id, transactions))}</span></li>)}</ul>}
+            {accounts.length === 0 ? <p className="mt-2 text-sm">No accounts yet.</p> : <ul className="mt-2 space-y-2">{accounts.map(a => <li key={a.id} className="flex justify-between gap-4 text-sm"><span className="break-words">{a.name}</span><span className="tabular-nums">{accountBalanceLabel(a, accountBalance(a.id, transactions))}</span></li>)}</ul>}
             <button type="button" className="mt-3 text-sm font-semibold text-blue-800 underline dark:text-blue-300" onClick={() => setView("accounts")}>Manage accounts</button>
           </details>}
           </aside>
@@ -451,15 +621,15 @@ export default function BudgetPage() {
             <div className="flex flex-wrap items-end justify-between gap-4">
               <div><h2 className="text-2xl font-semibold tracking-tight">Dashboard</h2><p className="mt-1 text-sm text-slate-600 dark:text-slate-400">See where your money stands.</p></div>
               <div className="flex w-full flex-wrap items-end gap-3 sm:w-auto">
-              <div className="min-w-0 flex-1 basis-40 sm:w-44 sm:flex-none sm:basis-auto">{field("Dashboard month", <input className={input} type="month" required value={dashboardMonth} onChange={e => { if (e.target.validity.valid && e.target.value) setDashboardMonth(e.target.value); }} />)}</div>
-              <button type="button" className={button} onClick={() => { setOpenTransactionOnArrival(true); setView("transactions"); }}><span aria-hidden="true" className="text-lg leading-none">+</span>Add transaction</button>
+              <div className="min-w-0 flex-1 basis-40 sm:w-48 sm:flex-none sm:basis-auto"><MonthPicker label="Dashboard month" value={dashboardMonth} onChange={setDashboardMonth} /></div>
+              <button type="button" className={button} onClick={showAccountsForTransactions}><span aria-hidden="true" className="text-lg leading-none">+</span>Add transaction</button>
               </div>
             </div>
             <dl className={`${panel} grid grid-cols-2 xl:grid-cols-4`}>
               <div className="p-4 sm:p-5">
-                <dt className="text-sm font-medium text-slate-600 dark:text-slate-400">Total balance</dt>
+                <dt className="text-sm font-medium text-slate-600 dark:text-slate-400">Net worth</dt>
                 <dd className="mt-2 break-words text-lg font-semibold tracking-tight tabular-nums sm:text-2xl">{money(dashboard.balance)}</dd>
-                <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">Across all accounts</p>
+                <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">Assets {money(dashboard.assets)} · Debts {money(dashboard.liabilities)}</p>
               </div>
               {([["Monthly income", dashboard.income], ["Monthly expense", dashboard.expenses], ["Cashflow", dashboard.cashflow]] as const).map(([label, value]) => <div key={label} className="p-4 sm:p-5">
                 <dt className="text-sm font-medium text-slate-600 dark:text-slate-400">{label}</dt>
@@ -467,7 +637,7 @@ export default function BudgetPage() {
                 <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">{label === "Cashflow" ? "Income minus expenses" : "Selected month"}</p>
               </div>)}
             </dl>
-            {accounts.length === 0 && <p className="text-sm">Start by <button type="button" className="font-semibold text-blue-800 underline dark:text-blue-300" onClick={() => setView("accounts")}>adding an account</button>.</p>}
+            {accounts.length === 0 && <p className="text-sm">Start by <button type="button" className="font-semibold text-blue-800 underline dark:text-blue-300" onClick={openAccountDialog}>adding an account</button>.</p>}
             <div className="grid items-start gap-4 xl:grid-cols-2">
             <div className={`${panel} min-w-0 p-5`}><h3 className="text-lg font-semibold tracking-tight">Cashflow</h3><p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Income and expenses by month. Transfers are excluded.</p>
             <CashflowChart months={cashflowMonths} />
@@ -475,9 +645,9 @@ export default function BudgetPage() {
             <div className={`${panel} min-w-0 p-5 xl:col-start-2 xl:row-span-2 xl:row-start-1`}><h3 className="text-lg font-semibold tracking-tight">Cashflow breakdown</h3><p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Expenses by category for the selected month.</p>
               <SpendingChart entries={breakdown.map(c => ({ id: c.id, label: c.name, amount: c.amount }))} />
             </div>
-            <div className={`${panel} min-w-0 p-5 xl:col-start-1 xl:row-start-2`}><div className="flex flex-wrap items-center justify-between gap-3"><h3 className="text-lg font-semibold tracking-tight">Recent transactions</h3><button type="button" className={secondaryButton} onClick={() => setView("transactions")}>View all transactions</button></div>
+            <div className={`${panel} min-w-0 p-5 xl:col-start-1 xl:row-start-2`}><div className="flex flex-wrap items-center justify-between gap-3"><h3 className="text-lg font-semibold tracking-tight">Recent transactions</h3><button type="button" className={secondaryButton} onClick={showAccountsForTransactions}>View accounts</button></div>
               <div className="mt-3 divide-y divide-slate-100 dark:divide-slate-800">
-                {transactions.length === 0 ? <p className="py-3 text-sm text-slate-600 dark:text-slate-300">No transactions yet. Add one to get started.</p> : transactions.slice(0, 5).map(t => <div key={t.id} className="flex flex-wrap items-center justify-between gap-3 py-3"><div className="min-w-0"><strong className="break-words text-sm font-semibold">{t.description}</strong><p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">{t.date} · {t.kind} · {accounts.find(a => a.id === t.account_id)?.name}{t.kind === "expense" ? ` · ${categories.find(c => c.id === t.category_id)?.name}` : t.kind === "transfer" ? ` → ${accounts.find(a => a.id === t.destination_account_id)?.name}` : ""}</p></div><span className={`text-sm font-semibold tabular-nums ${t.kind === "income" ? "text-emerald-700 dark:text-emerald-400" : ""}`}>{money(t.amount)}</span></div>)}
+                {transactions.length === 0 ? <p className="py-3 text-sm text-slate-600 dark:text-slate-300">No transactions yet. Add one to get started.</p> : transactions.slice(0, 5).map(t => <div key={t.id} className="flex flex-wrap items-center justify-between gap-3 py-3"><div className="min-w-0"><strong className="break-words text-sm font-semibold">{transactionTitle(t)}</strong><p className="mt-1 break-words text-xs leading-relaxed text-slate-600 dark:text-slate-400">{t.date} · {t.kind} · {accounts.find(a => a.id === t.account_id)?.name}{t.kind === "expense" ? ` · ${categories.find(c => c.id === t.category_id)?.name}` : t.kind === "transfer" ? ` → ${accounts.find(a => a.id === t.destination_account_id)?.name}` : ""}{t.payee ? ` · ${t.kind === "income" ? "From" : "To"} ${t.payee}` : ""}</p></div><span className={`text-sm font-semibold tabular-nums ${t.kind === "income" ? "text-emerald-700 dark:text-emerald-400" : ""}`}>{money(t.amount)}</span></div>)}
               </div>
             </div>
             </div>
@@ -487,16 +657,16 @@ export default function BudgetPage() {
               <div><h2 className="text-2xl font-semibold tracking-tight">Your budget</h2><p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Plan what your money needs to do this month.</p></div>
               <div className="flex items-end gap-2">
                 <button type="button" aria-label="Previous month" disabled={busy} onClick={() => stepMonth(-1)} className={`${secondaryButton} h-11 w-11 shrink-0 text-xl`}>‹</button>
-                <div className="w-40">{field("Budget month", <input className={input} type="month" required disabled={busy} value={month} onChange={e => changeMonth(e.target.value)} />)}</div>
+                <div className="w-44 sm:w-48"><MonthPicker label="Budget month" value={month} onChange={changeMonth} disabled={busy} align="end" /></div>
                 <button type="button" aria-label="Next month" disabled={busy} onClick={() => stepMonth(1)} className={`${secondaryButton} h-11 w-11 shrink-0 text-xl`}>›</button>
               </div>
             </div>
             <div className={`mt-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border px-5 py-5 ${ready < 0 ? "border-red-200 bg-red-50 dark:border-red-900 dark:bg-red-900/30" : "border-emerald-200 bg-emerald-50 dark:border-emerald-900 dark:bg-emerald-900/30"}`}>
-              <div><p className="font-semibold">Ready to assign</p><p className={`mt-1 text-sm ${ready < 0 ? "text-red-800 dark:text-red-200" : "text-emerald-800 dark:text-emerald-200"}`}>Income not yet assigned to categories</p></div>
+              <div><p className="font-semibold">Ready to assign</p><p className={`mt-1 text-sm ${ready < 0 ? "text-red-800 dark:text-red-200" : "text-emerald-800 dark:text-emerald-200"}`}>Income and loan funding not yet assigned to categories</p></div>
               <p className={`text-2xl font-bold tabular-nums ${ready < 0 ? "text-red-800 dark:text-red-300" : "text-emerald-800 dark:text-emerald-300"}`}>{money(ready)}</p>
-              {ready < 0 && <p className="w-full text-sm text-red-800 dark:text-red-300">You have assigned more than your income.</p>}
+              {ready < 0 && <p className="w-full text-sm text-red-800 dark:text-red-300">You have assigned more than your available funds.</p>}
             </div>
-            {accounts.length === 0 && <p className="mt-5 text-sm text-slate-700 dark:text-slate-300">Start by <button type="button" className="font-semibold text-blue-800 dark:text-blue-300 underline" onClick={() => setView("accounts")}>adding an account</button>, then record income to fund your budget.</p>}
+            {accounts.length === 0 && <p className="mt-5 text-sm text-slate-700 dark:text-slate-300">Start by <button type="button" className="font-semibold text-blue-800 dark:text-blue-300 underline" onClick={openAccountDialog}>adding an account</button>, then record income to fund your budget.</p>}
               <div className="mt-8">
                 <div className="flex flex-wrap items-center gap-2">
                   <h3 className="mr-auto text-lg font-semibold tracking-tight">Categories</h3>
@@ -571,56 +741,85 @@ export default function BudgetPage() {
                 </div>
               </div>
           </section>}
-          {view === "transactions" && <section>
-                <h2 className="text-2xl font-semibold tracking-tight">Transactions</h2>
-                <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Record income, spending, and transfers between accounts.</p>
-                {accounts.length === 0 && <p className="mt-4 text-sm text-slate-700 dark:text-slate-300">You’ll need to <button type="button" className="font-semibold text-blue-800 dark:text-blue-300 underline" onClick={() => setView("accounts")}>add an account</button> before recording a transaction.</p>}
-                <details ref={transactionDetails} className="mt-6">
-                  <summary className={`${button} cursor-pointer`}>New transaction</summary>
-                <form onSubmit={addTransaction} className={`${panel} mt-4 grid max-w-3xl gap-5 p-5 sm:grid-cols-2 sm:p-6`}>
-                  {field("Type", <select className={input} value={kind} onChange={e => setKind(e.target.value as typeof kind)}><option value="expense">Expense</option><option value="income">Income</option><option value="transfer">Transfer</option></select>)}
-                  {field("Account", <select className={input} value={account} onChange={e => setAccount(e.target.value)} required><option value="">Select account</option>{accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select>)}
-                  {kind === "expense" && field("Category", <select className={input} value={category} onChange={e => setCategory(e.target.value)} required><option value="">Select category</option>{categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select>)}
-                  {kind === "transfer" && field("Destination account", <select className={input} value={destination} onChange={e => setDestination(e.target.value)} required><option value="">Select account</option>{accounts.filter(a => a.id !== account).map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select>)}
-                  {field("Amount (PHP)", <input className={input} inputMode="decimal" value={amount} onChange={e => setAmount(e.target.value)} required />)}
-                  {field("Date", <input className={input} type="date" max={today()} value={date} onChange={e => setDate(e.target.value)} required />)}
-                  {field("Description", <input className={input} value={description} onChange={e => setDescription(e.target.value)} required maxLength={200} />)}
-                  <div className="sm:col-span-2"><button className={button} disabled={busy}>Add transaction</button></div>
-                </form>
-                </details>
-                <div className={`${panel} mt-6 divide-y divide-slate-100 dark:divide-slate-800`}>
-                  {transactions.length === 0 ? <p className="p-6 text-sm text-slate-600 dark:text-slate-400">No transactions yet.</p> : transactions.map(t => <div key={t.id} className="flex flex-wrap items-center justify-between gap-4 px-5 py-4 sm:px-6">
-                    <div className="min-w-0 flex-1 basis-52"><strong className="break-words text-sm font-semibold">{t.description}</strong><p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">{t.date} · {t.kind} · {accounts.find(a => a.id === t.account_id)?.name}{t.kind === "expense" ? ` · ${categories.find(c => c.id === t.category_id)?.name}` : t.kind === "transfer" ? ` → ${accounts.find(a => a.id === t.destination_account_id)?.name}` : ""}</p></div>
-                    <div className="flex items-center gap-4"><span className={`text-sm font-semibold tabular-nums ${t.kind === "income" ? "text-emerald-700 dark:text-emerald-400" : ""}`}>{money(t.amount)}</span><button type="button" className="min-h-11 rounded-lg px-3 text-xs font-medium text-red-800 underline decoration-red-300 underline-offset-4 hover:bg-red-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-600 disabled:opacity-50 dark:text-red-300 dark:hover:bg-red-900/30" disabled={busy} onClick={() => { if (window.confirm("Delete this transaction?")) void perform(() => client.from("budget_transactions").delete().eq("id", t.id)); }}>Delete<span className="sr-only"> {t.description}</span></button></div>
-                  </div>)}
-                </div>
-              </section>}
-            {view === "accounts" && <section><h2 className="text-2xl font-semibold tracking-tight">Accounts</h2><p className="mt-1 max-w-2xl text-sm leading-relaxed text-slate-600 dark:text-slate-400">Add income to record an opening balance, or reconcile an account to match its current balance.</p>
+            {view === "accounts" && <section><div className="flex flex-wrap items-start justify-between gap-4"><div><h2 className="text-2xl font-semibold tracking-tight">Accounts</h2><p className="mt-1 max-w-2xl text-sm leading-relaxed text-slate-600 dark:text-slate-400">Review your balances, manage accounts, and reconcile them with your records.</p></div><button ref={accountTriggerRef} type="button" className={button} disabled={busy} aria-haspopup="dialog" aria-controls="create-account-dialog" onClick={openAccountDialog}>Add account</button></div>
               {reconcileNotice && <p role="status" className="mt-5 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900 dark:border-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-200">{reconcileNotice}</p>}
-              <div className={`${panel} mt-6 divide-y divide-slate-100 dark:divide-slate-800`}>{accounts.length === 0 ? <p className="p-6 text-sm text-slate-600 dark:text-slate-400">Add your first savings account.</p> : accounts.map(a => <div key={a.id} className="px-5 py-5 sm:px-6">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex min-w-0 items-center gap-3"><span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"><SectionIcon name="accounts" /></span><strong className="break-words text-sm font-semibold">{a.name}</strong></div>
-                  <div className="flex flex-wrap items-center gap-4">
-                    <span className={`text-lg font-semibold tracking-tight tabular-nums ${accountBalance(a.id, transactions) < 0 ? "text-red-800 dark:text-red-300" : ""}`}>{money(accountBalance(a.id, transactions))}</span>
-                    <button type="button" className={secondaryButton} aria-expanded={reconcileAccount === a.id} aria-controls={`reconcile-${a.id}`} onClick={() => { setReconcileAccount(reconcileAccount === a.id ? "" : a.id); setActualBalance(""); setReconcileCategory(""); setReconcileNotice(""); setError(""); }}>Reconcile<span className="sr-only"> {a.name}</span></button>
+              <div className={`${panel} mt-6 flex flex-wrap items-baseline justify-between gap-3 px-5 py-4 sm:px-6`}>
+                <div><h3 className="font-semibold">Net worth</h3><p className="mt-1 text-sm text-slate-600 dark:text-slate-300">Assets {money(dashboard.assets)} · Debts {money(dashboard.liabilities)}</p></div>
+                <p className={`break-words text-2xl font-semibold tabular-nums ${dashboard.balance < 0 ? "text-red-800 dark:text-red-300" : ""}`}>{money(dashboard.balance)}</p>
+              </div>
+              <div className="mt-6 grid items-start gap-6 xl:grid-cols-[minmax(18rem,0.8fr)_minmax(0,1.2fr)]">
+              <div className={`${panel} overflow-hidden`}><h3 className="border-b border-slate-200 px-5 py-4 font-semibold dark:border-slate-700">Your accounts</h3>
+                {accounts.length === 0 ? <p className="p-5 text-sm text-slate-600 dark:text-slate-300">Add your first account to start tracking a balance.</p> : <ul className="divide-y divide-slate-100 dark:divide-slate-700">{accounts.map(a => <li key={a.id}>
+                  <button type="button" disabled={busy} aria-label={`View ${a.name}`} aria-pressed={activeAccount?.id === a.id} aria-controls="account-details" onClick={() => selectAccount(a.id)} className={`flex min-h-16 w-full flex-wrap items-center justify-between gap-3 px-5 py-4 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-50 dark:focus-visible:outline-blue-400 ${activeAccount?.id === a.id ? "bg-blue-50 dark:bg-blue-900/30" : "hover:bg-slate-50 dark:hover:bg-slate-700"}`}>
+                    <span className="min-w-0"><strong className="block break-words text-sm font-semibold">{a.name}</strong><span className="text-xs text-slate-600 dark:text-slate-300">{typeLabel(a.type)}</span></span><span className={`min-w-0 break-all text-sm font-semibold tabular-nums ${accountBalance(a.id, transactions) < 0 ? "text-red-800 dark:text-red-300" : ""}`}>{accountBalanceLabel(a, accountBalance(a.id, transactions))}</span>
+                  </button>
+                </li>)}</ul>}
+              </div>
+              <aside ref={accountDetailsRef} id="account-details" aria-label="Account details" className={`${panel} min-w-0 scroll-mt-4 p-5 sm:p-6`}>
+                {!activeAccount ? <div><h3 className="font-semibold">Account details</h3><p className="mt-2 text-sm text-slate-600 dark:text-slate-300">{accounts.length ? "Select an account to see its balance and transactions." : "Add an account to see its balance and transactions."}</p></div> : <>
+                  <div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><h3 className="break-words text-xl font-semibold">{activeAccount.name}</h3><p className="mt-1 text-sm text-slate-600 dark:text-slate-300">{typeLabel(activeAccount.type)} · Tracked balance</p><p className={`mt-1 break-words text-2xl font-semibold tabular-nums ${accountBalance(activeAccount.id, transactions) < 0 ? "text-red-800 dark:text-red-300" : ""}`}>{accountBalanceLabel(activeAccount, accountBalance(activeAccount.id, transactions))}</p></div>
+                    <button type="button" className={secondaryButton} aria-expanded={reconcileAccount === activeAccount.id} aria-controls={reconcileAccount === activeAccount.id ? `reconcile-${activeAccount.id}` : undefined} onClick={() => { setReconcileAccount(reconcileAccount === activeAccount.id ? "" : activeAccount.id); setActualBalance(""); setReconcileCategory(""); setReconcileNotice(""); setError(""); }}>Reconcile<span className="sr-only"> {activeAccount.name}</span></button>
                   </div>
-                </div>
-                {reconcileAccount === a.id && <form id={`reconcile-${a.id}`} onSubmit={reconcile} className="mt-5 grid max-w-xl gap-5 border-t border-slate-200 pt-5 dark:border-slate-700">
-                  <div><h3 className="font-bold">Reconcile {a.name}</h3><p className="mt-1 text-sm text-slate-600 dark:text-slate-300">Enter your current balance. We’ll add one adjustment dated today; existing transactions stay unchanged.</p></div>
-                  {field("Actual balance (PHP)", <input className={input} inputMode="decimal" value={actualBalance} onChange={e => setActualBalance(e.target.value)} placeholder="e.g. 1250.00" required />)}
+                  {reconcileAccount === activeAccount.id && <form id={`reconcile-${activeAccount.id}`} onSubmit={reconcile} className="mt-5 grid gap-5 border-t border-slate-200 pt-5 dark:border-slate-700">
+                  <div><h4 className="font-bold">Reconcile {activeAccount.name}</h4><p className="mt-1 text-sm text-slate-600 dark:text-slate-300">Enter your current balance. We’ll add one adjustment dated today; existing transactions stay unchanged.</p></div>
+                  {field(isLiability(activeAccount.type) ? "Actual amount owed (PHP)" : "Actual balance (PHP)", <input className={input} inputMode="decimal" value={actualBalance} onChange={e => setActualBalance(e.target.value)} placeholder="e.g. 1250.00" required />)}
+                  {isLiability(activeAccount.type) && <p className="text-xs text-slate-600 dark:text-slate-300">Enter a positive amount owed, or a negative amount for a credit balance. The adjustment does not affect the budget.</p>}
                   {actualBalance && !validDifference && <p className="text-sm text-red-800 dark:text-red-300">Enter a valid balance with up to two decimal places.</p>}
                   {validDifference && <div aria-live="polite" className="text-sm text-slate-700 dark:text-slate-300">
-                    <p>Tracked balance: <strong>{money(selectedBalance)}</strong></p>
-                    {difference === 0 ? <p className="mt-1 font-semibold">Balances match. No adjustment needed.</p> : <p className="mt-1">Adjustment: <strong>{difference! > 0 ? "+" : "−"}{money(Math.abs(difference!))}</strong> {difference! > 0 ? "as income, ready to assign." : "as an expense in the selected category."}</p>}
+                    <p>Tracked balance: <strong>{accountBalanceLabel(activeAccount, selectedBalance)}</strong></p>
+                    {difference === 0 ? <p className="mt-1 font-semibold">Balances match. No adjustment needed.</p> : <p className="mt-1">Adjustment: <strong>{difference! > 0 ? "+" : "−"}{money(Math.abs(difference!))}</strong> {isLiability(activeAccount.type) ? "to the signed balance; excluded from budget and cashflow." : difference! > 0 ? "as income, ready to assign." : "as an expense in the selected category."}</p>}
                   </div>}
-                  {validDifference && difference! < 0 && field("Adjustment category", <select className={input} value={reconcileCategory} onChange={e => setReconcileCategory(e.target.value)} required><option value="">Select category</option>{categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select>)}
-                  <div className="flex flex-wrap gap-3"><button className={button} disabled={busy || !validDifference || difference === 0 || (difference! < 0 && !reconcileCategory)}>Save adjustment</button><button type="button" className={secondaryButton} onClick={() => { setReconcileAccount(""); setActualBalance(""); setReconcileCategory(""); setError(""); }}>Cancel</button></div>
+                  {validDifference && difference! < 0 && !isLiability(activeAccount.type) && field("Adjustment category", <select className={input} value={reconcileCategory} onChange={e => setReconcileCategory(e.target.value)} required><option value="">Select category</option>{categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select>)}
+                  <div className="flex flex-wrap gap-3"><button className={button} disabled={busy || !validDifference || difference === 0 || (!isLiability(activeAccount.type) && difference! < 0 && !reconcileCategory)}>Save adjustment</button><button type="button" className={secondaryButton} onClick={() => { setReconcileAccount(""); setActualBalance(""); setReconcileCategory(""); setError(""); }}>Cancel</button></div>
                 </form>}
-              </div>)}</div>
-              <form className={`${panel} mt-6 grid max-w-md gap-4 p-5 sm:p-6`} onSubmit={e => { e.preventDefault(); if (!accountName.trim()) return; void perform(() => client.from("budget_accounts").insert({ user_id: session.user.id, name: accountName.trim() }), () => setAccountName("")); }}>
-                <h3 className="text-lg font-semibold tracking-tight">Add an account</h3>
-                {field("Account name", <input className={input} value={accountName} onChange={e => setAccountName(e.target.value)} required maxLength={100} />)}<button className={button} disabled={busy}>Add account</button>
+                <div className="mt-5 flex flex-wrap gap-3 border-t border-slate-200 pt-5 dark:border-slate-700">
+                  <button type="button" className={secondaryButton} disabled={busy} onClick={() => { setRenameAccount(activeAccount.name); setEditingAccount(true); setError(""); setReconcileNotice(""); }}>Rename account</button>
+                  <button type="button" className={secondaryButton} disabled={busy} onClick={() => { setEditAccountType(activeAccount.type); setEditingType(true); setError(""); setReconcileNotice(""); }}>Change type</button>
+                  <button type="button" className={secondaryButton} disabled={busy} onClick={() => void deleteAccount(activeAccount)}>Delete account</button>
+                </div>
+                {editingAccount && <form onSubmit={saveAccountName} className="mt-4 grid gap-3">{field("New account name", <input className={input} value={renameAccount} onChange={e => setRenameAccount(e.target.value)} required maxLength={100} />)}<div className="flex flex-wrap gap-3"><button className={button} disabled={busy}>Save name</button><button type="button" className={secondaryButton} onClick={() => { setEditingAccount(false); setError(""); }}>Cancel rename</button></div></form>}
+                {editingType && <form onSubmit={saveAccountType} className="mt-4 grid gap-3">{field("New account type", <select className={input} value={editAccountType} onChange={e => setEditAccountType(e.target.value as AccountType)}>{ACCOUNT_TYPES.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}</select>)}<p className="text-sm text-slate-600 dark:text-slate-300">Existing transactions and historical reports will not change.</p><div className="flex flex-wrap gap-3"><button className={button} disabled={busy}>Save type</button><button type="button" className={secondaryButton} onClick={() => setEditingType(false)}>Cancel type change</button></div></form>}
+                {activeAccount.type === "loan" && <LoanScheduleEditor key={activeAccount.id} accountId={activeAccount.id} balance={accountBalance(activeAccount.id, transactions)} saved={loanSchedules.find(schedule => schedule.account_id === activeAccount.id)} busy={busy} onSave={schedule => void perform(() => client!.from("budget_loan_schedules").upsert({ ...schedule, user_id: session!.user.id }, { onConflict: "user_id,account_id" }), () => setReconcileNotice("Loan estimate saved."))} />}
+                <div className="mt-6 border-t border-slate-200 pt-5 dark:border-slate-700"><div className="flex flex-wrap items-center justify-between gap-3"><h4 className="font-semibold">Transactions</h4><button ref={transactionTriggerRef} type="button" className={button} disabled={busy} aria-haspopup="dialog" aria-controls="add-transaction-dialog" onClick={() => { setError(""); setReconcileNotice(""); setTransactionOpen(true); }}>Add transaction</button></div>
+                  {activeTransactions.length === 0 ? <p className="mt-3 text-sm text-slate-600 dark:text-slate-300">No transactions for this account yet.</p> : <ul className="mt-3 divide-y divide-slate-100 dark:divide-slate-700">{activeTransactions.map(t => {
+                    const incoming = t.kind === "income" || (t.kind === "adjustment" && t.adjustment_direction === "increase") || (t.kind === "transfer" && t.destination_account_id === activeAccount.id);
+                    const counterpart = t.kind === "transfer" ? accounts.find(a => a.id === (incoming ? t.account_id : t.destination_account_id))?.name : undefined;
+                    return <li key={t.id} className="flex flex-wrap items-start justify-between gap-3 py-3"><div className="min-w-0"><p className="break-words text-sm font-semibold">{transactionTitle(t)}</p><p className="mt-1 break-words text-xs text-slate-600 dark:text-slate-300">{t.date} · {t.kind === "transfer" ? `${incoming ? "Transfer from" : "Transfer to"} ${counterpart ?? "unknown account"}${t.budget_effect === "loan_repayment" ? ` · Principal payment · ${categories.find(c => c.id === t.category_id)?.name ?? "Unknown category"}` : t.budget_effect === "loan_disbursement" ? " · Loan funding" : ""}` : t.kind === "expense" ? `Expense · ${categories.find(c => c.id === t.category_id)?.name ?? "Unknown category"}` : t.kind === "adjustment" ? "Balance adjustment" : "Income"}{t.payee ? ` · ${t.kind === "income" ? "From" : "To"} ${t.payee}` : ""}</p></div><div className="flex items-center gap-2"><span className={`text-sm font-semibold tabular-nums ${incoming ? "text-emerald-700 dark:text-emerald-400" : ""}`}>{incoming ? "+" : "−"}{money(t.amount)}</span><button type="button" className="min-h-11 rounded-lg px-3 text-xs font-medium text-red-800 underline decoration-red-300 underline-offset-4 hover:bg-red-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-600 disabled:opacity-50 dark:text-red-300 dark:hover:bg-red-900/30" disabled={busy} onClick={() => void deleteTransaction(t)}>Delete<span className="sr-only"> {transactionTitle(t)}</span></button></div></li>;
+                  })}</ul>}
+                </div>
+                <dialog ref={transactionDialogRef} id="add-transaction-dialog" aria-modal="true" aria-labelledby="add-transaction-title" onCancel={e => { e.preventDefault(); closeTransactionDialog(); }} className="fixed inset-0 m-auto max-h-[calc(100vh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-y-auto rounded-2xl border border-slate-200 bg-white p-5 text-slate-900 shadow-xl dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 sm:p-6 [&::backdrop]:bg-slate-900/60">
+                  <div className="flex items-start justify-between gap-4"><div className="min-w-0"><h4 id="add-transaction-title" className="text-xl font-bold">Add transaction</h4><p className="mt-1 break-words text-sm text-slate-600 dark:text-slate-300">Account: <span className="font-semibold">{activeAccount.name}</span></p></div><button type="button" aria-label="Close dialog" disabled={busy} onClick={closeTransactionDialog} className={`${secondaryButton} h-11 w-11 shrink-0 text-xl`}>×</button></div>
+                  {error && <p role="alert" className="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-900 dark:border-red-800 dark:bg-red-900/30 dark:text-red-200">{error}</p>}
+                  <form onSubmit={addTransaction} className="mt-5 grid gap-4">
+                    {field("Type", <select className={input} value={kind} disabled={busy} onChange={e => { setKind(e.target.value as typeof kind); setBudgetEffect("none"); setError(""); }}><option value="expense">Expense</option><option value="income">Income</option><option value="transfer">Transfer</option></select>)}
+                    {kind === "expense" && field("Category", <select className={input} value={category} disabled={busy} onChange={e => setCategory(e.target.value)} required><option value="">Select category</option>{categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select>)}
+                    {kind === "transfer" && <>{field("Destination account", <select className={input} value={destination} disabled={busy || accounts.length < 2} onChange={e => { setDestination(e.target.value); setBudgetEffect("none"); }} required><option value="">Select account</option>{accounts.filter(a => a.id !== activeAccount.id).map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select>)}{accounts.length < 2 && <p className="text-sm text-slate-600 dark:text-slate-300">Add another account before making a transfer.</p>}
+                    {destination && <>{field("Transfer purpose", <select className={input} value={budgetEffect} disabled={busy} onChange={e => setBudgetEffect(e.target.value as typeof budgetEffect)}><option value="none">Ordinary transfer</option>{activeAccount.type === "loan" && !isLiability(accounts.find(a => a.id === destination)?.type ?? "other") && <option value="loan_disbursement">Loan funding to budget</option>}{!isLiability(activeAccount.type) && accounts.find(a => a.id === destination)?.type === "loan" && <option value="loan_repayment">Loan principal payment</option>}</select>)}
+                    {budgetEffect === "loan_disbursement" && <p className="text-sm text-slate-600 dark:text-slate-300">This adds funds to Ready to assign without counting as income.</p>}
+                    {budgetEffect === "loan_repayment" && <>{field("Principal payment category", <select className={input} value={category} disabled={busy} onChange={e => setCategory(e.target.value)} required><option value="">Select category</option>{categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select>)}<p className="text-sm text-slate-600 dark:text-slate-300">The principal reduces this category’s available balance but is not a cashflow expense. Enter interest separately as an expense on the loan.</p></>}</>}
+                    </>}
+                    {kind !== "transfer" && field(kind === "income" ? "Received from" : "Payee", <input className={input} value={payee} disabled={busy} onChange={e => setPayee(e.target.value)} required maxLength={200} placeholder={kind === "income" ? "e.g. employer or client" : "e.g. person or business"} />)}
+                    {field("Amount (PHP)", <input className={input} inputMode="decimal" value={amount} disabled={busy} onChange={e => setAmount(e.target.value)} required />)}
+                    {field("Date", <input className={input} type="date" max={today()} value={date} disabled={busy} onChange={e => setDate(e.target.value)} required />)}
+                    {field("Description (optional)", <input className={input} value={description} disabled={busy} onChange={e => setDescription(e.target.value)} maxLength={200} />)}
+                    <div className="flex flex-wrap gap-3"><button className={button} disabled={busy || (kind === "transfer" && accounts.length < 2)}>{busy ? "Adding…" : "Add transaction"}</button><button type="button" className={secondaryButton} disabled={busy} onClick={closeTransactionDialog}>Cancel</button></div>
+                  </form>
+                </dialog>
+                </>}
+              </aside>
+              </div>
+              <dialog ref={accountDialogRef} id="create-account-dialog" aria-modal="true" aria-labelledby="create-account-title" onCancel={e => { e.preventDefault(); closeAccountDialog(); }} className="fixed inset-0 m-auto max-h-[calc(100vh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-y-auto rounded-2xl border border-slate-200 bg-white p-5 text-slate-900 shadow-xl dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 sm:p-6 [&::backdrop]:bg-slate-900/60">
+                <div className="flex items-start justify-between gap-4"><h3 id="create-account-title" className="text-xl font-bold">Add an account</h3><button type="button" aria-label="Close dialog" disabled={busy} onClick={closeAccountDialog} className={`${secondaryButton} h-11 w-11 shrink-0 text-xl`}>×</button></div>
+                {error && <p role="alert" className="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-900 dark:border-red-800 dark:bg-red-900/30 dark:text-red-200">{error}</p>}
+              <form className="mt-5 grid gap-4" onSubmit={createAccount}>
+                {field("Account name", <input className={input} value={accountName} onChange={e => setAccountName(e.target.value)} required maxLength={100} />)}
+                {field("Account type", <select className={input} value={accountType} onChange={e => setAccountType(e.target.value as AccountType)}>{ACCOUNT_TYPES.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}</select>)}
+                {field(isLiability(accountType) ? "Initial amount owed (PHP)" : "Initial balance (PHP)", <input className={input} inputMode="decimal" value={openingBalance} onChange={e => setOpeningBalance(e.target.value)} placeholder="0.00" aria-describedby="opening-balance-help" />)}
+                <p id="opening-balance-help" className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">{isLiability(accountType) ? "Optional. Enter a positive amount owed or a negative credit balance. This is a balance adjustment, not income or an expense." : "Optional. A positive balance is income ready to assign; a negative balance is an expense in the selected category. Both are recorded today."}</p>
+                {!isLiability(accountType) && initialBalance !== null && initialBalance < 0 && field("Opening balance category", <select className={input} value={openingCategory} onChange={e => setOpeningCategory(e.target.value)} required><option value="">Select category</option>{categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select>)}
+                <div className="flex flex-wrap gap-3"><button className={button} disabled={busy}>Add account</button><button type="button" className={secondaryButton} disabled={busy} onClick={closeAccountDialog}>Cancel</button></div>
               </form>
+              </dialog>
             </section>}
           </div>
         </div>}

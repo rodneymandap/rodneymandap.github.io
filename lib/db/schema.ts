@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
-  AnyPgColumn, bigint, check, date, foreignKey, pgPolicy, pgTable, primaryKey, text, unique, uuid,
+  AnyPgColumn, bigint, check, date, foreignKey, integer, jsonb, pgPolicy, pgTable, primaryKey, text, unique, uuid,
 } from "drizzle-orm/pg-core";
 import { authenticatedRole, authUsers } from "drizzle-orm/supabase";
 
@@ -22,9 +22,11 @@ export const budgetAccounts = pgTable("budget_accounts", {
   id: uuid("id").defaultRandom().primaryKey(),
   userId: userId(),
   name: text("name").notNull(),
+  type: text("type").notNull().default("other"),
 }, t => [
   unique("budget_accounts_user_id_id_key").on(t.userId, t.id),
   check("budget_accounts_name_check", sql`length(trim(${t.name})) between 1 and 100`),
+  check("budget_accounts_type_check", sql`${t.type} in ('cash', 'checking', 'savings', 'e_wallet', 'credit_card', 'loan', 'other')`),
   ownerPolicy(t.userId),
 ]).enableRLS();
 
@@ -65,18 +67,40 @@ export const budgetTransactions = pgTable("budget_transactions", {
   categoryId: uuid("category_id"),
   date: date("date").notNull(),
   description: text("description").notNull(),
+  payee: text("payee"),
   amount: bigint("amount", { mode: "number" }).notNull(),
   kind: text("kind").notNull(),
+  adjustmentDirection: text("adjustment_direction"),
+  budgetEffect: text("budget_effect").notNull().default("none"),
 }, t => [
   foreignKey({ name: "budget_tx_account_fk", columns: [t.userId, t.accountId], foreignColumns: [budgetAccounts.userId, budgetAccounts.id] }),
   foreignKey({ name: "budget_tx_destination_fk", columns: [t.userId, t.destinationAccountId], foreignColumns: [budgetAccounts.userId, budgetAccounts.id] }),
   foreignKey({ name: "budget_tx_category_fk", columns: [t.userId, t.categoryId], foreignColumns: [budgetCategories.userId, budgetCategories.id] }),
-  check("budget_transactions_description_check", sql`length(trim(${t.description})) between 1 and 200`),
+  check("budget_transactions_description_check", sql`length(trim(${t.description})) <= 200`),
+  check("budget_transactions_payee_check", sql`${t.payee} is null or length(trim(${t.payee})) between 1 and 200`),
   check("budget_transactions_amount_check", sql`${t.amount} > 0`),
-  check("budget_transactions_kind_check", sql`${t.kind} in ('income', 'expense', 'transfer')`),
+  check("budget_transactions_kind_check", sql`${t.kind} in ('income', 'expense', 'transfer', 'adjustment')`),
   check("budget_transactions_kind_details_check", sql`(${t.kind} = 'expense' and ${t.categoryId} is not null and ${t.destinationAccountId} is null)
     or (${t.kind} = 'income' and ${t.categoryId} is null and ${t.destinationAccountId} is null)
-    or (${t.kind} = 'transfer' and ${t.categoryId} is null and ${t.destinationAccountId} is not null and ${t.accountId} <> ${t.destinationAccountId})`),
+    or (${t.kind} = 'transfer' and ${t.destinationAccountId} is not null and ${t.accountId} <> ${t.destinationAccountId} and ((${t.budgetEffect} = 'loan_repayment' and ${t.categoryId} is not null) or (${t.budgetEffect} in ('none', 'loan_disbursement') and ${t.categoryId} is null)))
+    or (${t.kind} = 'adjustment' and ${t.categoryId} is null and ${t.destinationAccountId} is null)`),
+  check("budget_transactions_adjustment_check", sql`(${t.kind} = 'adjustment' and ${t.adjustmentDirection} is not null and ${t.adjustmentDirection} in ('increase', 'decrease')) or (${t.kind} <> 'adjustment' and ${t.adjustmentDirection} is null)`),
+  check("budget_transactions_budget_effect_check", sql`(${t.kind} = 'transfer' and ${t.budgetEffect} in ('none', 'loan_disbursement', 'loan_repayment')) or (${t.kind} <> 'transfer' and ${t.budgetEffect} = 'none')`),
+  ownerPolicy(t.userId),
+]).enableRLS();
+
+export const budgetLoanSchedules = pgTable("budget_loan_schedules", {
+  userId: userId(),
+  accountId: uuid("account_id").notNull(),
+  principal: bigint("principal", { mode: "number" }).notNull(),
+  annualRateBps: integer("annual_rate_bps").notNull(),
+  termMonths: integer("term_months").notNull(),
+  firstDueDate: date("first_due_date").notNull(),
+  installments: jsonb("installments").notNull(),
+}, t => [
+  primaryKey({ columns: [t.userId, t.accountId] }),
+  foreignKey({ name: "budget_loan_schedule_account_fk", columns: [t.userId, t.accountId], foreignColumns: [budgetAccounts.userId, budgetAccounts.id] }).onDelete("cascade"),
+  check("budget_loan_schedule_terms_check", sql`${t.principal} between 1 and 9007199254740991 and ${t.annualRateBps} between 0 and 100000 and ${t.termMonths} between 1 and 600 and jsonb_typeof(${t.installments}) = 'array' and jsonb_array_length(${t.installments}) = ${t.termMonths}`),
   ownerPolicy(t.userId),
 ]).enableRLS();
 

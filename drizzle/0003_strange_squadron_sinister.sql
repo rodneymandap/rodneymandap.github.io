@@ -1,0 +1,2 @@
+ALTER TABLE "budget_transactions" ADD COLUMN "payee" text;--> statement-breakpoint
+ALTER TABLE "budget_transactions" ADD CONSTRAINT "budget_transactions_payee_check" CHECK ("budget_transactions"."payee" is null or length(trim("budget_transactions"."payee")) between 1 and 200);

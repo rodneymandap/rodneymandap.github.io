@@ -13,9 +13,11 @@ This is a [Next.js](https://nextjs.org/) project bootstrapped with [`create-next
 
 ## Private budget tracker
 
-The `/budget` route supports PHP savings accounts, manual income, expenses and
-transfers, monthly category assignments, rollover, and overspending warnings.
-Opening balances are recorded as income. Category balances, including negative
+The `/budget` route supports PHP cash, checking, savings, e-wallet, credit card,
+loan, and other accounts, manual income, expenses and transfers, monthly category
+assignments, rollover, and overspending warnings. For non-liability accounts,
+positive opening balances are recorded as income; negative opening balances are
+recorded as expenses in a chosen category. Category balances, including negative
 balances, carry forward; assigning more than recorded income is allowed and
 shown as a negative ready-to-assign balance. The route is not linked from the
 public portfolio.
@@ -27,17 +29,19 @@ are planning references and do not automatically change assignments or transacti
 Select a category to set its assignment for the selected month. Target progress
 compares its available balance with the target amount; weekly targets are shown
 without converting them to monthly amounts.
+Use the month picker on the Dashboard or Budget to choose a month and year or
+return to the current month. The Budget arrows also step one month at a time.
 
-The Dashboard opens by default and shows the combined account balance, income,
+The Dashboard opens by default and shows net worth, assets and debts, income,
 expenses, net cashflow, and spending by category for a selectable month, plus
-the five most recent transactions and a shortcut to add one. The Recharts cashflow
+the five most recent transactions and shortcuts to Accounts. The Recharts cashflow
 chart uses grouped vertical bars to compare income and expenses over the six months
 ending in the selected month, including months without activity. Its tooltips show
 exact PHP income, expenses, and net cashflow; the same values are available in a
 screen-reader table. A donut chart shows the selected month's spending by category,
 with exact PHP amounts and percentages in its legend. Transfers are
-excluded from cashflow. Recorded opening balances and reconciliation adjustments
-are included according to their transaction type. The total balance and recent
+excluded from cashflow. Existing opening balances and reconciliation adjustments
+remain included according to their original transaction type. Net worth and recent
 transactions are independent of the selected month.
 
 Use the theme switch in the tracker header to choose light or dark mode. The
@@ -45,12 +49,48 @@ preference is saved in the current browser and does not change the portfolio.
 The tracker uses a responsive workspace layout with mobile navigation,
 consistent form controls, and side-by-side dashboard charts on wide screens.
 
-In Accounts, reconcile an account by entering its current actual balance. The
-tracker records the difference as a transaction dated today: an increase is
-income ready to assign, while a decrease is an expense in the selected category.
+In Accounts, review net worth, select an account to see its
+type and transactions, and add or delete transactions from its details. Existing
+accounts are classified as Other until changed; changing an account type does not
+reclassify historical transactions. Credit cards and loans display amounts owed
+as positive; credit balances are labeled separately. Assets include positive
+balances and debts include negative balances, including overdrafts.
+Transfers use the
+selected account as the source and another account as the destination; deleting
+a transfer removes it from both accounts. New income and expenses require a
+source or payee, shown in account history and recent transactions. Existing
+transactions and automatic balance adjustments do not require one.
+Transaction descriptions are optional; transactions without one are labeled by type.
+You can also rename or delete an
+account. An account with transactions cannot be
+deleted until those transactions are removed, including transfers to it. When
+adding an account, optionally enter an initial balance: zero or blank creates
+no transaction. For credit cards and loans, enter a positive amount owed or a
+negative credit balance; the opening entry is a balance adjustment and does not
+affect the budget or cashflow.
+
+Reconcile an account by entering its current actual balance. The
+tracker records the difference as a transaction dated today. For non-liability
+accounts, an increase is income ready to assign, while a decrease is an expense
+in the selected category. Credit card and loan reconciliations use balance
+adjustments excluded from the budget and cashflow.
 Existing transactions are not changed; delete the adjustment if it was entered
 in error. Review the updated difference if the tracked balance changes during
 reconciliation.
+
+For transfers from a loan to a spending account, choose Loan funding to make the
+funds available to assign without treating them as income. For transfers from a
+spending account to a loan, choose Loan principal payment and a category; the
+principal reduces that category's available balance without becoming a cashflow
+expense. Ordinary transfers do not affect the budget. Record actual loan interest
+separately as a categorized expense on the loan account.
+
+Loan details can generate and save an editable monthly repayment estimate from
+the current amount owed, a fixed annual rate, term, and first due date. Editing
+the dates does not change the monthly interest calculation; estimated amounts
+exclude fees and variable-rate changes. Regeneration replaces edits only after
+confirmation. The schedule is a reference: it does not post transactions, link
+payments, or send reminders.
 
 To configure the existing Supabase and Vercel GitHub integrations:
 
@@ -109,9 +149,15 @@ conflicting Supabase values. Restart the dev server after setup. The local
 database persists across restarts; `yarn supabase:stop` stops the services.
 
 The devcontainer includes Docker-in-Docker and forwards ports 3000, 54321
-(Supabase API), and 54323 (Studio). After the container is created, run the
-same commands inside it. The browser must be able to reach its forwarded
-`localhost:54321` port (as with VS Code desktop port forwarding).
+(Supabase API), and 54323 (Studio) when using VS Code. For the GitHub Copilot
+app, choose **Run in devcontainer** from the play button instead: it starts
+local Supabase, applies pending migrations, prepares the local user, and
+starts the app at `http://localhost:3001`. Auth and budget API requests use a
+development-only proxy on that port, so no separate Supabase port forwarding
+or environment-file changes are needed. Stopping the run leaves Supabase and
+its data available for reuse; rebuilding or removing the devcontainer can
+delete that data. See the
+[devcontainer instructions](.devcontainer/README.md#github-copilot-app).
 `yarn supabase db reset` destroys local database data and reapplies migrations;
 after a deliberate reset, rerun `yarn budget:local` to restore the local user.
 
