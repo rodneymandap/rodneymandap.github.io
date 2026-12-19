@@ -84,6 +84,38 @@
   }
 }
 
+@keyframes budget-dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(0.5rem) scale(0.98);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+dialog[open] {
+  animation: budget-dialog-in 180ms ease-out both;
+}
+
+progress[value]::-webkit-progress-value,
+progress[value]::-moz-progress-bar {
+  transition: width 450ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  dialog[open] {
+    animation: none;
+  }
+
+  progress[value]::-webkit-progress-value,
+  progress[value]::-moz-progress-bar {
+    transition: none;
+  }
+}
+
 ::-webkit-scrollbar {
   width: 8px;
 }

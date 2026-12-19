@@ -54,7 +54,7 @@ test("rejects untracked Supabase migrations", () => {
 });
 
 test("adds PHP currency defaults without rewriting existing account or transaction amounts", () => {
-  const migration = readFileSync(join(process.cwd(), "drizzle/0009_budget_currency_locale.sql"), "utf8");
+  const migration = readFileSync(join(process.cwd(), "drizzle/0010_budget_currency_locale.sql"), "utf8");
   expect(migration).toContain(`"currency_code" text DEFAULT 'PHP' NOT NULL`);
   expect(migration).toContain(`"exchange_rate" numeric(20, 10) DEFAULT '1' NOT NULL`);
   expect(migration).toContain(`"default_currency" text DEFAULT 'PHP' NOT NULL`);

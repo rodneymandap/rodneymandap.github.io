@@ -1,7 +1,21 @@
 import { convertCurrencyAmount } from "./budget-format";
 
 export type AccountType = "cash" | "checking" | "savings" | "e_wallet" | "credit_card" | "loan" | "other";
-export type Account = { id: string; name: string; type: AccountType; currency_code?: string; exchange_rate?: number };
+export type BudgetColor = "blue" | "emerald" | "amber" | "violet" | "rose" | "cyan" | "orange";
+export type BudgetIcon = "tag" | "home" | "cart" | "car" | "heart" | "leaf" | "star" | "wallet" | "bank";
+export type Account = { id: string; name: string; type: AccountType; icon?: BudgetIcon; color?: BudgetColor; currency_code?: string; exchange_rate?: number };
+export const BUDGET_COLORS: { value: BudgetColor; label: string }[] = [
+  { value: "blue", label: "Blue" }, { value: "emerald", label: "Green" }, { value: "amber", label: "Gold" },
+  { value: "violet", label: "Violet" }, { value: "rose", label: "Rose" }, { value: "cyan", label: "Cyan" },
+  { value: "orange", label: "Orange" },
+];
+export const BUDGET_ICONS: { value: BudgetIcon; label: string; emoji: string }[] = [
+  { value: "tag", label: "Tag", emoji: "🏷️" }, { value: "home", label: "Home", emoji: "🏠" },
+  { value: "cart", label: "Shopping", emoji: "🛒" }, { value: "car", label: "Transport", emoji: "🚗" },
+  { value: "heart", label: "Health", emoji: "❤️" }, { value: "leaf", label: "Nature", emoji: "🌿" },
+  { value: "star", label: "Favorite", emoji: "⭐" }, { value: "wallet", label: "Wallet", emoji: "👛" },
+  { value: "bank", label: "Bank", emoji: "🏦" },
+];
 export const ACCOUNT_TYPES: { value: AccountType; label: string }[] = [
   { value: "cash", label: "Cash" }, { value: "checking", label: "Checking account" },
   { value: "savings", label: "Savings account" }, { value: "e_wallet", label: "E-wallet" },
@@ -13,6 +27,8 @@ export type TargetPeriod = "weekly" | "monthly" | "one-time";
 export type Category = {
   id: string;
   name: string;
+  icon?: BudgetIcon;
+  color?: BudgetColor;
   group_id: string;
   description: string;
   notes: string;
@@ -144,6 +160,32 @@ export function monthlyCashflow(transactions: Transaction[], endMonth: string, a
     month.cashflow = month.income - month.expenses;
   }
   return months;
+}
+
+export function monthlyNetWorth(accounts: Account[], transactions: Transaction[], endMonth: string, defaultCurrency = "PHP"): { month: string; balance: number }[] {
+  const accountIds = new Set(accounts.map(account => account.id));
+  const relevant = transactions.filter(transaction => accountIds.has(transaction.account_id) || (transaction.destination_account_id && accountIds.has(transaction.destination_account_id)));
+  const firstMonth = relevant.reduce<string | null>((first, transaction) => {
+    const month = transaction.date.slice(0, 7);
+    return first === null || month < first ? month : first;
+  }, null);
+  if (!firstMonth) return [];
+  return monthlyCashflow([], endMonth)
+    .filter(({ month }) => month >= firstMonth)
+    .map(({ month }) => ({
+      month,
+      balance: accounts.reduce((sum, account) => sum + defaultAmount(accountBalance(account.id, relevant.filter(transaction => transaction.date.slice(0, 7) <= month), accounts), account, defaultCurrency), 0),
+    }));
+}
+
+export function spendingInsights(categories: Category[], current: Map<string, number>, previous: Map<string, number>): string[] {
+  return categories.flatMap(category => {
+    const amount = current.get(category.id) ?? 0;
+    const before = previous.get(category.id) ?? 0;
+    if (amount <= 0 || before <= 0 || amount === before) return [];
+    const change = Math.round(Math.abs(amount - before) / before * 100);
+    return change === 0 ? [] : [`${category.name} is ${change}% ${amount > before ? "higher" : "lower"} than last month.`];
+  });
 }
 
 export function categoryAvailable(id: string, month: string, assignments: Assignment[], transactions: Transaction[], accounts?: Account[], defaultCurrency = "PHP"): number {

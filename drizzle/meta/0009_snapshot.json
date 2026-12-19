@@ -1,5 +1,5 @@
 {
-  "id": "e42903bc-5018-4881-a76a-adcb70997bee",
+  "id": "dc705852-85d6-4476-8070-989d837043f0",
   "prevId": "ab1006d5-cefc-4718-a6cf-3dec68f7a0f3",
   "version": "7",
   "dialect": "postgresql",
@@ -35,19 +35,19 @@
           "notNull": true,
           "default": "'other'"
         },
-        "currency_code": {
-          "name": "currency_code",
+        "icon": {
+          "name": "icon",
           "type": "text",
           "primaryKey": false,
           "notNull": true,
-          "default": "'PHP'"
+          "default": "'wallet'"
         },
-        "exchange_rate": {
-          "name": "exchange_rate",
-          "type": "numeric(20, 10)",
+        "color": {
+          "name": "color",
+          "type": "text",
           "primaryKey": false,
           "notNull": true,
-          "default": "'1'"
+          "default": "'emerald'"
         }
       },
       "indexes": {},
@@ -99,13 +99,13 @@
           "name": "budget_accounts_type_check",
           "value": "\"budget_accounts\".\"type\" in ('cash', 'checking', 'savings', 'e_wallet', 'credit_card', 'loan', 'other')"
         },
-        "budget_accounts_currency_check": {
-          "name": "budget_accounts_currency_check",
-          "value": "\"budget_accounts\".\"currency_code\" in ('PHP', 'USD', 'EUR', 'GBP', 'JPY', 'CAD', 'AUD', 'SGD', 'CNY', 'INR', 'CHF', 'NZD', 'HKD', 'KRW', 'THB', 'IDR', 'MYR', 'VND', 'TWD', 'AED', 'SAR', 'BHD', 'KWD', 'BRL', 'MXN', 'ZAR', 'SEK', 'NOK', 'DKK', 'PLN', 'CZK', 'HUF', 'TRY', 'ILS')"
+        "budget_accounts_icon_check": {
+          "name": "budget_accounts_icon_check",
+          "value": "\"budget_accounts\".\"icon\" in ('tag', 'home', 'cart', 'car', 'heart', 'leaf', 'star', 'wallet', 'bank')"
         },
-        "budget_accounts_exchange_rate_check": {
-          "name": "budget_accounts_exchange_rate_check",
-          "value": "\"budget_accounts\".\"exchange_rate\" > 0 and \"budget_accounts\".\"exchange_rate\" <= 10000000000"
+        "budget_accounts_color_check": {
+          "name": "budget_accounts_color_check",
+          "value": "\"budget_accounts\".\"color\" in ('blue', 'emerald', 'amber', 'violet', 'rose', 'cyan', 'orange')"
         }
       },
       "isRLSEnabled": true
@@ -231,6 +231,20 @@
           "primaryKey": false,
           "notNull": true
         },
+        "icon": {
+          "name": "icon",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'tag'"
+        },
+        "color": {
+          "name": "color",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'blue'"
+        },
         "group_id": {
           "name": "group_id",
           "type": "uuid",
@@ -331,6 +345,14 @@
         "budget_categories_name_check": {
           "name": "budget_categories_name_check",
           "value": "length(trim(\"budget_categories\".\"name\")) between 1 and 100"
+        },
+        "budget_categories_icon_check": {
+          "name": "budget_categories_icon_check",
+          "value": "\"budget_categories\".\"icon\" in ('tag', 'home', 'cart', 'car', 'heart', 'leaf', 'star', 'wallet', 'bank')"
+        },
+        "budget_categories_color_check": {
+          "name": "budget_categories_color_check",
+          "value": "\"budget_categories\".\"color\" in ('blue', 'emerald', 'amber', 'violet', 'rose', 'cyan', 'orange')"
         },
         "budget_categories_target_check": {
           "name": "budget_categories_target_check",
@@ -562,86 +584,6 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
-      "isRLSEnabled": true
-    },
-    "public.budget_preferences": {
-      "name": "budget_preferences",
-      "schema": "",
-      "columns": {
-        "user_id": {
-          "name": "user_id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "auth.uid()"
-        },
-        "default_currency": {
-          "name": "default_currency",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'PHP'"
-        },
-        "locale": {
-          "name": "locale",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'en-PH'"
-        },
-        "first_day_of_week": {
-          "name": "first_day_of_week",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 1
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "budget_preferences_user_id_users_id_fk": {
-          "name": "budget_preferences_user_id_users_id_fk",
-          "tableFrom": "budget_preferences",
-          "tableTo": "users",
-          "schemaTo": "auth",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {
-        "budget_owner_only": {
-          "name": "budget_owner_only",
-          "as": "PERMISSIVE",
-          "for": "ALL",
-          "to": [
-            "authenticated"
-          ],
-          "using": "\"budget_preferences\".\"user_id\" = auth.uid() and public.is_budget_owner()",
-          "withCheck": "\"budget_preferences\".\"user_id\" = auth.uid() and public.is_budget_owner()"
-        }
-      },
-      "checkConstraints": {
-        "budget_preferences_currency_check": {
-          "name": "budget_preferences_currency_check",
-          "value": "\"budget_preferences\".\"default_currency\" in ('PHP', 'USD', 'EUR', 'GBP', 'JPY', 'CAD', 'AUD', 'SGD', 'CNY', 'INR', 'CHF', 'NZD', 'HKD', 'KRW', 'THB', 'IDR', 'MYR', 'VND', 'TWD', 'AED', 'SAR', 'BHD', 'KWD', 'BRL', 'MXN', 'ZAR', 'SEK', 'NOK', 'DKK', 'PLN', 'CZK', 'HUF', 'TRY', 'ILS')"
-        },
-        "budget_preferences_locale_check": {
-          "name": "budget_preferences_locale_check",
-          "value": "\"budget_preferences\".\"locale\" in ('en-PH', 'en-US', 'en-GB', 'de-DE', 'fr-FR', 'ja-JP')"
-        },
-        "budget_preferences_first_day_check": {
-          "name": "budget_preferences_first_day_check",
-          "value": "\"budget_preferences\".\"first_day_of_week\" in (0, 1)"
-        }
-      },
       "isRLSEnabled": true
     },
     "public.budget_savings_goals": {
