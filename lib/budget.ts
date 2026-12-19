@@ -34,6 +34,7 @@ export type Category = {
   notes: string;
   target_amount: number | null;
   target_period: TargetPeriod | null;
+  warning_threshold?: number;
 };
 export type Transaction = {
   id: string;
@@ -312,6 +313,19 @@ export function categoryAvailable(id: string, month: string, assignments: Assign
       return sum + (source ? defaultAmount(transaction.amount, source, defaultCurrency) : transaction.amount);
     }, 0);
   return assigned - spent;
+}
+
+export function categorySpendingStatus(category: Category, month: string, assignments: Assignment[], transactions: Transaction[], accounts: Account[], defaultCurrency = "PHP") {
+  const available = categoryAvailable(category.id, month, assignments, transactions, accounts, defaultCurrency);
+  const spent = transactions.filter(t => (t.kind === "expense" || t.budget_effect === "loan_repayment") && t.category_id === category.id && t.date.slice(0, 7) === month)
+    .reduce((sum, transaction) => {
+      const source = accounts.find(account => account.id === transaction.account_id);
+      return sum + (source ? defaultAmount(transaction.amount, source, defaultCurrency) : transaction.amount);
+    }, 0);
+  const budget = Math.max(0, available + spent) || category.target_amount || 0;
+  const percent = budget > 0 ? spent / budget * 100 : 0;
+  const state = available < 0 || percent > 100 ? "overspent" : percent >= (category.warning_threshold ?? 75) ? "warning" : "ok";
+  return { available, spent, budget, percent, state };
 }
 
 export function readyToAssign(month: string, assignments: Assignment[], transactions: Transaction[], accounts?: Account[], defaultCurrency = "PHP"): number {

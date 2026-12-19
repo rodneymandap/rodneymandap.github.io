@@ -93,6 +93,7 @@ export const budgetCategories = pgTable("budget_categories", {
   notes: text("notes").notNull().default(""),
   targetAmount: bigint("target_amount", { mode: "number" }),
   targetPeriod: text("target_period"),
+  warningThreshold: integer("warning_threshold").notNull().default(75),
 }, t => [
   unique("budget_categories_user_id_name_key").on(t.userId, t.name),
   unique("budget_categories_user_id_id_key").on(t.userId, t.id),
@@ -101,6 +102,7 @@ export const budgetCategories = pgTable("budget_categories", {
   check("budget_categories_icon_check", sql`${t.icon} in ('tag', 'home', 'cart', 'car', 'heart', 'leaf', 'star', 'wallet', 'bank')`),
   check("budget_categories_color_check", sql`${t.color} in ('blue', 'emerald', 'amber', 'violet', 'rose', 'cyan', 'orange')`),
   check("budget_categories_target_check", sql`(${t.targetAmount} is null and ${t.targetPeriod} is null) or (${t.targetAmount} is not null and ${t.targetPeriod} is not null and ${t.targetAmount} between 0 and 9007199254740991 and ${t.targetPeriod} in ('weekly', 'monthly', 'one-time'))`),
+  check("budget_categories_warning_threshold_check", sql`${t.warningThreshold} between 1 and 100`),
   ownerPolicy(t.userId),
 ]).enableRLS();
 
@@ -194,7 +196,7 @@ export const budgetAssignments = pgTable("budget_assignments", {
   primaryKey({ columns: [t.userId, t.categoryId, t.month] }),
   foreignKey({ name: "budget_assignment_category_fk", columns: [t.userId, t.categoryId], foreignColumns: [budgetCategories.userId, budgetCategories.id] }),
   check("budget_assignments_month_check", sql`extract(day from ${t.month}) = 1`),
-  check("budget_assignments_amount_check", sql`${t.amount} >= 0`),
+  check("budget_assignments_amount_check", sql`${t.amount} between -9007199254740991 and 9007199254740991`),
   ownerPolicy(t.userId),
 ]).enableRLS();
 

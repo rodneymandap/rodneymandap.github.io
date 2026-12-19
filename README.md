@@ -33,7 +33,13 @@ description, notes, and an optional weekly, monthly, or one-time target. Targets
 are planning references and do not automatically change assignments or transactions.
 Select a category to set its assignment for the selected month. Target progress
 compares its available balance with the target amount; weekly targets are shown
-without converting them to monthly amounts.
+without converting them to monthly amounts. A separate spending bar compares this
+month's expenses and loan principal payments with the funds available for the
+month (including carryover), or the target if no funds are available. Categories
+warn at 75% by default; change the warning percentage in category details.
+Overspent categories can be covered from another category with enough available
+funds. This moves the shortfall between the categories' monthly assignments,
+which can be negative when moving carried-over funds.
 Use the month picker on the Dashboard or Budget to choose a month and year or
 return to the current month. The Budget arrows also step one month at a time.
 

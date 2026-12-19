@@ -5,7 +5,7 @@ import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Cell, Line, LineChart, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import {
   Account, AccountType, ACCOUNT_TYPES, Assignment, BUDGET_COLORS, BUDGET_ICONS, BudgetColor, BudgetIcon, Category, CategoryGroup, DEFAULT_CATEGORIES, SavingsGoal, STARTER_CATEGORY_TEMPLATE, TargetPeriod, Transaction,
-  accountBalance, categoryAvailable, dashboardSummary, isLiability, monthlyCashflow, monthlyNetWorth, readyToAssign, savingsGoalMetrics, spendingInsights,
+  accountBalance, categoryAvailable, categorySpendingStatus, dashboardSummary, isLiability, monthlyCashflow, monthlyNetWorth, readyToAssign, savingsGoalMetrics, spendingInsights,
 } from "../lib/budget";
 import LoanScheduleEditor from "../components/loan-schedule-editor";
 import TransactionList from "../components/transaction-list";
@@ -291,6 +291,8 @@ export default function BudgetPage() {
   const [detailNotes, setDetailNotes] = useState("");
   const [detailTarget, setDetailTarget] = useState("");
   const [detailPeriod, setDetailPeriod] = useState<TargetPeriod>("monthly");
+  const [detailThreshold, setDetailThreshold] = useState("75");
+  const [coverSource, setCoverSource] = useState("");
   const [goalFormOpen, setGoalFormOpen] = useState(false);
   const [editingGoalId, setEditingGoalId] = useState("");
   const [goalName, setGoalName] = useState("");
@@ -426,7 +428,7 @@ export default function BudgetPage() {
     try {
       [loadedAccounts, loadedCategories, loadedGroups, loadedTransactions, loadedAssignments, loadedSchedules, loadedGoals, loadedPreferences, loadedRecurring, loadedOccurrences] = await Promise.all([
         readAll<Account>(client, "budget_accounts", "id,name,type,icon,color,currency_code,exchange_rate", "id"),
-        readAll<Category>(client, "budget_categories", "id,name,icon,color,group_id,description,notes,target_amount,target_period", "id"),
+        readAll<Category>(client, "budget_categories", "id,name,icon,color,group_id,description,notes,target_amount,target_period,warning_threshold", "id"),
         readAll<CategoryGroup>(client, "budget_category_groups", "id,name", "id"),
         readAll<Transaction>(client, "budget_transactions", "id,account_id,destination_account_id,category_id,date,description,payee,amount,kind,adjustment_direction,budget_effect", "id"),
         readAll<Assignment>(client, "budget_assignments", "category_id,month,amount", "category_id"),
@@ -449,7 +451,7 @@ export default function BudgetPage() {
       if (seedError) { setError(seedError.message); return; }
       try {
         [loadedCategories, loadedGroups] = await Promise.all([
-          readAll<Category>(client, "budget_categories", "id,name,icon,color,group_id,description,notes,target_amount,target_period", "id"),
+          readAll<Category>(client, "budget_categories", "id,name,icon,color,group_id,description,notes,target_amount,target_period,warning_threshold", "id"),
           readAll<CategoryGroup>(client, "budget_category_groups", "id,name", "id"),
         ]);
       } catch (loadError) {
@@ -654,7 +656,7 @@ export default function BudgetPage() {
   async function assign(event: FormEvent) {
     event.preventDefault();
     if (!client || !session) return;
-    const cents = parseCurrencyAmount(assignAmount, preferences.default_currency, preferences.locale);
+    const cents = parseCurrencyBalance(assignAmount, preferences.default_currency, preferences.locale);
     if (cents === null || !selectedCategory) { setError("Select a category and enter a valid amount."); return; }
     await perform(() => client!.from("budget_assignments").upsert({
       user_id: session.user.id, category_id: selectedCategory, month: `${month}-01`, amount: cents,
@@ -667,6 +669,7 @@ export default function BudgetPage() {
   function changeMonth(next: string) {
     setMonth(next);
     setAssignAmount(assignmentValue(selectedCategory, next));
+    setCoverSource("");
   }
   function stepMonth(step: number) {
     if (!/^\d{4}-\d{2}$/.test(month)) return;
@@ -687,6 +690,8 @@ export default function BudgetPage() {
     setDetailNotes(item.notes);
     setDetailTarget(item.target_amount === null ? "" : formatCurrencyInput(item.target_amount, preferences.default_currency, preferences.locale));
     setDetailPeriod(item.target_period || "monthly");
+    setDetailThreshold(String(item.warning_threshold ?? 75));
+    setCoverSource("");
     setAssignAmount(assignmentValue(item.id, month));
     setError("");
   }
@@ -694,13 +699,32 @@ export default function BudgetPage() {
     event.preventDefault();
     if (!client || !selectedCategory) return;
     const target = detailTarget.trim() === "" ? null : parseCurrencyAmount(detailTarget.trim(), preferences.default_currency, preferences.locale);
-    if (!detailName.trim() || (detailTarget.trim() !== "" && target === null) || !groups.some(g => g.id === detailGroup)) {
-      setError("Enter a category name, choose a group, and enter a valid target amount with up to two decimal places."); return;
+    const threshold = Number(detailThreshold);
+    if (!detailName.trim() || (detailTarget.trim() !== "" && target === null) || !groups.some(g => g.id === detailGroup) || !/^\d+$/.test(detailThreshold) || threshold < 1 || threshold > 100) {
+      setError("Enter a category name, choose a group, a valid target amount, and a warning threshold between 1 and 100."); return;
     }
     await perform(() => client!.from("budget_categories").update({
       name: detailName.trim(), icon: detailIcon, color: detailColor, group_id: detailGroup, description: detailDescription, notes: detailNotes,
       target_amount: target, target_period: target === null ? null : detailPeriod,
+      warning_threshold: threshold,
     }).eq("id", selectedCategory));
+  }
+  async function coverOverspending() {
+    if (!client || !session || !selectedCategory || coverSource === selectedCategory || !categories.some(c => c.id === coverSource)) return;
+    const needed = -categoryAvailable(selectedCategory, month, assignments, transactions, accounts, preferences.default_currency);
+    const sourceAvailable = categoryAvailable(coverSource, month, assignments, transactions, accounts, preferences.default_currency);
+    const sourceAssigned = assignments.find(a => a.category_id === coverSource && a.month === `${month}-01`)?.amount ?? 0;
+    const destinationAssigned = assignments.find(a => a.category_id === selectedCategory && a.month === `${month}-01`)?.amount ?? 0;
+    if (needed <= 0 || sourceAvailable < needed || !Number.isSafeInteger(sourceAssigned - needed) || !Number.isSafeInteger(destinationAssigned + needed)) {
+      setError("Choose a category with enough available to cover the overspending."); return;
+    }
+    await perform(() => client!.from("budget_assignments").upsert([
+      { user_id: session.user.id, category_id: coverSource, month: `${month}-01`, amount: sourceAssigned - needed },
+      { user_id: session.user.id, category_id: selectedCategory, month: `${month}-01`, amount: destinationAssigned + needed },
+    ], { onConflict: "user_id,category_id,month" }), () => {
+      setCoverSource("");
+      setAssignAmount(formatCurrencyInput(destinationAssigned + needed, preferences.default_currency, preferences.locale));
+    });
   }
   async function applyStarterTemplate() {
     if (!client || !session) return;
@@ -1209,12 +1233,14 @@ export default function BudgetPage() {
                     <summary className="cursor-pointer bg-slate-50 px-4 py-4 text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-blue-600 dark:bg-slate-800/60 dark:focus-visible:outline-blue-400"><span className="inline-flex w-[calc(100%-1.5rem)] items-center justify-between gap-2"><span className="min-w-0 break-words font-semibold">{group.name}</span><span className="shrink-0 text-sm font-semibold tabular-nums">{money(groupAvailable)}</span></span></summary>
                     {groupCategories.length === 0 && <p className="px-3 py-3 text-sm text-slate-600 dark:text-slate-300">No categories in this group yet.</p>}
                     <div className="divide-y divide-slate-100 dark:divide-slate-800">{groupCategories.map(c => {
-                      const available = categoryAvailable(c.id, month, assignments, transactions, accounts, preferences.default_currency);
+                      const { available, spent, budget, percent, state } = categorySpendingStatus(c, month, assignments, transactions, accounts, preferences.default_currency);
                       const assigned = assignments.find(a => a.category_id === c.id && a.month === `${month}-01`)?.amount || 0;
                       return <div key={c.id} className={`grid w-full grid-cols-2 gap-x-3 gap-y-2 px-4 py-4 text-left sm:grid-cols-[minmax(0,1fr)_7rem_7rem] ${selectedCategory === c.id ? "bg-blue-50 dark:bg-blue-900/30" : "hover:bg-slate-50 dark:hover:bg-slate-700"}`}>
-                        <span className="col-span-2 flex min-w-0 items-center gap-3 sm:col-span-1"><VisualMark icon={c.icon ?? "tag"} color={colorValue(c.color)} className="h-9 w-9 rounded-lg text-base" /><span className="min-w-0 flex-1"><button type="button" disabled={busy} aria-pressed={selectedCategory === c.id} aria-controls="category-details" onClick={() => selectCategory(c)} className="text-left text-blue-800 underline focus:outline focus:outline-2 focus:outline-offset-2 focus:outline-blue-800 disabled:opacity-50 dark:text-blue-300 dark:focus:outline-blue-300"><strong className="break-words">{c.name}</strong></button>{c.target_amount !== null && c.target_amount > 0 && <span className="mt-2 block"><progress className="block h-2 w-full accent-emerald-700 dark:accent-emerald-400" aria-label={`${c.name} target progress`} value={Math.max(0, Math.min(available, c.target_amount))} max={c.target_amount} /><span className="mt-1 block text-xs text-slate-600 dark:text-slate-300">{money(available)} available of {money(c.target_amount)} {c.target_period} target</span></span>}</span></span>
+                        <span className="col-span-2 flex min-w-0 items-center gap-3 sm:col-span-1"><VisualMark icon={c.icon ?? "tag"} color={colorValue(c.color)} className="h-9 w-9 rounded-lg text-base" /><span className="min-w-0 flex-1"><button type="button" disabled={busy} aria-pressed={selectedCategory === c.id} aria-controls="category-details" onClick={() => selectCategory(c)} className="text-left text-blue-800 underline focus:outline focus:outline-2 focus:outline-offset-2 focus:outline-blue-800 disabled:opacity-50 dark:text-blue-300 dark:focus:outline-blue-300"><strong className="break-words">{c.name}</strong></button>
+                          {(budget > 0 || state === "overspent") && <span className="mt-2 block"><progress className={`block h-2 w-full ${state === "overspent" ? "accent-red-700 dark:accent-red-400" : state === "warning" ? "accent-amber-700 dark:accent-amber-400" : "accent-emerald-700 dark:accent-emerald-400"}`} aria-label={`${c.name} spending progress`} aria-valuetext={budget > 0 ? `${Math.round(percent)}% spent` : "Overspent with no budget"} value={budget > 0 ? Math.min(spent, budget) : 1} max={budget || 1} /><span className="mt-1 block text-xs"><span aria-hidden="true">{state === "overspent" ? "✕" : state === "warning" ? "⚠" : "✓"}</span> {state === "overspent" ? "Overspent" : state === "warning" ? "Nearing budget" : "Within budget"} · {money(spent)} spent{budget > 0 ? ` of ${money(budget)}` : " · no budget"}</span></span>}
+                          {c.target_amount !== null && c.target_amount > 0 && <span className="mt-2 block"><progress className="block h-2 w-full accent-emerald-700 dark:accent-emerald-400" aria-label={`${c.name} target progress`} value={Math.max(0, Math.min(available, c.target_amount))} max={c.target_amount} /><span className="mt-1 block text-xs text-slate-600 dark:text-slate-300">{money(available)} available of {money(c.target_amount)} {c.target_period} target</span></span>}</span></span>
                         <span className="text-sm tabular-nums sm:text-right"><span className="text-slate-600 dark:text-slate-300 sm:sr-only">Assigned </span>{money(assigned)}</span>
-                        <span className={`text-right text-sm tabular-nums ${available < 0 ? "font-bold text-red-800 dark:text-red-300" : "font-semibold"}`}><span className="text-slate-600 dark:text-slate-300 sm:sr-only">Available </span>{money(available)}{available < 0 && <span className="block text-xs">Overspent</span>}</span>
+                        <span className={`text-right text-sm tabular-nums ${available < 0 ? "font-bold text-red-800 dark:text-red-300" : "font-semibold"}`}><span className="text-slate-600 dark:text-slate-300 sm:sr-only">Available </span>{money(available)}{available < 0 && <span className="block text-xs">Overspent <button type="button" aria-label={`Cover ${c.name} overspending`} className="underline" disabled={busy} onClick={() => { if (selectedCategory !== c.id) selectCategory(c); }}>Cover</button></span>}</span>
                       </div>;
                     })}</div>
                   </details>;
@@ -1226,6 +1252,11 @@ export default function BudgetPage() {
                     <div className="mt-5 border-y border-slate-200 py-4 dark:border-slate-600"><p className="text-sm text-slate-600 dark:text-slate-300">Available balance</p><p className="mt-1 text-2xl font-bold tabular-nums">{money(categoryAvailable(selected.id, month, assignments, transactions, accounts, preferences.default_currency))}</p>
                       {selected.target_amount !== null && <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">Target: {money(selected.target_amount)} · {selected.target_period}</p>}
                     </div>
+                    {categoryAvailable(selected.id, month, assignments, transactions, accounts, preferences.default_currency) < 0 && <div role="status" className="mt-4 grid gap-3 rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-900 dark:border-red-800 dark:bg-red-900/30 dark:text-red-200">
+                      <p><span aria-hidden="true">⚠ </span>Overspent by {money(-categoryAvailable(selected.id, month, assignments, transactions, accounts, preferences.default_currency))}.</p>
+                      {field("Cover from category", <select className={input} value={coverSource} onChange={e => setCoverSource(e.target.value)} disabled={busy}><option value="">Select category</option>{categories.filter(c => c.id !== selected.id && categoryAvailable(c.id, month, assignments, transactions, accounts, preferences.default_currency) >= -categoryAvailable(selected.id, month, assignments, transactions, accounts, preferences.default_currency)).map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select>)}
+                      <button type="button" className={secondaryButton} disabled={busy || !coverSource} onClick={() => void coverOverspending()}>Cover from another category</button>
+                    </div>}
                     <form onSubmit={assign} className="mt-5 grid gap-3">
                       {field(`Set this month’s assignment (${preferences.default_currency})`, <input className={input} inputMode="decimal" value={assignAmount} onChange={e => setAssignAmount(e.target.value)} required placeholder="0.00" />)}
                       <p className="text-xs text-slate-600 dark:text-slate-300">This sets the total assigned for the selected month.</p>
@@ -1240,6 +1271,8 @@ export default function BudgetPage() {
                       {field(`Target budget (${preferences.default_currency})`, <input className={input} inputMode="decimal" value={detailTarget} onChange={e => setDetailTarget(e.target.value)} placeholder="No target set" />)}
                       {field("Target frequency", <select className={input} value={detailPeriod} onChange={e => setDetailPeriod(e.target.value as TargetPeriod)} disabled={!detailTarget.trim()}><option value="weekly">Weekly</option><option value="monthly">Monthly</option><option value="one-time">One-time</option></select>)}
                       <p className="text-xs text-slate-600 dark:text-slate-300">Progress compares available balance with the target. Weekly amounts are not converted to monthly amounts.</p>
+                      {field("Spending warning threshold (%)", <input className={input} type="number" min="1" max="100" step="1" value={detailThreshold} onChange={e => setDetailThreshold(e.target.value)} required />)}
+                      <p className="text-xs text-slate-600 dark:text-slate-300">Warn when spending reaches this percentage of the available monthly budget, including carryover. If no money is assigned, the target is used.</p>
                       {field("Category notes", <textarea className={input} rows={3} value={detailNotes} onChange={e => setDetailNotes(e.target.value)} />)}
                       <button className={button} disabled={busy}>Save category details</button>
                     </form>
