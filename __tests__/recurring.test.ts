@@ -20,3 +20,13 @@ test("applies end dates, skips, edits, and excludes income from converted bill t
   expect(upcomingBillsTotal(items, [{ id: "bank", name: "Bank", type: "checking", currency_code: "USD", exchange_rate: 2 }], "PHP")).toBe(5000);
   expect(upcomingOccurrences([series], [{ series_id: "rent", scheduled_date: "2024-02-29", status: "skipped", amount: null, description: null }], "2024-02-01")).toEqual([]);
 });
+
+test("shows the earliest unresolved overdue occurrence and upcoming weekly items", () => {
+  const weekly = { ...series, start_date: "2026-01-01", frequency: "weekly" as const, end_date: "2026-02-05" };
+  const items = upcomingOccurrences([weekly], [
+    { series_id: "rent", scheduled_date: "2026-01-08", status: "confirmed", amount: null, description: null },
+    { series_id: "rent", scheduled_date: "2026-01-15", status: "skipped", amount: null, description: null },
+  ], "2026-01-30");
+  expect(items.map(item => item.date)).toEqual(["2026-01-22", "2026-02-05"]);
+  expect(upcomingOccurrences([{ ...weekly, active: 0 }], [], "2026-01-30")).toEqual([]);
+});

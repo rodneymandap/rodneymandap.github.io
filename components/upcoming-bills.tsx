@@ -6,7 +6,7 @@ import { RecurringOccurrence, RecurringSeries, UpcomingOccurrence, upcomingBills
 const input = "min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100";
 const button = "min-h-11 rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold disabled:opacity-50 dark:border-slate-600";
 
-export default function UpcomingBills({ series, occurrences, accounts, today, locale, currency, busy, onResolve, onUpdate }: {
+export default function UpcomingBills({ series, occurrences, accounts, today, locale, currency, busy, onResolve, onUpdate, onDelete }: {
   series: RecurringSeries[];
   occurrences: RecurringOccurrence[];
   accounts: Account[];
@@ -16,6 +16,7 @@ export default function UpcomingBills({ series, occurrences, accounts, today, lo
   busy: boolean;
   onResolve: (item: UpcomingOccurrence, action: "confirm" | "skip" | "edit", amount?: number, description?: string) => Promise<boolean>;
   onUpdate: (rule: RecurringSeries, changes: Partial<RecurringSeries>) => Promise<boolean>;
+  onDelete: (rule: RecurringSeries) => Promise<boolean>;
 }) {
   const [editing, setEditing] = useState<{ item: UpcomingOccurrence; scope: "occurrence" | "series" } | null>(null);
   const [amount, setAmount] = useState("");
@@ -77,15 +78,16 @@ export default function UpcomingBills({ series, occurrences, accounts, today, lo
       </>}
       <div className="flex gap-2"><button className={button} disabled={busy}>Save changes</button><button type="button" className={button} disabled={busy} onClick={() => setEditing(null)}>Cancel</button></div>
     </form>}
-    {series.some(rule => rule.active) && <div className="mt-4 border-t border-slate-200 pt-4 dark:border-slate-700">
+    {series.length > 0 && <div className="mt-4 border-t border-slate-200 pt-4 dark:border-slate-700">
       <h4 className="font-semibold">Recurring series</h4>
-      <ul className="mt-2 divide-y divide-slate-200 dark:divide-slate-700">{series.filter(rule => rule.active).map(rule => {
+      <ul className="mt-2 divide-y divide-slate-200 dark:divide-slate-700">{series.map(rule => {
         const title = rule.description || rule.payee;
         const item: UpcomingOccurrence = { series: rule, scheduledDate: rule.start_date, date: rule.start_date, amount: rule.amount, description: rule.description };
         return <li key={rule.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
-          <span className="text-sm">{title} · {rule.frequency}{rule.end_date ? ` · Ends ${formatDate(rule.end_date, locale)}` : ""}</span>
-          <span className="flex gap-2"><button type="button" className={button} disabled={busy} onClick={() => edit(item, "series")}>Edit series {title}</button>
-            <button type="button" className={button} disabled={busy} onClick={() => { if (window.confirm(`Stop the ${title} series?`)) void onUpdate(rule, { active: 0 }); }}>Stop series {title}</button></span>
+          <span className="text-sm">{title} · {rule.frequency}{rule.end_date ? ` · Ends ${formatDate(rule.end_date, locale)}` : ""}{!rule.active && " · Stopped"}</span>
+          <span className="flex flex-wrap gap-2">{!!rule.active && <><button type="button" className={button} disabled={busy} onClick={() => edit(item, "series")}>Edit series {title}</button>
+            <button type="button" className={button} disabled={busy} onClick={() => { if (window.confirm(`Stop the ${title} series?`)) void onUpdate(rule, { active: 0 }); }}>Stop series {title}</button></>}
+            <button type="button" className={button} disabled={busy} onClick={() => { if (window.confirm(`Delete the ${title} series? Existing transactions will remain.`)) void onDelete(rule); }}>Delete series {title}</button></span>
         </li>;
       })}</ul>
     </div>}
