@@ -4,7 +4,7 @@ import { createClient, Session, SupabaseClient } from "@supabase/supabase-js";
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import {
-  Account, AccountType, ACCOUNT_TYPES, Assignment, Category, CategoryGroup, DEFAULT_CATEGORIES, SavingsGoal, TargetPeriod, Transaction,
+  Account, AccountType, ACCOUNT_TYPES, Assignment, Category, CategoryGroup, DEFAULT_CATEGORIES, SavingsGoal, STARTER_CATEGORY_TEMPLATE, TargetPeriod, Transaction,
   accountBalance, categoryAvailable, dashboardSummary, isLiability, monthlyCashflow, parseAmount, parseBalance, readyToAssign, savingsGoalMetrics,
 } from "../lib/budget";
 import LoanScheduleEditor from "../components/loan-schedule-editor";
@@ -58,14 +58,14 @@ const monthLabel = (month: string, includeYear = true) => new Intl.DateTimeForma
   month: "short", year: includeYear ? "numeric" : undefined, timeZone: "UTC",
 }).format(new Date(`${month}-01T00:00:00Z`));
 
-function CashflowChart({ months }: { months: ReturnType<typeof monthlyCashflow> }) {
+function CashflowChart({ months, onAddTransaction }: { months: ReturnType<typeof monthlyCashflow>; onAddTransaction: () => void }) {
   const hasActivity = months.some(month => month.income > 0 || month.expenses > 0);
   return <figure aria-label="Cashflow by month" className="mt-4">
     <figcaption className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-300">
       <span>{monthLabel(months[0].month)} – {monthLabel(months[months.length - 1].month)}</span>
       <span className="flex gap-3"><span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-emerald-700 dark:bg-emerald-400" />Income</span><span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-rose-700 dark:bg-rose-400" />Expenses</span></span>
     </figcaption>
-    {!hasActivity ? <p className="text-sm text-slate-600 dark:text-slate-300">No income or expenses in these six months.</p> : <>
+    {!hasActivity ? <div className="grid justify-items-start gap-3"><span aria-hidden="true" className="text-3xl">📈</span><p className="text-sm text-slate-600 dark:text-slate-300">No income or expenses in these six months.</p><button type="button" className={button} onClick={onAddTransaction}>Record income or expenses</button></div> : <>
       <ResponsiveContainer width="100%" height={240} minWidth={0}>
         <BarChart data={months} margin={{ top: 8, right: 0, bottom: 0, left: 0 }} accessibilityLayer>
           <CartesianGrid vertical={false} stroke="currentColor" strokeDasharray="3 4" className="text-slate-200 dark:text-slate-700" />
@@ -86,12 +86,12 @@ function CashflowChart({ months }: { months: ReturnType<typeof monthlyCashflow> 
   </figure>;
 }
 
-function SpendingChart({ entries }: { entries: ChartEntry[] }) {
+function SpendingChart({ entries, onAddTransaction }: { entries: ChartEntry[]; onAddTransaction: () => void }) {
   const total = entries.reduce((sum, entry) => sum + entry.amount, 0);
   const share = (amount: number) => new Intl.NumberFormat("en-PH", { style: "percent", maximumFractionDigits: 1 }).format(amount / total);
   return <figure aria-label="Spending by category" className="mt-4">
     <figcaption className="sr-only">Expense distribution for the selected month</figcaption>
-    {total === 0 ? <p className="text-sm text-slate-600 dark:text-slate-300">No expenses in this month.</p> : <>
+    {total === 0 ? <div className="grid justify-items-start gap-3"><span aria-hidden="true" className="text-3xl">🪴</span><p className="text-sm text-slate-600 dark:text-slate-300">No expenses in this month.</p><button type="button" className={button} onClick={onAddTransaction}>Add an expense</button></div> : <>
       <div className="relative">
         <ResponsiveContainer width="100%" height={240} minWidth={0}>
           <PieChart accessibilityLayer>
@@ -178,6 +178,7 @@ export default function BudgetPage() {
   const createTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [selectedCategory, setSelectedCategory] = useState("");
   const categoryDetailsRef = useRef<HTMLElement>(null);
+  const [detailName, setDetailName] = useState("");
   const [detailGroup, setDetailGroup] = useState("");
   const [detailDescription, setDetailDescription] = useState("");
   const [detailNotes, setDetailNotes] = useState("");
@@ -213,6 +214,8 @@ export default function BudgetPage() {
   const [reconcileNotice, setReconcileNotice] = useState("");
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [themeError, setThemeError] = useState("");
+  const [onboardingUser, setOnboardingUser] = useState("");
+  const [onboardingDismissed, setOnboardingDismissed] = useState(false);
 
   function navigate(next: "dashboard" | "goals" | "budget" | "accounts" | "transactions") {
     setView(next);
@@ -241,6 +244,30 @@ export default function BudgetPage() {
       setThemeError("Theme preference is unavailable; changes apply only for this visit.");
     }
   }, []);
+
+  useEffect(() => {
+    const userId = session?.user.id ?? "";
+    setOnboardingUser(userId);
+    if (!userId) {
+      setOnboardingDismissed(false);
+      return;
+    }
+    try {
+      setOnboardingDismissed(window.localStorage.getItem(`budget-onboarding-dismissed-${userId}`) === "true");
+    } catch {
+      setOnboardingDismissed(false);
+    }
+  }, [session?.user.id]);
+
+  function dismissOnboarding() {
+    setOnboardingDismissed(true);
+    if (!session) return;
+    try {
+      window.localStorage.setItem(`budget-onboarding-dismissed-${session.user.id}`, "true");
+    } catch {
+      setOnboardingDismissed(true);
+    }
+  }
 
   function toggleTheme() {
     const next = theme === "light" ? "dark" : "light";
@@ -482,6 +509,7 @@ export default function BudgetPage() {
   function selectCategory(item: Category) {
     if (selectedCategory === item.id) { setSelectedCategory(""); return; }
     setSelectedCategory(item.id);
+    setDetailName(item.name);
     setDetailGroup(item.group_id);
     setDetailDescription(item.description);
     setDetailNotes(item.notes);
@@ -494,13 +522,42 @@ export default function BudgetPage() {
     event.preventDefault();
     if (!client || !selectedCategory) return;
     const target = detailTarget.trim() === "" ? null : parseAmount(detailTarget.trim());
-    if ((detailTarget.trim() !== "" && target === null) || !groups.some(g => g.id === detailGroup)) {
-      setError("Choose a group and enter a valid target amount with up to two decimal places."); return;
+    if (!detailName.trim() || (detailTarget.trim() !== "" && target === null) || !groups.some(g => g.id === detailGroup)) {
+      setError("Enter a category name, choose a group, and enter a valid target amount with up to two decimal places."); return;
     }
     await perform(() => client!.from("budget_categories").update({
-      group_id: detailGroup, description: detailDescription, notes: detailNotes,
+      name: detailName.trim(), group_id: detailGroup, description: detailDescription, notes: detailNotes,
       target_amount: target, target_period: target === null ? null : detailPeriod,
     }).eq("id", selectedCategory));
+  }
+  async function applyStarterTemplate() {
+    if (!client || !session) return;
+    if (hasStarterTemplate) return;
+    setBusy(true); setError("");
+    try {
+      for (const { group } of STARTER_CATEGORY_TEMPLATE) {
+        if (groups.some(item => item.name === group)) continue;
+        const result = await client.from("budget_category_groups").insert({ user_id: session.user.id, name: group });
+        if (result.error) throw new Error(result.error.message);
+      }
+      const currentGroups = await readAll<CategoryGroup>(client, "budget_category_groups", "id,name", "id");
+      for (const templateGroup of STARTER_CATEGORY_TEMPLATE) {
+        const group = currentGroups.find(item => item.name === templateGroup.group);
+        if (!group) throw new Error(`Could not load the ${templateGroup.group} category group.`);
+        for (const name of templateGroup.categories) {
+          const current = categories.find(item => item.name.toLocaleLowerCase() === name.toLocaleLowerCase());
+          const result = current
+            ? current.group_id === group.id ? null : await client.from("budget_categories").update({ group_id: group.id }).eq("id", current.id)
+            : await client.from("budget_categories").insert({ user_id: session.user.id, name, group_id: group.id });
+          if (result?.error) throw new Error(result.error.message);
+        }
+      }
+      await load();
+    } catch (templateError) {
+      setError(templateError instanceof Error ? templateError.message : "Could not apply the starter template.");
+    } finally {
+      setBusy(false);
+    }
   }
   function openGoalForm(goal?: SavingsGoal) {
     setError(""); setGoalNotice("");
@@ -612,6 +669,18 @@ export default function BudgetPage() {
   function openAccountDialog() {
     setError(""); navigate("accounts"); setCreateAccountOpen(true);
   }
+  function startCategoryCreation() {
+    setError(""); navigate("budget"); setCreateCategoryForm("category");
+  }
+  function startIncomeAssignment() {
+    navigate("budget");
+    if (categories[0]) selectCategory(categories[0]);
+    else startCategoryCreation();
+  }
+  function startFirstTransaction() {
+    if (accounts.length === 0) openAccountDialog();
+    else showAccountsForTransactions();
+  }
   function selectAccount(id: string) {
     setSelectedAccountId(id); setEditingAccount(false); setEditingType(false); setRenameAccount("");
     setReconcileAccount(""); setActualBalance(""); setReconcileCategory(""); setReconcileNotice(""); setError("");
@@ -657,6 +726,13 @@ export default function BudgetPage() {
   const field = (label: string, child: React.ReactNode) => <label className="grid min-w-0 gap-2 text-sm font-medium">{label}{child}</label>;
   const ready = readyToAssign(month, assignments, transactions);
   const selected = categories.find(c => c.id === selectedCategory);
+  const hasStarterTemplate = STARTER_CATEGORY_TEMPLATE.every(templateGroup => groups.some(group => group.name === templateGroup.group));
+  const onboardingSteps = [
+    { label: "Add an account", complete: accounts.length > 0, action: openAccountDialog },
+    { label: "Assign income to a category", complete: assignments.length > 0, action: startIncomeAssignment },
+    { label: "Create categories", complete: hasStarterTemplate || categories.some(category => !DEFAULT_CATEGORIES.includes(category.name)), action: startCategoryCreation },
+    { label: "Add your first transaction", complete: transactions.length > 0, action: startFirstTransaction },
+  ];
   const dashboard = dashboardSummary(accounts, transactions, dashboardMonth);
   const cashflowMonths = monthlyCashflow(transactions, dashboardMonth);
   const breakdown = categories
@@ -731,6 +807,18 @@ export default function BudgetPage() {
               <button type="button" className={button} onClick={showAccountsForTransactions}><span aria-hidden="true" className="text-lg leading-none">+</span>Add transaction</button>
               </div>
             </div>
+            {onboardingUser === session.user.id && !onboardingDismissed && <section aria-labelledby="welcome-checklist-title" className={`${panel} p-5`}>
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div><h3 id="welcome-checklist-title" className="text-lg font-semibold">Welcome! Let’s get your budget started.</h3><p className="mt-1 text-sm text-slate-600 dark:text-slate-300">A few steps will help you make the most of your budget.</p></div>
+                <button type="button" className={secondaryButton} onClick={dismissOnboarding}>Dismiss checklist</button>
+              </div>
+              <ol className="mt-4 grid gap-3 sm:grid-cols-2">
+                {onboardingSteps.map((step, index) => <li key={step.label} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 p-3 dark:border-slate-700">
+                  <span className="flex items-center gap-2 text-sm font-medium"><span aria-hidden="true" className={`flex h-7 w-7 items-center justify-center rounded-full ${step.complete ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-200" : "bg-slate-100 text-slate-700 dark:bg-slate-700 dark:text-slate-200"}`}>{step.complete ? "✓" : index + 1}</span>{step.label}</span>
+                  {step.complete ? <span className="text-sm font-semibold text-emerald-800 dark:text-emerald-300">Done</span> : <button type="button" className={secondaryButton} onClick={step.action}>Start</button>}
+                </li>)}
+              </ol>
+            </section>}
             <dl className={`${panel} grid grid-cols-2 xl:grid-cols-4`}>
               <div className="p-4 sm:p-5">
                 <dt className="text-sm font-medium text-slate-600 dark:text-slate-400">Net worth</dt>
@@ -757,17 +845,17 @@ export default function BudgetPage() {
                   </li>;
                 })}</ul>}
             </div>
-            {accounts.length === 0 && <p className="text-sm">Start by <button type="button" className="font-semibold text-blue-800 underline dark:text-blue-300" onClick={openAccountDialog}>adding an account</button>.</p>}
+            {accounts.length === 0 && <div className={`${panel} flex flex-wrap items-center justify-between gap-4 p-5`}><p className="text-sm text-slate-600 dark:text-slate-300">Start by adding an account to see your balances and track your money.</p><button type="button" className={button} onClick={openAccountDialog}>Add your first account</button></div>}
             <div className="grid items-start gap-4 xl:grid-cols-2">
             <div className={`${panel} min-w-0 p-5`}><h3 className="text-lg font-semibold tracking-tight">Cashflow</h3><p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Income and expenses by month. Transfers are excluded.</p>
-            <CashflowChart months={cashflowMonths} />
+            <CashflowChart months={cashflowMonths} onAddTransaction={startFirstTransaction} />
             </div>
             <div className={`${panel} min-w-0 p-5 xl:col-start-2 xl:row-span-2 xl:row-start-1`}><h3 className="text-lg font-semibold tracking-tight">Cashflow breakdown</h3><p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Expenses by category for the selected month.</p>
-              <SpendingChart entries={breakdown.map(c => ({ id: c.id, label: c.name, amount: c.amount }))} />
+              <SpendingChart entries={breakdown.map(c => ({ id: c.id, label: c.name, amount: c.amount }))} onAddTransaction={startFirstTransaction} />
             </div>
             <div className={`${panel} min-w-0 p-5 xl:col-start-1 xl:row-start-2`}><div className="flex flex-wrap items-center justify-between gap-3"><h3 className="text-lg font-semibold tracking-tight">Recent transactions</h3><button type="button" className={secondaryButton} onClick={showAccountsForTransactions}>View accounts</button></div>
               <div className="mt-3 divide-y divide-slate-100 dark:divide-slate-800">
-                {transactions.length === 0 ? <p className="py-3 text-sm text-slate-600 dark:text-slate-300">No transactions yet. Add one to get started.</p> : transactions.slice(0, 5).map(t => <div key={t.id} className="flex flex-wrap items-center justify-between gap-3 py-3"><div className="min-w-0"><strong className="break-words text-sm font-semibold">{transactionTitle(t)}</strong><p className="mt-1 break-words text-xs leading-relaxed text-slate-600 dark:text-slate-400">{t.date} · {t.kind} · {accounts.find(a => a.id === t.account_id)?.name}{t.kind === "expense" ? ` · ${categories.find(c => c.id === t.category_id)?.name}` : t.kind === "transfer" ? ` → ${accounts.find(a => a.id === t.destination_account_id)?.name}` : ""}{t.payee ? ` · ${t.kind === "income" ? "From" : "To"} ${t.payee}` : ""}</p></div><span className={`text-sm font-semibold tabular-nums ${t.kind === "income" ? "text-emerald-700 dark:text-emerald-400" : ""}`}>{money(t.amount)}</span></div>)}
+                {transactions.length === 0 ? <div className="py-3"><p className="text-sm text-slate-600 dark:text-slate-300">No transactions yet. Add one to get started.</p><button type="button" className={`${button} mt-3`} onClick={startFirstTransaction}>Add your first transaction</button></div> : transactions.slice(0, 5).map(t => <div key={t.id} className="flex flex-wrap items-center justify-between gap-3 py-3"><div className="min-w-0"><strong className="break-words text-sm font-semibold">{transactionTitle(t)}</strong><p className="mt-1 break-words text-xs leading-relaxed text-slate-600 dark:text-slate-400">{t.date} · {t.kind} · {accounts.find(a => a.id === t.account_id)?.name}{t.kind === "expense" ? ` · ${categories.find(c => c.id === t.category_id)?.name}` : t.kind === "transfer" ? ` → ${accounts.find(a => a.id === t.destination_account_id)?.name}` : ""}{t.payee ? ` · ${t.kind === "income" ? "From" : "To"} ${t.payee}` : ""}</p></div><span className={`text-sm font-semibold tabular-nums ${t.kind === "income" ? "text-emerald-700 dark:text-emerald-400" : ""}`}>{money(t.amount)}</span></div>)}
               </div>
             </div>
             </div>
@@ -822,7 +910,7 @@ export default function BudgetPage() {
               </div>
             </div>
             <div className={`mt-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border px-5 py-5 ${ready < 0 ? "border-red-200 bg-red-50 dark:border-red-900 dark:bg-red-900/30" : "border-emerald-200 bg-emerald-50 dark:border-emerald-900 dark:bg-emerald-900/30"}`}>
-              <div><p className="font-semibold">Ready to assign</p><p className={`mt-1 text-sm ${ready < 0 ? "text-red-800 dark:text-red-200" : "text-emerald-800 dark:text-emerald-200"}`}>Income and loan funding not yet assigned to categories</p></div>
+              <div><p className="flex items-center gap-2 font-semibold">Ready to assign <span className="group relative inline-flex"><button type="button" aria-label="About Ready to assign" aria-describedby="ready-to-assign-help" title="Income and loan funding not yet assigned to categories. A negative balance means you assigned more than you have." className="flex h-5 w-5 items-center justify-center rounded-full border border-current text-xs font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600">i</button><span id="ready-to-assign-help" role="tooltip" className="pointer-events-none absolute left-0 top-full z-10 mt-2 hidden w-64 rounded-lg bg-slate-900 p-3 text-xs font-normal text-white shadow-lg group-hover:block group-focus-within:block">Income and loan funding not yet assigned to categories. A negative balance means you assigned more than you have.</span></span></p><p className={`mt-1 text-sm ${ready < 0 ? "text-red-800 dark:text-red-200" : "text-emerald-800 dark:text-emerald-200"}`}>Income and loan funding not yet assigned to categories</p></div>
               <p className={`text-2xl font-bold tabular-nums ${ready < 0 ? "text-red-800 dark:text-red-300" : "text-emerald-800 dark:text-emerald-300"}`}>{money(ready)}</p>
               {ready < 0 && <p className="w-full text-sm text-red-800 dark:text-red-300">You have assigned more than your available funds.</p>}
             </div>
@@ -837,7 +925,7 @@ export default function BudgetPage() {
                     <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="h-5 w-5"><path d="M3 19V5h6l2 2h10v5M3 19h8M18 14v7M14.5 17.5h7" strokeLinecap="round" strokeLinejoin="round" /></svg>
                   </button>
                 </div>
-                <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">Available balances include spending and carry over from previous months.</p>
+                <div className="mt-1 flex flex-wrap items-center justify-between gap-3"><p className="text-sm text-slate-600 dark:text-slate-300">Available balances include spending and carry over from previous months.</p><button type="button" className={secondaryButton} disabled={busy || hasStarterTemplate} onClick={() => void applyStarterTemplate()}>{hasStarterTemplate ? "Starter template applied" : "Apply Needs / Wants / Savings template"}</button></div>
                 <dialog ref={createDialogRef} id="create-category-dialog" aria-modal="true" aria-labelledby="create-dialog-title" onCancel={e => { e.preventDefault(); if (!busy) { setCreateCategoryForm(null); setError(""); } }} className="fixed inset-0 m-auto max-h-[calc(100vh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-y-auto rounded-2xl border border-slate-200 bg-white p-5 text-slate-900 shadow-xl dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 sm:p-6 [&::backdrop]:bg-slate-900/60">
                   <div className="flex items-start justify-between gap-4">
                     <h4 id="create-dialog-title" className="text-xl font-bold">{createCategoryForm === "group" ? "Add a category group" : "Add a category"}</h4>
@@ -888,6 +976,7 @@ export default function BudgetPage() {
                     </form>
                     <form onSubmit={saveCategory} className="mt-6 grid gap-4 border-t border-slate-200 pt-5 dark:border-slate-600">
                       <h5 className="font-bold">Details &amp; target</h5>
+                      {field("Category name", <input className={input} value={detailName} onChange={e => setDetailName(e.target.value)} required maxLength={100} />)}
                       {field("Category group", <select className={input} value={detailGroup} onChange={e => setDetailGroup(e.target.value)} required>{groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select>)}
                       {field("Category description", <textarea className={input} rows={2} value={detailDescription} onChange={e => setDetailDescription(e.target.value)} />)}
                       {field("Target budget (PHP)", <input className={input} inputMode="decimal" value={detailTarget} onChange={e => setDetailTarget(e.target.value)} placeholder="No target set" />)}
