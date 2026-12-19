@@ -8,6 +8,7 @@ import {
   accountBalance, categoryAvailable, dashboardSummary, isLiability, monthlyCashflow, parseAmount, parseBalance, readyToAssign,
 } from "../lib/budget";
 import LoanScheduleEditor from "../components/loan-schedule-editor";
+import TransactionList from "../components/transaction-list";
 import { LoanSchedule } from "../lib/loan-schedule";
 
 const url = process.env.NODE_ENV === "development" && process.env.NEXT_PUBLIC_COPILOT_LOCAL_BUDGET === "1" && typeof window !== "undefined"
@@ -35,6 +36,7 @@ const sectionPaths = {
   dashboard: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
   budget: "M4 4h16v16H4z M8 8h8 M8 12h3 M8 16h3 M15 12h1 M15 16h1",
   accounts: "M3 7h18v13H3z M3 7V4h15v3 M16 12h5v4h-5z",
+  transactions: "M4 5h16M4 10h16M4 15h16M4 20h16",
 };
 
 function SectionIcon({ name }: { name: keyof typeof sectionPaths }) {
@@ -183,13 +185,32 @@ export default function BudgetPage() {
   const transactionDialogWasOpen = useRef(false);
   const [assignAmount, setAssignAmount] = useState("");
   const [busy, setBusy] = useState(false);
-  const [view, setView] = useState<"dashboard" | "budget" | "accounts">("dashboard");
+  const [view, setView] = useState<"dashboard" | "budget" | "accounts" | "transactions">("dashboard");
   const [reconcileAccount, setReconcileAccount] = useState("");
   const [actualBalance, setActualBalance] = useState("");
   const [reconcileCategory, setReconcileCategory] = useState("");
   const [reconcileNotice, setReconcileNotice] = useState("");
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [themeError, setThemeError] = useState("");
+
+  function navigate(next: "dashboard" | "budget" | "accounts" | "transactions") {
+    setView(next);
+    const url = new URL(window.location.href);
+    if (next === "transactions") url.searchParams.set("view", "transactions");
+    else url.searchParams.delete("view");
+    window.history.pushState({ ...window.history.state, budgetView: next }, "", url);
+  }
+
+  useEffect(() => {
+    const sync = () => {
+      const saved = window.history.state?.budgetView;
+      setView(new URLSearchParams(window.location.search).get("view") === "transactions" ? "transactions"
+        : saved === "budget" || saved === "accounts" ? saved : "dashboard");
+    };
+    if (new URLSearchParams(window.location.search).get("view") === "transactions") setView("transactions");
+    window.addEventListener("popstate", sync);
+    return () => window.removeEventListener("popstate", sync);
+  }, []);
 
   useEffect(() => {
     try {
@@ -274,7 +295,6 @@ export default function BudgetPage() {
     setAuthorized(false);
     setAccounts([]); setCategories([]); setGroups([]); setTransactions([]); setAssignments([]); setLoanSchedules([]);
     setSelectedCategory(""); setNewCategoryGroup(""); setCreateCategoryForm(null);
-    setView("dashboard");
     setReconcileAccount(""); setActualBalance(""); setReconcileCategory(""); setReconcileNotice("");
     setAccountName(""); setAccountType("other"); setEditingType(false); setOpeningBalance(""); setOpeningCategory(""); setCreateAccountOpen(false); setSelectedAccountId(""); setRenameAccount(""); setEditingAccount(false);
     accountDialogWasOpen.current = false;
@@ -396,13 +416,18 @@ export default function BudgetPage() {
   function showAccountsForTransactions() {
     setSelectedAccountId(""); setEditingAccount(false); setRenameAccount("");
     setReconcileAccount(""); setActualBalance(""); setReconcileCategory(""); setReconcileNotice(""); setError("");
-    setView("accounts");
+    navigate("accounts");
   }
   async function deleteTransaction(transaction: Transaction) {
     if (!client) return;
     const message = transaction.kind === "transfer" ? "Delete this transfer from both accounts?" : "Delete this transaction?";
     if (!window.confirm(message)) return;
     await perform(() => client!.from("budget_transactions").delete().eq("id", transaction.id), () => setReconcileNotice("Transaction deleted."));
+  }
+  async function recategorize(transaction: Transaction, categoryId: string) {
+    if (!client || !categories.some(item => item.id === categoryId)
+      || !(transaction.kind === "expense" || (transaction.kind === "transfer" && transaction.budget_effect === "loan_repayment"))) return;
+    await perform(() => client!.from("budget_transactions").update({ category_id: categoryId }).eq("id", transaction.id));
   }
   async function assign(event: FormEvent) {
     event.preventDefault();
@@ -513,7 +538,7 @@ export default function BudgetPage() {
     setCreateAccountOpen(false); setAccountName(""); setAccountType("other"); setOpeningBalance(""); setOpeningCategory(""); setError("");
   }
   function openAccountDialog() {
-    setError(""); setView("accounts"); setCreateAccountOpen(true);
+    setError(""); navigate("accounts"); setCreateAccountOpen(true);
   }
   function selectAccount(id: string) {
     setSelectedAccountId(id); setEditingAccount(false); setEditingType(false); setRenameAccount("");
@@ -595,17 +620,17 @@ export default function BudgetPage() {
           <button className={button} disabled={busy}>Sign in</button>
         </form> : !authorized ? <p className="mt-8">Your budget is unavailable. Check your account access or sign out.</p> : <div className="mt-5 grid items-start gap-5 md:grid-cols-[12rem_minmax(0,1fr)] lg:gap-6">
           <aside className={`${panel} min-w-0 p-2 md:sticky md:top-6 md:p-3`}>
-          <nav aria-label="Budget tracker sections" className="grid grid-cols-3 gap-1 md:grid-cols-1 md:gap-2">
-            {(["dashboard", "budget", "accounts"] as const).map(section => <button
+          <nav aria-label="Budget tracker sections" className="grid grid-cols-2 gap-1 sm:grid-cols-4 md:grid-cols-1 md:gap-2">
+            {(["dashboard", "budget", "accounts", "transactions"] as const).map(section => <button
               key={section}
               type="button"
               aria-current={view === section ? "page" : undefined}
-              onClick={() => setView(section)}
+              onClick={() => navigate(section)}
               className={`flex min-h-11 min-w-0 flex-col items-center justify-center gap-2 rounded-lg px-1 py-3 text-xs font-medium capitalize transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:focus-visible:outline-blue-400 md:flex-row md:justify-start md:px-3 md:text-sm ${view === section ? "bg-blue-50 text-blue-800 dark:bg-blue-900/50 dark:text-blue-200" : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-700 dark:hover:text-slate-100"}`}
             ><SectionIcon name={section} />{section}</button>)}
           </nav>
           {view === "budget" && <div className="mt-6 hidden border-t border-slate-200 px-2 pb-2 pt-5 dark:border-slate-700 md:block">
-            <div className="flex items-center justify-between gap-2"><h2 className="text-sm font-bold">Accounts</h2><button type="button" className="text-sm font-semibold text-blue-800 underline dark:text-blue-300" onClick={() => setView("accounts")}>Manage</button></div>
+            <div className="flex items-center justify-between gap-2"><h2 className="text-sm font-bold">Accounts</h2><button type="button" className="text-sm font-semibold text-blue-800 underline dark:text-blue-300" onClick={() => navigate("accounts")}>Manage</button></div>
             <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">Current balances</p>
             {accounts.length === 0 ? <p className="mt-3 text-sm text-slate-600 dark:text-slate-300">No accounts yet.</p> : <ul className="mt-3 space-y-3">{accounts.map(a => <li key={a.id} className="text-sm"><span className="block break-words font-medium">{a.name}</span><span className="tabular-nums text-slate-600 dark:text-slate-300">{accountBalanceLabel(a, accountBalance(a.id, transactions))}</span></li>)}</ul>}
           </div>}
@@ -613,10 +638,11 @@ export default function BudgetPage() {
             <summary className="cursor-pointer text-sm font-bold">Account overview</summary>
             <p className="mt-2 text-xs text-slate-600 dark:text-slate-300">Current balances</p>
             {accounts.length === 0 ? <p className="mt-2 text-sm">No accounts yet.</p> : <ul className="mt-2 space-y-2">{accounts.map(a => <li key={a.id} className="flex justify-between gap-4 text-sm"><span className="break-words">{a.name}</span><span className="tabular-nums">{accountBalanceLabel(a, accountBalance(a.id, transactions))}</span></li>)}</ul>}
-            <button type="button" className="mt-3 text-sm font-semibold text-blue-800 underline dark:text-blue-300" onClick={() => setView("accounts")}>Manage accounts</button>
+            <button type="button" className="mt-3 text-sm font-semibold text-blue-800 underline dark:text-blue-300" onClick={() => navigate("accounts")}>Manage accounts</button>
           </details>}
           </aside>
           <div className="min-w-0">
+          {view === "transactions" && <TransactionList transactions={transactions} accounts={accounts} categories={categories} busy={busy} onCategoryChange={(transaction, categoryId) => void recategorize(transaction, categoryId)} />}
           {view === "dashboard" && <section className="space-y-4">
             <div className="flex flex-wrap items-end justify-between gap-4">
               <div><h2 className="text-2xl font-semibold tracking-tight">Dashboard</h2><p className="mt-1 text-sm text-slate-600 dark:text-slate-400">See where your money stands.</p></div>
