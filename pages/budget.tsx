@@ -9,6 +9,8 @@ import {
 } from "../lib/budget";
 import LoanScheduleEditor from "../components/loan-schedule-editor";
 import TransactionList from "../components/transaction-list";
+import UpcomingBills from "../components/upcoming-bills";
+import { RecurringOccurrence, RecurringSeries, UpcomingOccurrence } from "../lib/recurring";
 import { LoanSchedule } from "../lib/loan-schedule";
 import {
   BudgetPreferences, CURRENCIES, DEFAULT_BUDGET_PREFERENCES, LOCALES, convertCurrencyAmount, formatCompactCurrency,
@@ -221,6 +223,7 @@ async function readAll<T>(db: SupabaseClient, table: string, columns: string, or
   do {
     let query = db.from(table).select(columns, { count: "exact" }).order(order);
     if (table === "budget_assignments") query = query.order("month");
+    if (table === "budget_recurring_occurrences") query = query.order("series_id");
     const result = await query.range(rows.length, rows.length + 999);
     if (result.error) throw new Error(result.error.message);
     if (result.count === null || (!result.data.length && rows.length < result.count)) {
@@ -246,6 +249,8 @@ export default function BudgetPage() {
   const [goals, setGoals] = useState<SavingsGoal[]>([]);
   const [groups, setGroups] = useState<CategoryGroup[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [recurringSeries, setRecurringSeries] = useState<RecurringSeries[]>([]);
+  const [recurringOccurrences, setRecurringOccurrences] = useState<RecurringOccurrence[]>([]);
   const [loanSchedules, setLoanSchedules] = useState<LoanSchedule[]>([]);
   const [assignments, setAssignments] = useState<Assignment[]>([]);
   const [month, setMonth] = useState(today().slice(0, 7));
@@ -300,6 +305,8 @@ export default function BudgetPage() {
   const [destination, setDestination] = useState("");
   const [budgetEffect, setBudgetEffect] = useState<"none" | "loan_disbursement" | "loan_repayment">("none");
   const [category, setCategory] = useState("");
+  const [frequency, setFrequency] = useState<"" | RecurringSeries["frequency"]>("");
+  const [recurringEnd, setRecurringEnd] = useState("");
   const [transactionOpen, setTransactionOpen] = useState(false);
   const transactionDialogRef = useRef<HTMLDialogElement>(null);
   const transactionTriggerRef = useRef<HTMLButtonElement>(null);
@@ -410,9 +417,9 @@ export default function BudgetPage() {
       setError(accessError?.message || "This account is not authorized to use the tracker.");
       return;
     }
-    let loadedAccounts: Account[], loadedCategories: Category[], loadedGroups: CategoryGroup[], loadedTransactions: Transaction[], loadedAssignments: Assignment[], loadedSchedules: LoanSchedule[], loadedGoals: SavingsGoal[], loadedPreferences: BudgetPreferences[];
+    let loadedAccounts: Account[], loadedCategories: Category[], loadedGroups: CategoryGroup[], loadedTransactions: Transaction[], loadedAssignments: Assignment[], loadedSchedules: LoanSchedule[], loadedGoals: SavingsGoal[], loadedPreferences: BudgetPreferences[], loadedRecurring: RecurringSeries[], loadedOccurrences: RecurringOccurrence[];
     try {
-      [loadedAccounts, loadedCategories, loadedGroups, loadedTransactions, loadedAssignments, loadedSchedules, loadedGoals, loadedPreferences] = await Promise.all([
+      [loadedAccounts, loadedCategories, loadedGroups, loadedTransactions, loadedAssignments, loadedSchedules, loadedGoals, loadedPreferences, loadedRecurring, loadedOccurrences] = await Promise.all([
         readAll<Account>(client, "budget_accounts", "id,name,type,icon,color,currency_code,exchange_rate", "id"),
         readAll<Category>(client, "budget_categories", "id,name,icon,color,group_id,description,notes,target_amount,target_period", "id"),
         readAll<CategoryGroup>(client, "budget_category_groups", "id,name", "id"),
@@ -421,6 +428,8 @@ export default function BudgetPage() {
         readAll<LoanSchedule>(client, "budget_loan_schedules", "account_id,principal,annual_rate_bps,term_months,first_due_date,installments", "account_id"),
         readAll<SavingsGoal>(client, "budget_savings_goals", "id,name,target_amount,deadline,category_id,account_id,archived_at,created_at", "deadline"),
         readAll<BudgetPreferences>(client, "budget_preferences", "default_currency,locale,first_day_of_week", "user_id"),
+        readAll<RecurringSeries>(client, "budget_recurring_series", "id,account_id,category_id,kind,description,payee,amount,start_date,end_date,frequency,active", "id"),
+        readAll<RecurringOccurrence>(client, "budget_recurring_occurrences", "series_id,scheduled_date,status,amount,description", "scheduled_date"),
       ]);
     } catch (loadError) {
       setAuthorized(false);
@@ -458,6 +467,8 @@ export default function BudgetPage() {
     setGoals(loadedGoals.sort((a, b) => a.deadline.localeCompare(b.deadline) || a.name.localeCompare(b.name)));
     setGroups(loadedGroups.sort((a, b) => a.name.localeCompare(b.name)));
     setTransactions(loadedTransactions.sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id)));
+    setRecurringSeries(loadedRecurring);
+    setRecurringOccurrences(loadedOccurrences);
     setAssignments(loadedAssignments);
     setLoanSchedules(loadedSchedules);
     setAuthorized(true);
@@ -465,7 +476,7 @@ export default function BudgetPage() {
 
   useEffect(() => {
     setAuthorized(false);
-    setAccounts([]); setCategories([]); setGoals([]); setGroups([]); setTransactions([]); setAssignments([]); setLoanSchedules([]);
+    setAccounts([]); setCategories([]); setGoals([]); setGroups([]); setTransactions([]); setAssignments([]); setLoanSchedules([]); setRecurringSeries([]); setRecurringOccurrences([]);
     setPreferences(DEFAULT_BUDGET_PREFERENCES); setNewAccountCurrency(DEFAULT_BUDGET_PREFERENCES.default_currency); setNewAccountRate("1");
     setEditingCurrency(false);
     setSelectedCategory(""); setNewCategoryGroup(""); setCreateCategoryForm(null);
@@ -474,7 +485,7 @@ export default function BudgetPage() {
     setReconcileAccount(""); setActualBalance(""); setReconcileCategory(""); setReconcileNotice("");
     setAccountName(""); setAccountType("other"); setEditAccountIcon("wallet"); setEditAccountColor("emerald"); setEditingType(false); setEditingAppearance(false); setOpeningBalance(""); setOpeningCategory(""); setCreateAccountOpen(false); setSelectedAccountId(""); setRenameAccount(""); setEditingAccount(false);
     accountDialogWasOpen.current = false;
-    setTransactionOpen(false); setAmount(""); setDescription(""); setPayee(""); setDate(today()); setKind("expense"); setDestination(""); setBudgetEffect("none"); setCategory("");
+    setTransactionOpen(false); setAmount(""); setDescription(""); setPayee(""); setDate(today()); setKind("expense"); setDestination(""); setBudgetEffect("none"); setCategory(""); setFrequency(""); setRecurringEnd("");
     transactionDialogWasOpen.current = false;
     if (session) {
       setLoadingBudget(true);
@@ -545,6 +556,24 @@ export default function BudgetPage() {
       setError(actionError instanceof Error ? actionError.message : "The change could not be saved.");
     } finally { setBusy(false); }
   }
+  async function saveRecurring(action: () => PromiseLike<{ error: { message: string } | null }>): Promise<boolean> {
+    setBusy(true); setError("");
+    try {
+      const result = await action();
+      if (result.error) { setError(result.error.message); return false; }
+      await load();
+      return true;
+    } catch (actionError) {
+      setError(actionError instanceof Error ? actionError.message : "The change could not be saved.");
+      return false;
+    } finally { setBusy(false); }
+  }
+  function resolveRecurring(item: UpcomingOccurrence, action: "confirm" | "skip" | "edit", editedAmount?: number, editedDescription?: string) {
+    return saveRecurring(() => client!.rpc("resolve_recurring_occurrence", {
+      rule_id: item.series.id, occurrence_date: item.scheduledDate, action,
+      edited_amount: editedAmount ?? null, edited_description: editedDescription ?? null,
+    }));
+  }
   async function signIn(event: FormEvent) {
     event.preventDefault();
     if (!client) return;
@@ -577,6 +606,14 @@ export default function BudgetPage() {
     if (kind !== "transfer" && !payee.trim()) {
       setError(kind === "income" ? "Enter who the money was received from." : "Enter a payee."); return;
     }
+    if (frequency && kind !== "transfer") {
+      if (recurringEnd && recurringEnd < date) { setError("The recurring end date must not be before the transaction date."); return; }
+      await perform(() => client!.rpc("create_recurring_transaction", {
+        account_id: source.id, category_id: kind === "expense" ? category : null, kind, description: description.trim(),
+        payee: payee.trim(), amount: cents, start_date: date, end_date: recurringEnd || null, frequency,
+      }), () => { resetTransactionDraft(); setTransactionOpen(false); setReconcileNotice("Recurring transaction added."); });
+      return;
+    }
     await perform(() => client!.from("budget_transactions").insert({
       user_id: session.user.id, account_id: source.id, category_id: kind === "expense" || (kind === "transfer" && budgetEffect === "loan_repayment") ? category : null,
       destination_account_id: kind === "transfer" ? destination : null, date, kind, description: description.trim(),
@@ -586,7 +623,7 @@ export default function BudgetPage() {
     });
   }
   function resetTransactionDraft() {
-    setAmount(""); setDescription(""); setPayee(""); setDate(today()); setKind("expense"); setDestination(""); setBudgetEffect("none"); setCategory("");
+    setAmount(""); setDescription(""); setPayee(""); setDate(today()); setKind("expense"); setDestination(""); setBudgetEffect("none"); setCategory(""); setFrequency(""); setRecurringEnd("");
   }
   function closeTransactionDialog() {
     if (busy) return;
@@ -841,8 +878,8 @@ export default function BudgetPage() {
   async function saveAccountCurrency(event: FormEvent) {
     event.preventDefault();
     if (!client || !activeAccount || !CURRENCIES.some(item => item.code === editAccountCurrency)) return;
-    if (activeTransactions.length > 0 && editAccountCurrency !== activeAccount.currency_code) {
-      setError("Account currency cannot be changed after transactions exist.");
+    if ((activeTransactions.length > 0 || recurringSeries.some(rule => rule.account_id === activeAccount.id)) && editAccountCurrency !== activeAccount.currency_code) {
+      setError(activeTransactions.length > 0 ? "Account currency cannot be changed after transactions exist." : "Account currency cannot be changed while recurring series exist.");
       return;
     }
     const rate = parseExchangeRate(editAccountRate, preferences.locale);
@@ -1009,6 +1046,7 @@ export default function BudgetPage() {
               <div className="min-w-0 flex-1 basis-40 sm:w-48 sm:flex-none sm:basis-auto"><MonthPicker label="Dashboard month" value={dashboardMonth} onChange={setDashboardMonth} locale={preferences.locale} /></div>
               <button type="button" className={button} onClick={showAccountsForTransactions}><span aria-hidden="true" className="text-lg leading-none">+</span>Add transaction</button>
               </div>
+              <UpcomingBills series={recurringSeries} occurrences={recurringOccurrences} accounts={accounts} today={today()} locale={preferences.locale} currency={preferences.default_currency} busy={busy} onResolve={resolveRecurring} onUpdate={(rule, changes) => saveRecurring(() => client!.from("budget_recurring_series").update(changes).eq("id", rule.id))} onDelete={rule => saveRecurring(() => client!.from("budget_recurring_series").delete().eq("id", rule.id))} />
             </div>
             {onboardingUser === session.user.id && !onboardingDismissed && <section aria-labelledby="welcome-checklist-title" className={`${panel} p-5`}>
               <div className="flex flex-wrap items-start justify-between gap-4">
@@ -1244,7 +1282,7 @@ export default function BudgetPage() {
                 {editingAccount && <form onSubmit={saveAccountName} className="mt-4 grid gap-3">{field("New account name", <input className={input} value={renameAccount} onChange={e => setRenameAccount(e.target.value)} required maxLength={100} />)}<div className="flex flex-wrap gap-3"><button className={button} disabled={busy}>Save name</button><button type="button" className={secondaryButton} onClick={() => { setEditingAccount(false); setError(""); }}>Cancel rename</button></div></form>}
                 {editingAppearance && <form onSubmit={saveAccountAppearance} className="mt-4 grid gap-3"><VisualPickers label="Account" icon={editAccountIcon} color={editAccountColor} onIconChange={setEditAccountIcon} onColorChange={setEditAccountColor} /><div className="flex flex-wrap gap-3"><button className={button} disabled={busy}>Save appearance</button><button type="button" className={secondaryButton} onClick={() => setEditingAppearance(false)}>Cancel appearance</button></div></form>}
                 {editingType && <form onSubmit={saveAccountType} className="mt-4 grid gap-3">{field("New account type", <select className={input} value={editAccountType} onChange={e => setEditAccountType(e.target.value as AccountType)}>{ACCOUNT_TYPES.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}</select>)}<p className="text-sm text-slate-600 dark:text-slate-300">Existing transactions and historical reports will not change.</p><div className="flex flex-wrap gap-3"><button className={button} disabled={busy}>Save type</button><button type="button" className={secondaryButton} onClick={() => setEditingType(false)}>Cancel type change</button></div></form>}
-                {editingCurrency && <form onSubmit={saveAccountCurrency} className="mt-4 grid gap-3">{field("Account currency", <select className={input} value={editAccountCurrency} disabled={busy || activeTransactions.length > 0} onChange={e => setEditAccountCurrency(e.target.value)}>{CURRENCIES.map(currency => <option key={currency.code} value={currency.code}>{currency.code} — {currency.name}</option>)}</select>)}{field(`Exchange rate (1 ${editAccountCurrency} = ${preferences.default_currency})`, <input className={input} inputMode="decimal" value={editAccountRate} onChange={e => setEditAccountRate(e.target.value)} required />)}<p className="text-sm text-slate-600 dark:text-slate-300">{activeTransactions.length > 0 ? "Currency cannot be changed after transactions exist. The exchange rate can still be updated." : "Used to convert this account into your default currency for budgets and totals. Updating it does not change stored transaction amounts."}</p><div className="flex flex-wrap gap-3"><button className={button} disabled={busy}>Save currency</button><button type="button" className={secondaryButton} onClick={() => setEditingCurrency(false)}>Cancel currency change</button></div></form>}
+                {editingCurrency && <form onSubmit={saveAccountCurrency} className="mt-4 grid gap-3">{field("Account currency", <select className={input} value={editAccountCurrency} disabled={busy || activeTransactions.length > 0 || recurringSeries.some(rule => rule.account_id === activeAccount.id)} onChange={e => setEditAccountCurrency(e.target.value)}>{CURRENCIES.map(currency => <option key={currency.code} value={currency.code}>{currency.code} — {currency.name}</option>)}</select>)}{field(`Exchange rate (1 ${editAccountCurrency} = ${preferences.default_currency})`, <input className={input} inputMode="decimal" value={editAccountRate} onChange={e => setEditAccountRate(e.target.value)} required />)}<p className="text-sm text-slate-600 dark:text-slate-300">{activeTransactions.length > 0 ? "Currency cannot be changed after transactions exist. The exchange rate can still be updated." : recurringSeries.some(rule => rule.account_id === activeAccount.id) ? "Currency cannot be changed while recurring series exist. The exchange rate can still be updated." : "Used to convert this account into your default currency for budgets and totals. Updating it does not change stored transaction amounts."}</p><div className="flex flex-wrap gap-3"><button className={button} disabled={busy}>Save currency</button><button type="button" className={secondaryButton} onClick={() => setEditingCurrency(false)}>Cancel currency change</button></div></form>}
                 {activeAccount.type === "loan" && <LoanScheduleEditor key={activeAccount.id} accountId={activeAccount.id} balance={accountBalanceFor(activeAccount.id)} currency={activeAccount.currency_code ?? "PHP"} locale={preferences.locale} saved={loanSchedules.find(schedule => schedule.account_id === activeAccount.id)} busy={busy} onSave={schedule => void perform(() => client!.from("budget_loan_schedules").upsert({ ...schedule, user_id: session!.user.id }, { onConflict: "user_id,account_id" }), () => setReconcileNotice("Loan estimate saved."))} />}
                 <div className="mt-6 border-t border-slate-200 pt-5 dark:border-slate-700"><div className="flex flex-wrap items-center justify-between gap-3"><h4 className="font-semibold">Transactions</h4><button ref={transactionTriggerRef} type="button" className={button} disabled={busy} aria-haspopup="dialog" aria-controls="add-transaction-dialog" onClick={() => { setError(""); setReconcileNotice(""); setTransactionOpen(true); }}>Add transaction</button></div>
                   {activeTransactions.length === 0 ? <p className="mt-3 text-sm text-slate-600 dark:text-slate-300">No transactions for this account yet.</p> : <ul className="mt-3 divide-y divide-slate-100 dark:divide-slate-700">{activeTransactions.map(t => {
@@ -1273,6 +1311,8 @@ export default function BudgetPage() {
                     {field(currencyInputLabel(activeAccount.currency_code ?? "PHP"), <input className={input} inputMode="decimal" value={amount} disabled={busy} onChange={e => setAmount(e.target.value)} required />)}
                     {field("Date", <input className={input} type="date" max={today()} value={date} disabled={busy} onChange={e => setDate(e.target.value)} required />)}
                     {field("Description (optional)", <input className={input} value={description} disabled={busy} onChange={e => setDescription(e.target.value)} maxLength={200} />)}
+                    {kind !== "transfer" && <>{field("Repeat", <select className={input} value={frequency} disabled={busy} onChange={e => setFrequency(e.target.value as typeof frequency)}><option value="">Does not repeat</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option><option value="yearly">Yearly</option></select>)}
+                      {frequency && field("Repeat until (optional)", <input className={input} type="date" min={date} value={recurringEnd} disabled={busy} onChange={e => setRecurringEnd(e.target.value)} />)}</>}
                     <div className="flex flex-wrap gap-3"><button className={button} disabled={busy || (kind === "transfer" && accounts.length < 2)}>{busy ? "Adding…" : "Add transaction"}</button><button type="button" className={secondaryButton} disabled={busy} onClick={closeTransactionDialog}>Cancel</button></div>
                   </form>
                 </dialog>

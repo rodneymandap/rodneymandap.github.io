@@ -32,6 +32,14 @@ const mockClient = {
   },
   rpc: jest.fn(async (name: string, args?: Record<string, string | number | null>) => {
     if (name === "is_budget_owner") return { data: allowed, error: null };
+    if (name === "create_recurring_transaction" && args) {
+      rows.budget_recurring_series.push({ id: `row${++sequence}`, ...args, active: 1 });
+      rows.budget_transactions.push({
+        id: `row${++sequence}`, account_id: args.account_id, category_id: args.category_id, destination_account_id: null,
+        kind: args.kind, description: args.description, payee: args.payee, amount: args.amount, date: args.start_date,
+      });
+      return { data: null, error: null };
+    }
     if (name !== "create_budget_account" || !args) throw new Error(`Unexpected RPC: ${name}`);
     if (nextError) {
       const message = nextError;
@@ -149,7 +157,7 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
-  rows = { budget_accounts: [], budget_categories: [], budget_category_groups: [], budget_transactions: [], budget_assignments: [], budget_loan_schedules: [], budget_savings_goals: [], budget_preferences: [] };
+  rows = { budget_accounts: [], budget_categories: [], budget_category_groups: [], budget_transactions: [], budget_assignments: [], budget_loan_schedules: [], budget_savings_goals: [], budget_preferences: [], budget_recurring_series: [], budget_recurring_occurrences: [] };
   allowed = true;
   session = { user: { id: "owner" } };
   nextError = null;
@@ -159,6 +167,25 @@ beforeEach(() => {
   window.history.replaceState(null, "", "/");
   window.localStorage.clear();
   jest.clearAllMocks();
+});
+
+test("creates a recurring transaction from the transaction form", async () => {
+  rows.budget_accounts = [{ id: "bank", name: "Bank", type: "checking" }];
+  render(<BudgetPage />);
+  await screen.findByRole("heading", { name: "Dashboard" });
+  fireEvent.click(screen.getByRole("button", { name: "accounts" }));
+  fireEvent.click(screen.getByRole("button", { name: "View Bank" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add transaction" }));
+  fireEvent.change(screen.getByLabelText("Type"), { target: { value: "income" } });
+  fireEvent.change(screen.getByLabelText("Received from"), { target: { value: "Employer" } });
+  fireEvent.change(screen.getByLabelText("Amount (PHP)"), { target: { value: "100" } });
+  fireEvent.change(screen.getByLabelText("Repeat"), { target: { value: "monthly" } });
+  fireEvent.change(screen.getByLabelText("Repeat until (optional)"), { target: { value: "2099-12-31" } });
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Add transaction" }));
+  await waitFor(() => expect(mockClient.rpc).toHaveBeenCalledWith("create_recurring_transaction", expect.objectContaining({
+    account_id: "bank", kind: "income", frequency: "monthly", end_date: "2099-12-31", amount: 10000,
+  })));
+  await waitFor(() => expect(rows.budget_transactions).toHaveLength(1));
 });
 
 test("combines transaction filters, restores them from the URL, and clears empty results", async () => {

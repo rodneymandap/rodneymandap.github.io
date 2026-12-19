@@ -134,6 +134,42 @@ export const budgetTransactions = pgTable("budget_transactions", {
   ownerPolicy(t.userId),
 ]).enableRLS();
 
+export const budgetRecurringSeries = pgTable("budget_recurring_series", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  userId: userId(),
+  accountId: uuid("account_id").notNull(),
+  categoryId: uuid("category_id"),
+  kind: text("kind").notNull(),
+  description: text("description").notNull(),
+  payee: text("payee").notNull(),
+  amount: bigint("amount", { mode: "number" }).notNull(),
+  startDate: date("start_date").notNull(),
+  endDate: date("end_date"),
+  frequency: text("frequency").notNull(),
+  active: integer("active").notNull().default(1),
+}, t => [
+  unique("budget_recurring_series_user_id_id_key").on(t.userId, t.id),
+  foreignKey({ name: "budget_recurring_account_fk", columns: [t.userId, t.accountId], foreignColumns: [budgetAccounts.userId, budgetAccounts.id] }),
+  foreignKey({ name: "budget_recurring_category_fk", columns: [t.userId, t.categoryId], foreignColumns: [budgetCategories.userId, budgetCategories.id] }),
+  check("budget_recurring_details_check", sql`(${t.kind} = 'expense' and ${t.categoryId} is not null) or (${t.kind} = 'income' and ${t.categoryId} is null)`),
+  check("budget_recurring_values_check", sql`${t.amount} between 1 and 9007199254740991 and length(trim(${t.description})) <= 200 and length(trim(${t.payee})) between 1 and 200 and ${t.frequency} in ('weekly', 'monthly', 'yearly') and (${t.endDate} is null or ${t.endDate} >= ${t.startDate}) and ${t.active} in (0, 1)`),
+  ownerPolicy(t.userId),
+]).enableRLS();
+
+export const budgetRecurringOccurrences = pgTable("budget_recurring_occurrences", {
+  userId: userId(),
+  seriesId: uuid("series_id").notNull(),
+  scheduledDate: date("scheduled_date").notNull(),
+  status: text("status").notNull(),
+  amount: bigint("amount", { mode: "number" }),
+  description: text("description"),
+}, t => [
+  primaryKey({ columns: [t.userId, t.seriesId, t.scheduledDate] }),
+  foreignKey({ name: "budget_occurrence_series_fk", columns: [t.userId, t.seriesId], foreignColumns: [budgetRecurringSeries.userId, budgetRecurringSeries.id] }).onDelete("cascade"),
+  check("budget_occurrence_values_check", sql`${t.status} in ('pending', 'skipped', 'confirmed') and (${t.amount} is null or ${t.amount} between 1 and 9007199254740991) and (${t.description} is null or length(trim(${t.description})) <= 200)`),
+  ownerPolicy(t.userId),
+]).enableRLS();
+
 export const budgetLoanSchedules = pgTable("budget_loan_schedules", {
   userId: userId(),
   accountId: uuid("account_id").notNull(),

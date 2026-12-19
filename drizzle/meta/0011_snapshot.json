@@ -1,0 +1,1462 @@
+{
+  "id": "b92ecb7c-f5a2-4249-93a0-99141be533e2",
+  "prevId": "1b14079c-07f4-4585-aeef-51aa0744f98f",
+  "version": "7",
+  "dialect": "postgresql",
+  "tables": {
+    "public.budget_accounts": {
+      "name": "budget_accounts",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "auth.uid()"
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "type": {
+          "name": "type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'other'"
+        },
+        "currency_code": {
+          "name": "currency_code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'PHP'"
+        },
+        "exchange_rate": {
+          "name": "exchange_rate",
+          "type": "numeric(20, 10)",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'1'"
+        },
+        "icon": {
+          "name": "icon",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'wallet'"
+        },
+        "color": {
+          "name": "color",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'emerald'"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "budget_accounts_user_id_users_id_fk": {
+          "name": "budget_accounts_user_id_users_id_fk",
+          "tableFrom": "budget_accounts",
+          "tableTo": "users",
+          "schemaTo": "auth",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "budget_accounts_user_id_id_key": {
+          "name": "budget_accounts_user_id_id_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "user_id",
+            "id"
+          ]
+        }
+      },
+      "policies": {
+        "budget_owner_only": {
+          "name": "budget_owner_only",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": [
+            "authenticated"
+          ],
+          "using": "\"budget_accounts\".\"user_id\" = auth.uid() and public.is_budget_owner()",
+          "withCheck": "\"budget_accounts\".\"user_id\" = auth.uid() and public.is_budget_owner()"
+        }
+      },
+      "checkConstraints": {
+        "budget_accounts_name_check": {
+          "name": "budget_accounts_name_check",
+          "value": "length(trim(\"budget_accounts\".\"name\")) between 1 and 100"
+        },
+        "budget_accounts_type_check": {
+          "name": "budget_accounts_type_check",
+          "value": "\"budget_accounts\".\"type\" in ('cash', 'checking', 'savings', 'e_wallet', 'credit_card', 'loan', 'other')"
+        },
+        "budget_accounts_currency_check": {
+          "name": "budget_accounts_currency_check",
+          "value": "\"budget_accounts\".\"currency_code\" in ('PHP', 'USD', 'EUR', 'GBP', 'JPY', 'CAD', 'AUD', 'SGD', 'CNY', 'INR', 'CHF', 'NZD', 'HKD', 'KRW', 'THB', 'IDR', 'MYR', 'VND', 'TWD', 'AED', 'SAR', 'BHD', 'KWD', 'BRL', 'MXN', 'ZAR', 'SEK', 'NOK', 'DKK', 'PLN', 'CZK', 'HUF', 'TRY', 'ILS')"
+        },
+        "budget_accounts_exchange_rate_check": {
+          "name": "budget_accounts_exchange_rate_check",
+          "value": "\"budget_accounts\".\"exchange_rate\" > 0 and \"budget_accounts\".\"exchange_rate\" <= 10000000000"
+        },
+        "budget_accounts_icon_check": {
+          "name": "budget_accounts_icon_check",
+          "value": "\"budget_accounts\".\"icon\" in ('tag', 'home', 'cart', 'car', 'heart', 'leaf', 'star', 'wallet', 'bank')"
+        },
+        "budget_accounts_color_check": {
+          "name": "budget_accounts_color_check",
+          "value": "\"budget_accounts\".\"color\" in ('blue', 'emerald', 'amber', 'violet', 'rose', 'cyan', 'orange')"
+        }
+      },
+      "isRLSEnabled": true
+    },
+    "public.budget_assignments": {
+      "name": "budget_assignments",
+      "schema": "",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "auth.uid()"
+        },
+        "category_id": {
+          "name": "category_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "month": {
+          "name": "month",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "amount": {
+          "name": "amount",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "budget_assignments_user_id_users_id_fk": {
+          "name": "budget_assignments_user_id_users_id_fk",
+          "tableFrom": "budget_assignments",
+          "tableTo": "users",
+          "schemaTo": "auth",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "budget_assignment_category_fk": {
+          "name": "budget_assignment_category_fk",
+          "tableFrom": "budget_assignments",
+          "tableTo": "budget_categories",
+          "columnsFrom": [
+            "user_id",
+            "category_id"
+          ],
+          "columnsTo": [
+            "user_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "budget_assignments_user_id_category_id_month_pk": {
+          "name": "budget_assignments_user_id_category_id_month_pk",
+          "columns": [
+            "user_id",
+            "category_id",
+            "month"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {
+        "budget_owner_only": {
+          "name": "budget_owner_only",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": [
+            "authenticated"
+          ],
+          "using": "\"budget_assignments\".\"user_id\" = auth.uid() and public.is_budget_owner()",
+          "withCheck": "\"budget_assignments\".\"user_id\" = auth.uid() and public.is_budget_owner()"
+        }
+      },
+      "checkConstraints": {
+        "budget_assignments_month_check": {
+          "name": "budget_assignments_month_check",
+          "value": "extract(day from \"budget_assignments\".\"month\") = 1"
+        },
+        "budget_assignments_amount_check": {
+          "name": "budget_assignments_amount_check",
+          "value": "\"budget_assignments\".\"amount\" >= 0"
+        }
+      },
+      "isRLSEnabled": true
+    },
+    "public.budget_categories": {
+      "name": "budget_categories",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "auth.uid()"
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "icon": {
+          "name": "icon",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'tag'"
+        },
+        "color": {
+          "name": "color",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'blue'"
+        },
+        "group_id": {
+          "name": "group_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "description": {
+          "name": "description",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "notes": {
+          "name": "notes",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "target_amount": {
+          "name": "target_amount",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "target_period": {
+          "name": "target_period",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "budget_categories_user_id_users_id_fk": {
+          "name": "budget_categories_user_id_users_id_fk",
+          "tableFrom": "budget_categories",
+          "tableTo": "users",
+          "schemaTo": "auth",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "budget_category_group_fk": {
+          "name": "budget_category_group_fk",
+          "tableFrom": "budget_categories",
+          "tableTo": "budget_category_groups",
+          "columnsFrom": [
+            "user_id",
+            "group_id"
+          ],
+          "columnsTo": [
+            "user_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "budget_categories_user_id_name_key": {
+          "name": "budget_categories_user_id_name_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "user_id",
+            "name"
+          ]
+        },
+        "budget_categories_user_id_id_key": {
+          "name": "budget_categories_user_id_id_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "user_id",
+            "id"
+          ]
+        }
+      },
+      "policies": {
+        "budget_owner_only": {
+          "name": "budget_owner_only",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": [
+            "authenticated"
+          ],
+          "using": "\"budget_categories\".\"user_id\" = auth.uid() and public.is_budget_owner()",
+          "withCheck": "\"budget_categories\".\"user_id\" = auth.uid() and public.is_budget_owner()"
+        }
+      },
+      "checkConstraints": {
+        "budget_categories_name_check": {
+          "name": "budget_categories_name_check",
+          "value": "length(trim(\"budget_categories\".\"name\")) between 1 and 100"
+        },
+        "budget_categories_icon_check": {
+          "name": "budget_categories_icon_check",
+          "value": "\"budget_categories\".\"icon\" in ('tag', 'home', 'cart', 'car', 'heart', 'leaf', 'star', 'wallet', 'bank')"
+        },
+        "budget_categories_color_check": {
+          "name": "budget_categories_color_check",
+          "value": "\"budget_categories\".\"color\" in ('blue', 'emerald', 'amber', 'violet', 'rose', 'cyan', 'orange')"
+        },
+        "budget_categories_target_check": {
+          "name": "budget_categories_target_check",
+          "value": "(\"budget_categories\".\"target_amount\" is null and \"budget_categories\".\"target_period\" is null) or (\"budget_categories\".\"target_amount\" is not null and \"budget_categories\".\"target_period\" is not null and \"budget_categories\".\"target_amount\" between 0 and 9007199254740991 and \"budget_categories\".\"target_period\" in ('weekly', 'monthly', 'one-time'))"
+        }
+      },
+      "isRLSEnabled": true
+    },
+    "public.budget_category_groups": {
+      "name": "budget_category_groups",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "auth.uid()"
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "budget_category_groups_user_id_users_id_fk": {
+          "name": "budget_category_groups_user_id_users_id_fk",
+          "tableFrom": "budget_category_groups",
+          "tableTo": "users",
+          "schemaTo": "auth",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "budget_category_groups_user_id_id_key": {
+          "name": "budget_category_groups_user_id_id_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "user_id",
+            "id"
+          ]
+        },
+        "budget_category_groups_user_id_name_key": {
+          "name": "budget_category_groups_user_id_name_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "user_id",
+            "name"
+          ]
+        }
+      },
+      "policies": {
+        "budget_owner_only": {
+          "name": "budget_owner_only",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": [
+            "authenticated"
+          ],
+          "using": "\"budget_category_groups\".\"user_id\" = auth.uid() and public.is_budget_owner()",
+          "withCheck": "\"budget_category_groups\".\"user_id\" = auth.uid() and public.is_budget_owner()"
+        }
+      },
+      "checkConstraints": {
+        "budget_category_groups_name_check": {
+          "name": "budget_category_groups_name_check",
+          "value": "length(trim(\"budget_category_groups\".\"name\")) between 1 and 100"
+        }
+      },
+      "isRLSEnabled": true
+    },
+    "public.budget_loan_schedules": {
+      "name": "budget_loan_schedules",
+      "schema": "",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "auth.uid()"
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "principal": {
+          "name": "principal",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "annual_rate_bps": {
+          "name": "annual_rate_bps",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "term_months": {
+          "name": "term_months",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "first_due_date": {
+          "name": "first_due_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "installments": {
+          "name": "installments",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "budget_loan_schedules_user_id_users_id_fk": {
+          "name": "budget_loan_schedules_user_id_users_id_fk",
+          "tableFrom": "budget_loan_schedules",
+          "tableTo": "users",
+          "schemaTo": "auth",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "budget_loan_schedule_account_fk": {
+          "name": "budget_loan_schedule_account_fk",
+          "tableFrom": "budget_loan_schedules",
+          "tableTo": "budget_accounts",
+          "columnsFrom": [
+            "user_id",
+            "account_id"
+          ],
+          "columnsTo": [
+            "user_id",
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "budget_loan_schedules_user_id_account_id_pk": {
+          "name": "budget_loan_schedules_user_id_account_id_pk",
+          "columns": [
+            "user_id",
+            "account_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {
+        "budget_owner_only": {
+          "name": "budget_owner_only",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": [
+            "authenticated"
+          ],
+          "using": "\"budget_loan_schedules\".\"user_id\" = auth.uid() and public.is_budget_owner()",
+          "withCheck": "\"budget_loan_schedules\".\"user_id\" = auth.uid() and public.is_budget_owner()"
+        }
+      },
+      "checkConstraints": {
+        "budget_loan_schedule_terms_check": {
+          "name": "budget_loan_schedule_terms_check",
+          "value": "\"budget_loan_schedules\".\"principal\" between 1 and 9007199254740991 and \"budget_loan_schedules\".\"annual_rate_bps\" between 0 and 100000 and \"budget_loan_schedules\".\"term_months\" between 1 and 600 and jsonb_typeof(\"budget_loan_schedules\".\"installments\") = 'array' and jsonb_array_length(\"budget_loan_schedules\".\"installments\") = \"budget_loan_schedules\".\"term_months\""
+        }
+      },
+      "isRLSEnabled": true
+    },
+    "public.budget_owners": {
+      "name": "budget_owners",
+      "schema": "",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "budget_owners_user_id_users_id_fk": {
+          "name": "budget_owners_user_id_users_id_fk",
+          "tableFrom": "budget_owners",
+          "tableTo": "users",
+          "schemaTo": "auth",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": true
+    },
+    "public.budget_preferences": {
+      "name": "budget_preferences",
+      "schema": "",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "auth.uid()"
+        },
+        "default_currency": {
+          "name": "default_currency",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'PHP'"
+        },
+        "locale": {
+          "name": "locale",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'en-PH'"
+        },
+        "first_day_of_week": {
+          "name": "first_day_of_week",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "budget_preferences_user_id_users_id_fk": {
+          "name": "budget_preferences_user_id_users_id_fk",
+          "tableFrom": "budget_preferences",
+          "tableTo": "users",
+          "schemaTo": "auth",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {
+        "budget_owner_only": {
+          "name": "budget_owner_only",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": [
+            "authenticated"
+          ],
+          "using": "\"budget_preferences\".\"user_id\" = auth.uid() and public.is_budget_owner()",
+          "withCheck": "\"budget_preferences\".\"user_id\" = auth.uid() and public.is_budget_owner()"
+        }
+      },
+      "checkConstraints": {
+        "budget_preferences_currency_check": {
+          "name": "budget_preferences_currency_check",
+          "value": "\"budget_preferences\".\"default_currency\" in ('PHP', 'USD', 'EUR', 'GBP', 'JPY', 'CAD', 'AUD', 'SGD', 'CNY', 'INR', 'CHF', 'NZD', 'HKD', 'KRW', 'THB', 'IDR', 'MYR', 'VND', 'TWD', 'AED', 'SAR', 'BHD', 'KWD', 'BRL', 'MXN', 'ZAR', 'SEK', 'NOK', 'DKK', 'PLN', 'CZK', 'HUF', 'TRY', 'ILS')"
+        },
+        "budget_preferences_locale_check": {
+          "name": "budget_preferences_locale_check",
+          "value": "\"budget_preferences\".\"locale\" in ('en-PH', 'en-US', 'en-GB', 'de-DE', 'fr-FR', 'ja-JP')"
+        },
+        "budget_preferences_first_day_check": {
+          "name": "budget_preferences_first_day_check",
+          "value": "\"budget_preferences\".\"first_day_of_week\" in (0, 1)"
+        }
+      },
+      "isRLSEnabled": true
+    },
+    "public.budget_recurring_occurrences": {
+      "name": "budget_recurring_occurrences",
+      "schema": "",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "auth.uid()"
+        },
+        "series_id": {
+          "name": "series_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "scheduled_date": {
+          "name": "scheduled_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "amount": {
+          "name": "amount",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "description": {
+          "name": "description",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "budget_recurring_occurrences_user_id_users_id_fk": {
+          "name": "budget_recurring_occurrences_user_id_users_id_fk",
+          "tableFrom": "budget_recurring_occurrences",
+          "tableTo": "users",
+          "schemaTo": "auth",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "budget_occurrence_series_fk": {
+          "name": "budget_occurrence_series_fk",
+          "tableFrom": "budget_recurring_occurrences",
+          "tableTo": "budget_recurring_series",
+          "columnsFrom": [
+            "user_id",
+            "series_id"
+          ],
+          "columnsTo": [
+            "user_id",
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "budget_recurring_occurrences_user_id_series_id_scheduled_date_pk": {
+          "name": "budget_recurring_occurrences_user_id_series_id_scheduled_date_pk",
+          "columns": [
+            "user_id",
+            "series_id",
+            "scheduled_date"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {
+        "budget_owner_only": {
+          "name": "budget_owner_only",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": [
+            "authenticated"
+          ],
+          "using": "\"budget_recurring_occurrences\".\"user_id\" = auth.uid() and public.is_budget_owner()",
+          "withCheck": "\"budget_recurring_occurrences\".\"user_id\" = auth.uid() and public.is_budget_owner()"
+        }
+      },
+      "checkConstraints": {
+        "budget_occurrence_values_check": {
+          "name": "budget_occurrence_values_check",
+          "value": "\"budget_recurring_occurrences\".\"status\" in ('pending', 'skipped', 'confirmed') and (\"budget_recurring_occurrences\".\"amount\" is null or \"budget_recurring_occurrences\".\"amount\" between 1 and 9007199254740991) and (\"budget_recurring_occurrences\".\"description\" is null or length(trim(\"budget_recurring_occurrences\".\"description\")) <= 200)"
+        }
+      },
+      "isRLSEnabled": true
+    },
+    "public.budget_recurring_series": {
+      "name": "budget_recurring_series",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "auth.uid()"
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "category_id": {
+          "name": "category_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "description": {
+          "name": "description",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "payee": {
+          "name": "payee",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "amount": {
+          "name": "amount",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "start_date": {
+          "name": "start_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "end_date": {
+          "name": "end_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "frequency": {
+          "name": "frequency",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "active": {
+          "name": "active",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "budget_recurring_series_user_id_users_id_fk": {
+          "name": "budget_recurring_series_user_id_users_id_fk",
+          "tableFrom": "budget_recurring_series",
+          "tableTo": "users",
+          "schemaTo": "auth",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "budget_recurring_account_fk": {
+          "name": "budget_recurring_account_fk",
+          "tableFrom": "budget_recurring_series",
+          "tableTo": "budget_accounts",
+          "columnsFrom": [
+            "user_id",
+            "account_id"
+          ],
+          "columnsTo": [
+            "user_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "budget_recurring_category_fk": {
+          "name": "budget_recurring_category_fk",
+          "tableFrom": "budget_recurring_series",
+          "tableTo": "budget_categories",
+          "columnsFrom": [
+            "user_id",
+            "category_id"
+          ],
+          "columnsTo": [
+            "user_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "budget_recurring_series_user_id_id_key": {
+          "name": "budget_recurring_series_user_id_id_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "user_id",
+            "id"
+          ]
+        }
+      },
+      "policies": {
+        "budget_owner_only": {
+          "name": "budget_owner_only",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": [
+            "authenticated"
+          ],
+          "using": "\"budget_recurring_series\".\"user_id\" = auth.uid() and public.is_budget_owner()",
+          "withCheck": "\"budget_recurring_series\".\"user_id\" = auth.uid() and public.is_budget_owner()"
+        }
+      },
+      "checkConstraints": {
+        "budget_recurring_details_check": {
+          "name": "budget_recurring_details_check",
+          "value": "(\"budget_recurring_series\".\"kind\" = 'expense' and \"budget_recurring_series\".\"category_id\" is not null) or (\"budget_recurring_series\".\"kind\" = 'income' and \"budget_recurring_series\".\"category_id\" is null)"
+        },
+        "budget_recurring_values_check": {
+          "name": "budget_recurring_values_check",
+          "value": "\"budget_recurring_series\".\"amount\" between 1 and 9007199254740991 and length(trim(\"budget_recurring_series\".\"description\")) <= 200 and length(trim(\"budget_recurring_series\".\"payee\")) between 1 and 200 and \"budget_recurring_series\".\"frequency\" in ('weekly', 'monthly', 'yearly') and (\"budget_recurring_series\".\"end_date\" is null or \"budget_recurring_series\".\"end_date\" >= \"budget_recurring_series\".\"start_date\") and \"budget_recurring_series\".\"active\" in (0, 1)"
+        }
+      },
+      "isRLSEnabled": true
+    },
+    "public.budget_savings_goals": {
+      "name": "budget_savings_goals",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "auth.uid()"
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "target_amount": {
+          "name": "target_amount",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "deadline": {
+          "name": "deadline",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "category_id": {
+          "name": "category_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "archived_at": {
+          "name": "archived_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "budget_savings_goals_user_id_users_id_fk": {
+          "name": "budget_savings_goals_user_id_users_id_fk",
+          "tableFrom": "budget_savings_goals",
+          "tableTo": "users",
+          "schemaTo": "auth",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "budget_savings_goal_category_fk": {
+          "name": "budget_savings_goal_category_fk",
+          "tableFrom": "budget_savings_goals",
+          "tableTo": "budget_categories",
+          "columnsFrom": [
+            "user_id",
+            "category_id"
+          ],
+          "columnsTo": [
+            "user_id",
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "budget_savings_goal_account_fk": {
+          "name": "budget_savings_goal_account_fk",
+          "tableFrom": "budget_savings_goals",
+          "tableTo": "budget_accounts",
+          "columnsFrom": [
+            "user_id",
+            "account_id"
+          ],
+          "columnsTo": [
+            "user_id",
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "budget_savings_goals_user_id_id_key": {
+          "name": "budget_savings_goals_user_id_id_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "user_id",
+            "id"
+          ]
+        }
+      },
+      "policies": {
+        "budget_owner_only": {
+          "name": "budget_owner_only",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": [
+            "authenticated"
+          ],
+          "using": "\"budget_savings_goals\".\"user_id\" = auth.uid() and public.is_budget_owner()",
+          "withCheck": "\"budget_savings_goals\".\"user_id\" = auth.uid() and public.is_budget_owner()"
+        }
+      },
+      "checkConstraints": {
+        "budget_savings_goals_name_check": {
+          "name": "budget_savings_goals_name_check",
+          "value": "length(trim(\"budget_savings_goals\".\"name\")) between 1 and 100"
+        },
+        "budget_savings_goals_target_check": {
+          "name": "budget_savings_goals_target_check",
+          "value": "\"budget_savings_goals\".\"target_amount\" between 1 and 9007199254740991"
+        },
+        "budget_savings_goals_source_check": {
+          "name": "budget_savings_goals_source_check",
+          "value": "(\"budget_savings_goals\".\"category_id\" is not null and \"budget_savings_goals\".\"account_id\" is null) or (\"budget_savings_goals\".\"category_id\" is null and \"budget_savings_goals\".\"account_id\" is not null)"
+        }
+      },
+      "isRLSEnabled": true
+    },
+    "public.budget_transactions": {
+      "name": "budget_transactions",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "auth.uid()"
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "destination_account_id": {
+          "name": "destination_account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "category_id": {
+          "name": "category_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "date": {
+          "name": "date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "description": {
+          "name": "description",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "payee": {
+          "name": "payee",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "amount": {
+          "name": "amount",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "adjustment_direction": {
+          "name": "adjustment_direction",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "budget_effect": {
+          "name": "budget_effect",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'none'"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "budget_transactions_user_id_users_id_fk": {
+          "name": "budget_transactions_user_id_users_id_fk",
+          "tableFrom": "budget_transactions",
+          "tableTo": "users",
+          "schemaTo": "auth",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "budget_tx_account_fk": {
+          "name": "budget_tx_account_fk",
+          "tableFrom": "budget_transactions",
+          "tableTo": "budget_accounts",
+          "columnsFrom": [
+            "user_id",
+            "account_id"
+          ],
+          "columnsTo": [
+            "user_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "budget_tx_destination_fk": {
+          "name": "budget_tx_destination_fk",
+          "tableFrom": "budget_transactions",
+          "tableTo": "budget_accounts",
+          "columnsFrom": [
+            "user_id",
+            "destination_account_id"
+          ],
+          "columnsTo": [
+            "user_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "budget_tx_category_fk": {
+          "name": "budget_tx_category_fk",
+          "tableFrom": "budget_transactions",
+          "tableTo": "budget_categories",
+          "columnsFrom": [
+            "user_id",
+            "category_id"
+          ],
+          "columnsTo": [
+            "user_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {
+        "budget_owner_only": {
+          "name": "budget_owner_only",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": [
+            "authenticated"
+          ],
+          "using": "\"budget_transactions\".\"user_id\" = auth.uid() and public.is_budget_owner()",
+          "withCheck": "\"budget_transactions\".\"user_id\" = auth.uid() and public.is_budget_owner()"
+        }
+      },
+      "checkConstraints": {
+        "budget_transactions_description_check": {
+          "name": "budget_transactions_description_check",
+          "value": "length(trim(\"budget_transactions\".\"description\")) <= 200"
+        },
+        "budget_transactions_payee_check": {
+          "name": "budget_transactions_payee_check",
+          "value": "\"budget_transactions\".\"payee\" is null or length(trim(\"budget_transactions\".\"payee\")) between 1 and 200"
+        },
+        "budget_transactions_amount_check": {
+          "name": "budget_transactions_amount_check",
+          "value": "\"budget_transactions\".\"amount\" > 0"
+        },
+        "budget_transactions_kind_check": {
+          "name": "budget_transactions_kind_check",
+          "value": "\"budget_transactions\".\"kind\" in ('income', 'expense', 'transfer', 'adjustment')"
+        },
+        "budget_transactions_kind_details_check": {
+          "name": "budget_transactions_kind_details_check",
+          "value": "(\"budget_transactions\".\"kind\" = 'expense' and \"budget_transactions\".\"category_id\" is not null and \"budget_transactions\".\"destination_account_id\" is null)\n    or (\"budget_transactions\".\"kind\" = 'income' and \"budget_transactions\".\"category_id\" is null and \"budget_transactions\".\"destination_account_id\" is null)\n    or (\"budget_transactions\".\"kind\" = 'transfer' and \"budget_transactions\".\"destination_account_id\" is not null and \"budget_transactions\".\"account_id\" <> \"budget_transactions\".\"destination_account_id\" and ((\"budget_transactions\".\"budget_effect\" = 'loan_repayment' and \"budget_transactions\".\"category_id\" is not null) or (\"budget_transactions\".\"budget_effect\" in ('none', 'loan_disbursement') and \"budget_transactions\".\"category_id\" is null)))\n    or (\"budget_transactions\".\"kind\" = 'adjustment' and \"budget_transactions\".\"category_id\" is null and \"budget_transactions\".\"destination_account_id\" is null)"
+        },
+        "budget_transactions_adjustment_check": {
+          "name": "budget_transactions_adjustment_check",
+          "value": "(\"budget_transactions\".\"kind\" = 'adjustment' and \"budget_transactions\".\"adjustment_direction\" is not null and \"budget_transactions\".\"adjustment_direction\" in ('increase', 'decrease')) or (\"budget_transactions\".\"kind\" <> 'adjustment' and \"budget_transactions\".\"adjustment_direction\" is null)"
+        },
+        "budget_transactions_budget_effect_check": {
+          "name": "budget_transactions_budget_effect_check",
+          "value": "(\"budget_transactions\".\"kind\" = 'transfer' and \"budget_transactions\".\"budget_effect\" in ('none', 'loan_disbursement', 'loan_repayment')) or (\"budget_transactions\".\"kind\" <> 'transfer' and \"budget_transactions\".\"budget_effect\" = 'none')"
+        }
+      },
+      "isRLSEnabled": true
+    },
+    "public.invite_admins": {
+      "name": "invite_admins",
+      "schema": "",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "invite_admins_user_id_users_id_fk": {
+          "name": "invite_admins_user_id_users_id_fk",
+          "tableFrom": "invite_admins",
+          "tableTo": "users",
+          "schemaTo": "auth",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": true
+    },
+    "public.user_invitations": {
+      "name": "user_invitations",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "email": {
+          "name": "email",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "role": {
+          "name": "role",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'member'"
+        },
+        "token_hash": {
+          "name": "token_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "accepted_at": {
+          "name": "accepted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "revoked_at": {
+          "name": "revoked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "user_invitations_token_hash_key": {
+          "name": "user_invitations_token_hash_key",
+          "columns": [
+            {
+              "expression": "token_hash",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "user_invitations_active_email_key": {
+          "name": "user_invitations_active_email_key",
+          "columns": [
+            {
+              "expression": "lower(\"email\")",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "accepted_at is null and revoked_at is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "user_invitations_created_by_users_id_fk": {
+          "name": "user_invitations_created_by_users_id_fk",
+          "tableFrom": "user_invitations",
+          "tableTo": "users",
+          "schemaTo": "auth",
+          "columnsFrom": [
+            "created_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "user_invitations_role_check": {
+          "name": "user_invitations_role_check",
+          "value": "\"user_invitations\".\"role\" in ('member', 'admin')"
+        }
+      },
+      "isRLSEnabled": true
+    }
+  },
+  "enums": {},
+  "schemas": {},
+  "sequences": {},
+  "roles": {},
+  "policies": {},
+  "views": {},
+  "_meta": {
+    "columns": {},
+    "schemas": {},
+    "tables": {}
+  }
+}
