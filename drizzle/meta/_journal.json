@@ -71,6 +71,13 @@
       "when": 1797656494201,
       "tag": "0009_cloudy_queen_noir",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797658932363,
+      "tag": "0010_budget_currency_locale",
+      "breakpoints": true
     }
   ]
 }

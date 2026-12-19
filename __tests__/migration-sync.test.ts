@@ -52,3 +52,15 @@ test("rejects untracked Supabase migrations", () => {
   expect(result.status).not.toBe(0);
   expect(result.stderr).toContain("not tracked");
 });
+
+test("adds PHP currency defaults without rewriting existing account or transaction amounts", () => {
+  const migration = readFileSync(join(process.cwd(), "drizzle/0010_budget_currency_locale.sql"), "utf8");
+  expect(migration).toContain(`"currency_code" text DEFAULT 'PHP' NOT NULL`);
+  expect(migration).toContain(`"exchange_rate" numeric(20, 10) DEFAULT '1' NOT NULL`);
+  expect(migration).toContain(`"default_currency" text DEFAULT 'PHP' NOT NULL`);
+  expect(migration).toContain(`"currency_code" in ('PHP', 'USD', 'EUR'`);
+  expect(migration).toContain(`"default_currency" in ('PHP', 'USD', 'EUR'`);
+  expect(migration).toContain("budget_preferences_currency_immutable");
+  expect(migration).toContain("budget_accounts_currency_immutable");
+  expect(migration).not.toMatch(/UPDATE\s+public\.budget_(accounts|transactions|assignments|savings_goals)/i);
+});

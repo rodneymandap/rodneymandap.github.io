@@ -13,8 +13,13 @@ This is a [Next.js](https://nextjs.org/) project bootstrapped with [`create-next
 
 ## Private budget tracker
 
-The `/budget` route supports PHP cash, checking, savings, e-wallet, credit card,
-loan, and other accounts, manual income, expenses and transfers, monthly category
+The `/budget` route supports cash, checking, savings, e-wallet, credit card,
+loan, and other accounts, each with a currency and manually maintained rate to
+the default currency. Existing accounts default to PHP; new accounts default to
+the configured currency. Transactions stay stored in their account currency,
+while budgets and totals convert at the account's current rate. User settings
+control the default currency, number/date locale, and first day of the week.
+The tracker also supports manual income, expenses and transfers, monthly category
 assignments, rollover, and overspending warnings. For non-liability accounts,
 positive opening balances are recorded as income; negative opening balances are
 recorded as expenses in a chosen category. Category balances, including negative
@@ -37,9 +42,9 @@ income, expenses, savings rate, net cashflow, and spending by category for a sel
 the five most recent transactions and shortcuts to Accounts. The Recharts cashflow
 chart uses grouped vertical bars to compare income and expenses over the six months
 ending in the selected month, including months without activity. Its tooltips show
-exact PHP income, expenses, and net cashflow; the same values are available in a
+exact amounts in the configured default currency and locale; the same values are available in a
 screen-reader table. A donut chart shows the selected month's spending by category,
-with exact PHP amounts and percentages in its legend. Transfers are
+with exact default-currency amounts and localized percentages in its legend. Transfers are
 excluded from cashflow. Existing opening balances and reconciliation adjustments
 remain included according to their original transaction type. A line chart shows
 month-end net worth over the same six-month window, starting with the first recorded
