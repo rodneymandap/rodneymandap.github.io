@@ -12,6 +12,7 @@ import TransactionList from "../components/transaction-list";
 import UpcomingBills from "../components/upcoming-bills";
 import { RecurringOccurrence, RecurringSeries, UpcomingOccurrence } from "../lib/recurring";
 import { LoanSchedule } from "../lib/loan-schedule";
+import BudgetReports from "../components/budget-reports";
 import {
   BudgetPreferences, CURRENCIES, DEFAULT_BUDGET_PREFERENCES, LOCALES, convertCurrencyAmount, formatCompactCurrency,
   formatCurrency, formatCurrencyInput, formatDate, formatExchangeRate, parseCurrencyAmount, parseCurrencyBalance, parseExchangeRate,
@@ -50,12 +51,14 @@ const visualColorStyles: Record<BudgetColor, { fill: string; dot: string; badge:
 };
 const sectionPaths = {
   dashboard: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
+  reports: "M4 19V5m0 14h16M8 15v-4m4 4V7m4 8V9",
   goals: "M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.1 2.1m8.6 8.6 2.1 2.1m0-12.8-2.1 2.1m-8.6 8.6-2.1 2.1 M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z",
   budget: "M4 4h16v16H4z M8 8h8 M8 12h3 M8 16h3 M15 12h1 M15 16h1",
   accounts: "M3 7h18v13H3z M3 7V4h15v3 M16 12h5v4h-5z",
   transactions: "M4 5h16M4 10h16M4 15h16M4 20h16",
   settings: "M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Zm0-6v2m0 15v2m9-9h-2M5 12H3m15.36-6.36-1.42 1.42M7.06 16.94l-1.42 1.42m12.72 0-1.42-1.42M7.06 7.06 5.64 5.64",
 };
+type BudgetView = "dashboard" | "reports" | "goals" | "budget" | "accounts" | "transactions" | "settings";
 
 function SectionIcon({ name }: { name: keyof typeof sectionPaths }) {
   return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" className="h-5 w-5 shrink-0"><path d={sectionPaths[name]} /></svg>;
@@ -313,7 +316,7 @@ export default function BudgetPage() {
   const transactionDialogWasOpen = useRef(false);
   const [assignAmount, setAssignAmount] = useState("");
   const [busy, setBusy] = useState(false);
-  const [view, setView] = useState<"dashboard" | "goals" | "budget" | "accounts" | "transactions" | "settings">("dashboard");
+  const [view, setView] = useState<BudgetView>("dashboard");
   const [reconcileAccount, setReconcileAccount] = useState("");
   const [actualBalance, setActualBalance] = useState("");
   const [reconcileCategory, setReconcileCategory] = useState("");
@@ -335,10 +338,10 @@ export default function BudgetPage() {
   const dateLabel = (date: string) => formatDate(date, preferences.locale);
   const currencyInputLabel = (currency: string) => `Amount (${currency})`;
 
-  function navigate(next: "dashboard" | "goals" | "budget" | "accounts" | "transactions" | "settings") {
+  function navigate(next: BudgetView) {
     setView(next);
     const url = new URL(window.location.href);
-    if (next === "transactions") url.searchParams.set("view", "transactions");
+    if (next === "transactions" || next === "reports") url.searchParams.set("view", next);
     else url.searchParams.delete("view");
     window.history.pushState({ ...window.history.state, budgetView: next }, "", url);
   }
@@ -346,10 +349,12 @@ export default function BudgetPage() {
   useEffect(() => {
     const sync = () => {
       const saved = window.history.state?.budgetView;
-      setView(new URLSearchParams(window.location.search).get("view") === "transactions" ? "transactions"
-        : saved === "goals" || saved === "budget" || saved === "accounts" || saved === "settings" ? saved : "dashboard");
+      const requested = new URLSearchParams(window.location.search).get("view");
+      setView(requested === "transactions" || requested === "reports" ? requested
+        : saved === "reports" || saved === "goals" || saved === "budget" || saved === "accounts" || saved === "settings" ? saved : "dashboard");
     };
-    if (new URLSearchParams(window.location.search).get("view") === "transactions") setView("transactions");
+    const requested = new URLSearchParams(window.location.search).get("view");
+    if (requested === "transactions" || requested === "reports") setView(requested);
     window.addEventListener("popstate", sync);
     return () => window.removeEventListener("popstate", sync);
   }, []);
@@ -481,7 +486,8 @@ export default function BudgetPage() {
     setEditingCurrency(false);
     setSelectedCategory(""); setNewCategoryGroup(""); setCreateCategoryForm(null);
     setGoalFormOpen(false); setEditingGoalId(""); setGoalName(""); setGoalTarget(""); setGoalDeadline(""); setGoalCategoryId(""); setGoalAccountId(""); setGoalNotice("");
-    setView(new URLSearchParams(window.location.search).get("view") === "transactions" ? "transactions" : "dashboard");
+    const requested = new URLSearchParams(window.location.search).get("view");
+    setView(requested === "transactions" || requested === "reports" ? requested : "dashboard");
     setReconcileAccount(""); setActualBalance(""); setReconcileCategory(""); setReconcileNotice("");
     setAccountName(""); setAccountType("other"); setEditAccountIcon("wallet"); setEditAccountColor("emerald"); setEditingType(false); setEditingAppearance(false); setOpeningBalance(""); setOpeningCategory(""); setCreateAccountOpen(false); setSelectedAccountId(""); setRenameAccount(""); setEditingAccount(false);
     accountDialogWasOpen.current = false;
@@ -1006,7 +1012,7 @@ export default function BudgetPage() {
         </form> : !authorized && loadingBudget ? <DashboardSkeleton /> : !authorized ? <p className="mt-8">Your budget is unavailable. Check your account access or sign out.</p> : <div className="mt-5 grid items-start gap-5 md:grid-cols-[12rem_minmax(0,1fr)] lg:gap-6">
           <aside className={`${panel} min-w-0 p-2 md:sticky md:top-6 md:p-3`}>
           <nav aria-label="Budget tracker sections" className="grid grid-cols-2 gap-1 sm:grid-cols-4 md:grid-cols-1 md:gap-2">
-            {(["dashboard", "goals", "budget", "accounts", "transactions", "settings"] as const).map(section => <button
+            {(["dashboard", "reports", "goals", "budget", "accounts", "transactions", "settings"] as const).map(section => <button
               key={section}
               type="button"
               aria-current={view === section ? "page" : undefined}
@@ -1028,6 +1034,7 @@ export default function BudgetPage() {
           </aside>
           <div className="min-w-0">
           {view === "transactions" && <TransactionList transactions={transactions} accounts={accounts} categories={categories} busy={busy} locale={preferences.locale} defaultCurrency={preferences.default_currency} firstDayOfWeek={preferences.first_day_of_week} onCategoryChange={(transaction, categoryId) => void recategorize(transaction, categoryId)} />}
+          {view === "reports" && <BudgetReports accounts={accounts} categories={categories} transactions={transactions} currency={preferences.default_currency} locale={preferences.locale} money={money} compactMoney={compactMoney} />}
           {view === "settings" && <section className="space-y-5">
             <div><h2 className="text-2xl font-semibold tracking-tight">Settings</h2><p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Choose how amounts and dates are displayed.</p></div>
             {settingsNotice && <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900 dark:border-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-200">{settingsNotice}</p>}

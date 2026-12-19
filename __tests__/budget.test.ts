@@ -1,4 +1,4 @@
-import { accountBalance, categoryAvailable, dashboardSummary, monthlyCashflow, monthlyNetWorth, parseAmount, parseBalance, readyToAssign, savingsGoalMetrics, spendingInsights, Transaction } from "../lib/budget";
+import { accountBalance, budgetReportData, categoryAvailable, dashboardSummary, monthlyCashflow, monthlyNetWorth, parseAmount, parseBalance, readyToAssign, savingsGoalMetrics, spendingInsights, Transaction } from "../lib/budget";
 
 const transactions: Transaction[] = [
   { id: "1", kind: "income", account_id: "a", destination_account_id: null, category_id: null, date: "2026-01-01", amount: 100000, description: "Pay", payee: null },
@@ -107,6 +107,37 @@ test("reconstructs month-end net worth with transfers, liabilities, adjustments 
   ]);
   expect(monthlyNetWorth(accounts, ledger, "2025-11")).toEqual([]);
   expect(monthlyNetWorth([], ledger, "2026-02")).toEqual([]);
+});
+
+test("builds date-bounded report series while excluding transfers from spending and cashflow", () => {
+  const accounts = [
+    { id: "bank", name: "Bank", type: "checking" as const },
+    { id: "reserve", name: "Reserve", type: "savings" as const },
+  ];
+  const categories = [{ id: "food", name: "Food", group_id: "needs", description: "", notes: "", target_amount: null, target_period: null }];
+  const ledger: Transaction[] = [
+    { ...transactions[0], id: "salary", account_id: "bank", date: "2026-01-01", amount: 10000 },
+    { ...transactions[2], id: "transfer", account_id: "bank", destination_account_id: "reserve", date: "2026-01-16", amount: 3000 },
+    { ...transactions[1], id: "market", account_id: "bank", date: "2026-01-20", amount: 2000, payee: "Market" },
+    { ...transactions[1], id: "coffee", account_id: "bank", date: "2026-02-10", amount: 1000, payee: "Coffee" },
+    { ...transactions[1], id: "after", account_id: "bank", date: "2026-02-11", amount: 5000, payee: "After range" },
+  ];
+  const report = budgetReportData(accounts, categories, ledger, "2026-01-15", "2026-02-10");
+
+  expect(report.months).toEqual(["2026-01", "2026-02"]);
+  expect(report.cashflow).toEqual([
+    { month: "2026-01", income: 0, expenses: 2000, cashflow: -2000 },
+    { month: "2026-02", income: 0, expenses: 1000, cashflow: -1000 },
+  ]);
+  expect(report.categoryTrend).toEqual([
+    { month: "2026-01", category_food: 2000 },
+    { month: "2026-02", category_food: 1000 },
+  ]);
+  expect(report.topPayees).toEqual([{ payee: "Market", amount: 2000 }, { payee: "Coffee", amount: 1000 }]);
+  expect(report.netWorthByType).toEqual([
+    { month: "2026-01", checking: 5000, savings: 3000 },
+    { month: "2026-02", checking: 4000, savings: 3000 },
+  ]);
 });
 
 test("only reports category insights with a meaningful baseline in both months", () => {

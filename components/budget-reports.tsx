@@ -1,0 +1,180 @@
+import { useMemo, useState } from "react";
+import {
+  Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
+} from "recharts";
+import { Account, AccountType, ACCOUNT_TYPES, BudgetReportData, Category, Transaction, budgetReportData } from "../lib/budget";
+
+const button = "inline-flex min-h-11 items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800";
+const input = "min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline focus:outline-2 focus:outline-offset-2 focus:outline-blue-600 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100";
+const panel = "min-w-0 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-700 dark:bg-slate-800";
+const chartColors = ["#1d4ed8", "#047857", "#b45309", "#7e22ce", "#be123c", "#0e7490", "#c2410c", "#4f46e5", "#15803d", "#a21caf"];
+const accountTypeLabel = (type: AccountType) => ACCOUNT_TYPES.find(item => item.value === type)?.label ?? "Other";
+const monthLabel = (month: string, locale: string) => new Intl.DateTimeFormat(locale, {
+  month: "short", year: "numeric", timeZone: "UTC",
+}).format(new Date(`${month}-01T00:00:00Z`));
+const dateLabel = (date: string, locale: string) => new Intl.DateTimeFormat(locale, {
+  dateStyle: "medium", timeZone: "UTC",
+}).format(new Date(`${date}T00:00:00Z`));
+const monthEnd = (month: string) => {
+  const date = new Date(0);
+  date.setUTCHours(0, 0, 0, 0);
+  date.setUTCFullYear(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0);
+  return date.toISOString().slice(0, 10);
+};
+const offsetMonth = (month: string, offset: number) => {
+  const date = new Date(`${month}-01T00:00:00Z`);
+  date.setUTCMonth(date.getUTCMonth() + offset);
+  return date.toISOString().slice(0, 7);
+};
+const emptyMessage = "No report data for this date range.";
+
+function ChartTable({ data, caption, headers, locale, cells }: {
+  data: BudgetReportData["categoryTrend"];
+  caption: string;
+  headers: string[];
+  locale: string;
+  cells: (row: BudgetReportData["categoryTrend"][number]) => (string | number)[];
+}) {
+  return <div className="sr-only"><table><caption>{caption}</caption><thead><tr>{headers.map(header => <th key={header} scope="col">{header}</th>)}</tr></thead>
+    <tbody>{data.map(row => <tr key={row.month}><th scope="row">{monthLabel(row.month, locale)}</th>{cells(row).map((cell, index) => <td key={index}>{cell}</td>)}</tr>)}</tbody>
+  </table></div>;
+}
+
+export default function BudgetReports({ accounts, categories, transactions, currency, locale, money, compactMoney }: {
+  accounts: Account[];
+  categories: Category[];
+  transactions: Transaction[];
+  currency: string;
+  locale: string;
+  money: (amount: number) => string;
+  compactMoney: (amount: number) => string;
+}) {
+  const currentMonth = new Date().toISOString().slice(0, 7);
+  const [range, setRange] = useState<"3" | "6" | "12" | "ytd" | "custom">("12");
+  const [endMonth, setEndMonth] = useState(currentMonth);
+  const [customStart, setCustomStart] = useState(`${offsetMonth(currentMonth, -11)}-01`);
+  const [customEnd, setCustomEnd] = useState(monthEnd(currentMonth));
+  const startDate = range === "custom" ? customStart
+    : range === "ytd" ? `${endMonth.slice(0, 4)}-01-01`
+      : `${offsetMonth(endMonth, 1 - Number(range))}-01`;
+  const endDate = range === "custom" ? customEnd : monthEnd(endMonth);
+  const validRange = /^\d{4}-\d{2}-\d{2}$/.test(startDate) && /^\d{4}-\d{2}-\d{2}$/.test(endDate) && startDate <= endDate;
+  const report = useMemo(() => validRange
+    ? budgetReportData(accounts, categories, transactions, startDate, endDate, currency)
+    : null, [accounts, categories, transactions, startDate, endDate, currency, validRange]);
+  const expenseCategories = report?.categoryTotals ?? [];
+  const topPayees = report?.topPayees.slice(0, 10) ?? [];
+  const netWorthTypes = report?.accountTypes ?? [];
+  const netWorthHeaders = ["Month", ...netWorthTypes.map(accountTypeLabel)];
+
+  return <section className="budget-reports-print space-y-5" aria-labelledby="reports-title">
+    <style jsx global>{`
+      @media print {
+        body * { visibility: hidden !important; }
+        .budget-reports-print, .budget-reports-print * { visibility: visible !important; }
+        .budget-reports-print { position: absolute; inset: 0; width: 100%; padding: 1rem; color: #111827; background: white; }
+        .budget-reports-no-print { display: none !important; }
+        .budget-reports-print figure { break-inside: avoid; }
+      }
+    `}</style>
+    <div className="budget-reports-no-print flex flex-wrap items-end justify-between gap-4">
+      <div><h2 id="reports-title" className="text-2xl font-semibold tracking-tight">Reports</h2><p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Explore spending and net worth over time. Transfers are excluded from spending and cashflow reports.</p></div>
+      <button type="button" className={button} onClick={() => window.print()}>Print or save report as PDF</button>
+    </div>
+    <div className={`${panel} budget-reports-no-print flex flex-wrap items-end gap-3`}>
+      <label className="grid min-w-48 flex-1 gap-1.5 text-sm font-medium">Date range
+        <select className={input} value={range} onChange={event => setRange(event.target.value as typeof range)}>
+          <option value="3">Last 3 months</option><option value="6">Last 6 months</option><option value="12">Last 12 months</option><option value="ytd">Year to date</option><option value="custom">Custom range</option>
+        </select>
+      </label>
+      {range !== "custom" && <label className="grid min-w-48 flex-1 gap-1.5 text-sm font-medium">Ending month
+        <input aria-label="Ending month" className={input} type="month" value={endMonth} onChange={event => setEndMonth(event.target.value)} />
+      </label>}
+      {range === "custom" && <>
+        <label className="grid min-w-48 flex-1 gap-1.5 text-sm font-medium">Start date
+          <input className={input} type="date" value={customStart} onChange={event => setCustomStart(event.target.value)} />
+        </label>
+        <label className="grid min-w-48 flex-1 gap-1.5 text-sm font-medium">End date
+          <input className={input} type="date" value={customEnd} onChange={event => setCustomEnd(event.target.value)} />
+        </label>
+      </>}
+    </div>
+    {!validRange ? <p role="alert" className="text-sm text-red-800 dark:text-red-300">Choose a valid start date that is on or before the end date.</p> : <>
+      <p className="text-sm text-slate-600 dark:text-slate-300">{dateLabel(startDate, locale)} – {dateLabel(endDate, locale)}</p>
+      <div className="grid gap-5 xl:grid-cols-2">
+        <section className={panel} aria-labelledby="category-trend-title">
+          <h3 id="category-trend-title" className="text-lg font-semibold">Spending by category over time</h3>
+          <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Expenses grouped by category for each month.</p>
+          <figure aria-label="Spending by category over time" className="mt-4">
+            {expenseCategories.length === 0 ? <p className="py-8 text-sm text-slate-600 dark:text-slate-300">{emptyMessage}</p> : <ResponsiveContainer width="100%" height={280} minWidth={0}>
+              <BarChart data={report!.categoryTrend} margin={{ top: 8, right: 12, bottom: 0, left: 0 }} accessibilityLayer>
+                <CartesianGrid vertical={false} strokeDasharray="3 4" />
+                <XAxis dataKey="month" tickFormatter={value => monthLabel(value, locale)} />
+                <YAxis width={56} tickFormatter={compactMoney} />
+                <Tooltip labelFormatter={value => monthLabel(String(value), locale)} formatter={(value: number, name: string) => [money(value), categories.find(category => `category_${category.id}` === name)?.name ?? name]} />
+                <Legend formatter={value => categories.find(category => `category_${category.id}` === value)?.name ?? value} />
+                {expenseCategories.map((category, index) => <Bar key={category.id} dataKey={`category_${category.id}`} name={`category_${category.id}`} stackId="spending" fill={chartColors[index % chartColors.length]} />)}
+              </BarChart>
+            </ResponsiveContainer>}
+            <ChartTable data={report!.categoryTrend} caption="Monthly spending by category" headers={["Month", ...expenseCategories.map(category => category.name)]} locale={locale}
+              cells={row => expenseCategories.map(category => money(Number(row[`category_${category.id}`] ?? 0)))} />
+          </figure>
+        </section>
+        <section className={panel} aria-labelledby="top-payees-title">
+          <h3 id="top-payees-title" className="text-lg font-semibold">Top payees</h3>
+          <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Highest total expenses in this range.</p>
+          <figure aria-label="Top payees by expense" className="mt-4">
+            {topPayees.length === 0 ? <p className="py-8 text-sm text-slate-600 dark:text-slate-300">{emptyMessage}</p> : <ResponsiveContainer width="100%" height={Math.max(240, topPayees.length * 38)} minWidth={0}>
+              <BarChart data={topPayees} layout="vertical" margin={{ top: 8, right: 16, bottom: 0, left: 12 }} accessibilityLayer>
+                <CartesianGrid horizontal={false} strokeDasharray="3 4" />
+                <XAxis type="number" tickFormatter={compactMoney} />
+                <YAxis type="category" dataKey="payee" width={110} />
+                <Tooltip formatter={(value: number) => money(value)} />
+                <Bar dataKey="amount" name="Expenses" fill="#1d4ed8" maxBarSize={24} />
+              </BarChart>
+            </ResponsiveContainer>}
+            <div className="sr-only"><table><caption>Top payees by expense</caption><thead><tr><th scope="col">Payee</th><th scope="col">Expenses</th></tr></thead>
+              <tbody>{topPayees.map(item => <tr key={item.payee}><th scope="row">{item.payee}</th><td>{money(item.amount)}</td></tr>)}</tbody></table></div>
+          </figure>
+        </section>
+        <section className={panel} aria-labelledby="income-expense-title">
+          <h3 id="income-expense-title" className="text-lg font-semibold">Income vs. expenses</h3>
+          <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Monthly income, expenses, and net cashflow.</p>
+          <figure aria-label="Income versus expenses" className="mt-4">
+            {report!.cashflow.every(month => month.income === 0 && month.expenses === 0) ? <p className="py-8 text-sm text-slate-600 dark:text-slate-300">{emptyMessage}</p> : <ResponsiveContainer width="100%" height={280} minWidth={0}>
+              <BarChart data={report!.cashflow} margin={{ top: 8, right: 12, bottom: 0, left: 0 }} accessibilityLayer>
+                <CartesianGrid vertical={false} strokeDasharray="3 4" />
+                <XAxis dataKey="month" tickFormatter={value => monthLabel(value, locale)} />
+                <YAxis width={56} tickFormatter={compactMoney} />
+                <Tooltip labelFormatter={value => monthLabel(String(value), locale)} formatter={(value: number) => money(value)} />
+                <Legend />
+                <Bar dataKey="income" name="Income" fill="#047857" />
+                <Bar dataKey="expenses" name="Expenses" fill="#be123c" />
+              </BarChart>
+            </ResponsiveContainer>}
+            <div className="sr-only"><table><caption>Monthly income, expenses, and cashflow</caption><thead><tr><th scope="col">Month</th><th scope="col">Income</th><th scope="col">Expenses</th><th scope="col">Cashflow</th></tr></thead>
+              <tbody>{report!.cashflow.map(item => <tr key={item.month}><th scope="row">{monthLabel(item.month, locale)}</th><td>{money(item.income)}</td><td>{money(item.expenses)}</td><td>{money(item.cashflow)}</td></tr>)}</tbody></table></div>
+          </figure>
+        </section>
+        <section className={panel} aria-labelledby="net-worth-report-title">
+          <h3 id="net-worth-report-title" className="text-lg font-semibold">Net worth by account type</h3>
+          <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Month-end balances in {currency}; liability balances retain their negative sign.</p>
+          <figure aria-label="Net worth history by account type" className="mt-4">
+            {netWorthTypes.length === 0 ? <p className="py-8 text-sm text-slate-600 dark:text-slate-300">Add accounts to see net worth history.</p> : <ResponsiveContainer width="100%" height={280} minWidth={0}>
+              <LineChart data={report!.netWorthByType} margin={{ top: 8, right: 12, bottom: 0, left: 0 }} accessibilityLayer>
+                <CartesianGrid vertical={false} strokeDasharray="3 4" />
+                <XAxis dataKey="month" tickFormatter={value => monthLabel(value, locale)} />
+                <YAxis width={56} tickFormatter={compactMoney} />
+                <Tooltip labelFormatter={value => monthLabel(String(value), locale)} formatter={(value: number, name: string) => [money(value), accountTypeLabel(name as AccountType)]} />
+                <Legend formatter={value => accountTypeLabel(value as AccountType)} />
+                {netWorthTypes.map((type, index) => <Line key={type} type="monotone" dataKey={type} name={type} stroke={chartColors[index % chartColors.length]} isAnimationActive={false} />)}
+              </LineChart>
+            </ResponsiveContainer>}
+            <ChartTable data={report!.netWorthByType} caption="Month-end net worth by account type" headers={netWorthHeaders} locale={locale}
+              cells={row => netWorthTypes.map(type => money(Number(row[type] ?? 0)))} />
+          </figure>
+        </section>
+      </div>
+    </>}
+  </section>;
+}
