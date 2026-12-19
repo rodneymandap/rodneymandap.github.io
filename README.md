@@ -114,7 +114,27 @@ To configure the existing Supabase and Vercel GitHub integrations:
    insert into public.budget_owners (user_id) values ('YOUR-AUTH-USER-UUID');
    ```
 
-5. Open `/budget` and sign in with that user's email and password. Only
+5. To manage invitations, configure `SUPABASE_SERVICE_ROLE_KEY` with the
+   Supabase service-role key and `NEXT_PUBLIC_SITE_URL` with the canonical
+   application URL in Vercel and the local environment. Also configure
+   `RESEND_API_KEY` and `FROM_EMAIL` for delivery. The service-role key is
+   server-only: never prefix it with `NEXT_PUBLIC_` or expose it in browser
+   code. For local Supabase, retrieve the key with `yarn supabase status -o env`.
+6. Add the UUID of an existing Supabase Auth user to the separate invitation
+   administrator list:
+
+   ```sql
+   insert into public.invite_admins (user_id) values ('YOUR-AUTH-USER-UUID');
+   ```
+
+   `invite_admins` controls who can manage invitations; it is separate from
+   `budget_owners`, which controls budget access. An invitee receives budget
+   access when the invitation is accepted. Administrators may invite either a
+   budget user or another administrator. Open `/admin/invites` while signed in
+   as an invitation administrator to create, resend, and revoke invitations.
+   Invitation links expire after seven days, and creating invitations is
+   limited to five per administrator per hour.
+7. Open `/budget` and sign in with that user's email and password. Only
    explicitly allowlisted users can access their own budget data; signing in
    alone does not grant access. Protect access to the Supabase dashboard and
    SQL editor, and disable public signups if they are not needed by your other
@@ -327,6 +347,8 @@ Check out the [Next.js deployment documentation](https://nextjs.org/docs/deploym
 | `CONTACT_EMAIL` | Email address to receive contact form submissions | Yes |
 | `FROM_EMAIL` | Sender email address (must be verified in Resend) | No (defaults to onboarding@resend.dev) |
 | `SEND_AUTO_REPLY` | Set to `true` to send auto-reply to submitters | No (defaults to false) |
+| `SUPABASE_SERVICE_ROLE_KEY` | Server-only Supabase service-role key for invitation management | Yes, for invitations |
+| `NEXT_PUBLIC_SITE_URL` | Canonical site URL used to construct invitation links | Yes, for invitations |
 
 ## Security Features
 
