@@ -44,10 +44,14 @@ export const budgetAccounts = pgTable("budget_accounts", {
   userId: userId(),
   name: text("name").notNull(),
   type: text("type").notNull().default("other"),
+  icon: text("icon").notNull().default("wallet"),
+  color: text("color").notNull().default("emerald"),
 }, t => [
   unique("budget_accounts_user_id_id_key").on(t.userId, t.id),
   check("budget_accounts_name_check", sql`length(trim(${t.name})) between 1 and 100`),
   check("budget_accounts_type_check", sql`${t.type} in ('cash', 'checking', 'savings', 'e_wallet', 'credit_card', 'loan', 'other')`),
+  check("budget_accounts_icon_check", sql`${t.icon} in ('tag', 'home', 'cart', 'car', 'heart', 'leaf', 'star', 'wallet', 'bank')`),
+  check("budget_accounts_color_check", sql`${t.color} in ('blue', 'emerald', 'amber', 'violet', 'rose', 'cyan', 'orange')`),
   ownerPolicy(t.userId),
 ]).enableRLS();
 
@@ -66,6 +70,8 @@ export const budgetCategories = pgTable("budget_categories", {
   id: uuid("id").defaultRandom().primaryKey(),
   userId: userId(),
   name: text("name").notNull(),
+  icon: text("icon").notNull().default("tag"),
+  color: text("color").notNull().default("blue"),
   groupId: uuid("group_id").notNull(),
   description: text("description").notNull().default(""),
   notes: text("notes").notNull().default(""),
@@ -76,6 +82,8 @@ export const budgetCategories = pgTable("budget_categories", {
   unique("budget_categories_user_id_id_key").on(t.userId, t.id),
   foreignKey({ name: "budget_category_group_fk", columns: [t.userId, t.groupId], foreignColumns: [budgetCategoryGroups.userId, budgetCategoryGroups.id] }),
   check("budget_categories_name_check", sql`length(trim(${t.name})) between 1 and 100`),
+  check("budget_categories_icon_check", sql`${t.icon} in ('tag', 'home', 'cart', 'car', 'heart', 'leaf', 'star', 'wallet', 'bank')`),
+  check("budget_categories_color_check", sql`${t.color} in ('blue', 'emerald', 'amber', 'violet', 'rose', 'cyan', 'orange')`),
   check("budget_categories_target_check", sql`(${t.targetAmount} is null and ${t.targetPeriod} is null) or (${t.targetAmount} is not null and ${t.targetPeriod} is not null and ${t.targetAmount} between 0 and 9007199254740991 and ${t.targetPeriod} in ('weekly', 'monthly', 'one-time'))`),
   ownerPolicy(t.userId),
 ]).enableRLS();

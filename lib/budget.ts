@@ -1,5 +1,19 @@
 export type AccountType = "cash" | "checking" | "savings" | "e_wallet" | "credit_card" | "loan" | "other";
-export type Account = { id: string; name: string; type: AccountType };
+export type BudgetColor = "blue" | "emerald" | "amber" | "violet" | "rose" | "cyan" | "orange";
+export type BudgetIcon = "tag" | "home" | "cart" | "car" | "heart" | "leaf" | "star" | "wallet" | "bank";
+export type Account = { id: string; name: string; type: AccountType; icon?: BudgetIcon; color?: BudgetColor };
+export const BUDGET_COLORS: { value: BudgetColor; label: string }[] = [
+  { value: "blue", label: "Blue" }, { value: "emerald", label: "Green" }, { value: "amber", label: "Gold" },
+  { value: "violet", label: "Violet" }, { value: "rose", label: "Rose" }, { value: "cyan", label: "Cyan" },
+  { value: "orange", label: "Orange" },
+];
+export const BUDGET_ICONS: { value: BudgetIcon; label: string; emoji: string }[] = [
+  { value: "tag", label: "Tag", emoji: "🏷️" }, { value: "home", label: "Home", emoji: "🏠" },
+  { value: "cart", label: "Shopping", emoji: "🛒" }, { value: "car", label: "Transport", emoji: "🚗" },
+  { value: "heart", label: "Health", emoji: "❤️" }, { value: "leaf", label: "Nature", emoji: "🌿" },
+  { value: "star", label: "Favorite", emoji: "⭐" }, { value: "wallet", label: "Wallet", emoji: "👛" },
+  { value: "bank", label: "Bank", emoji: "🏦" },
+];
 export const ACCOUNT_TYPES: { value: AccountType; label: string }[] = [
   { value: "cash", label: "Cash" }, { value: "checking", label: "Checking account" },
   { value: "savings", label: "Savings account" }, { value: "e_wallet", label: "E-wallet" },
@@ -11,6 +25,8 @@ export type TargetPeriod = "weekly" | "monthly" | "one-time";
 export type Category = {
   id: string;
   name: string;
+  icon?: BudgetIcon;
+  color?: BudgetColor;
   group_id: string;
   description: string;
   notes: string;

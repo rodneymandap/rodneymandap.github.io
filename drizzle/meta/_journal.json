@@ -64,6 +64,13 @@
       "when": 1797654232702,
       "tag": "0008_rare_angel",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797656494201,
+      "tag": "0009_cloudy_queen_noir",
+      "breakpoints": true
     }
   ]
 }

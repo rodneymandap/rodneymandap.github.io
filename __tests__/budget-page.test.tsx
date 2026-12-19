@@ -362,6 +362,33 @@ test("category creation dialogs preserve drafts, restore focus, and show errors"
   expect(screen.getByLabelText("New category name")).toHaveValue("Travel");
 });
 
+test("customizes category and account icons and colors consistently", async () => {
+  const date = new Date();
+  const month = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+  rows.budget_accounts = [{ id: "bank", name: "Bank", type: "checking", icon: "bank", color: "emerald" }];
+  rows.budget_category_groups = [{ id: "general", name: "General" }];
+  rows.budget_categories = [{ id: "food", name: "Groceries", icon: "home", color: "rose", group_id: "general", description: "", notes: "", target_amount: null, target_period: null }];
+  rows.budget_transactions = [{ id: "expense", kind: "expense", category_id: "food", account_id: "bank", destination_account_id: null, date: `${month}-10`, amount: 2000, description: "Food" }];
+  const { container } = render(<BudgetPage />);
+  await screen.findByRole("heading", { name: "Dashboard" });
+  expect(container.querySelector('[class*="fill-rose-700"]')).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "budget" }));
+  fireEvent.click(screen.getByRole("button", { name: /Groceries/ }));
+  fireEvent.change(screen.getByLabelText("Category icon"), { target: { value: "cart" } });
+  fireEvent.change(screen.getByLabelText("Category color"), { target: { value: "amber" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save category details" }));
+  await waitFor(() => expect(rows.budget_categories[0]).toMatchObject({ icon: "cart", color: "amber" }));
+
+  fireEvent.click(screen.getByRole("button", { name: "accounts" }));
+  fireEvent.click(screen.getByRole("button", { name: "View Bank" }));
+  fireEvent.click(screen.getByRole("button", { name: "Change icon & color" }));
+  fireEvent.change(screen.getByLabelText("Account icon"), { target: { value: "wallet" } });
+  fireEvent.change(screen.getByLabelText("Account color"), { target: { value: "violet" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save appearance" }));
+  await waitFor(() => expect(rows.budget_accounts[0]).toMatchObject({ icon: "wallet", color: "violet" }));
+});
+
 test("edits assignments in category details and compares available balance with the target", async () => {
   rows.budget_category_groups = [{ id: "general", name: "General" }];
   rows.budget_categories = [{ id: "food", name: "Groceries", group_id: "general", description: "", notes: "", target_amount: 10000, target_period: "weekly" }];
