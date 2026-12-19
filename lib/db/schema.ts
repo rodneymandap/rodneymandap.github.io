@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
-  AnyPgColumn, bigint, check, date, foreignKey, integer, jsonb, pgPolicy, pgTable, primaryKey, text, unique, uuid,
+  AnyPgColumn, bigint, check, date, foreignKey, integer, jsonb, pgPolicy, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid,
 } from "drizzle-orm/pg-core";
 import { authenticatedRole, authUsers } from "drizzle-orm/supabase";
 
@@ -17,6 +17,27 @@ const ownerPolicy = (column: AnyPgColumn) => pgPolicy("budget_owner_only", {
 export const budgetOwners = pgTable("budget_owners", {
   userId: uuid("user_id").primaryKey().references(() => authUsers.id, { onDelete: "cascade" }),
 }).enableRLS();
+
+export const inviteAdmins = pgTable("invite_admins", {
+  userId: uuid("user_id").primaryKey().references(() => authUsers.id, { onDelete: "cascade" }),
+}).enableRLS();
+
+export const userInvitations = pgTable("user_invitations", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  email: text("email").notNull(),
+  role: text("role").notNull().default("member"),
+  tokenHash: text("token_hash").notNull(),
+  createdBy: uuid("created_by").notNull().references(() => authUsers.id, { onDelete: "cascade" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  acceptedAt: timestamp("accepted_at", { withTimezone: true }),
+  revokedAt: timestamp("revoked_at", { withTimezone: true }),
+}, t => [
+  check("user_invitations_role_check", sql`${t.role} in ('member', 'admin')`),
+  uniqueIndex("user_invitations_token_hash_key").on(t.tokenHash),
+  uniqueIndex("user_invitations_active_email_key").on(sql`lower(${t.email})`)
+    .where(sql`${t.acceptedAt} is null and ${t.revokedAt} is null`),
+]).enableRLS();
 
 export const budgetAccounts = pgTable("budget_accounts", {
   id: uuid("id").defaultRandom().primaryKey(),
