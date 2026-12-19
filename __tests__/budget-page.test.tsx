@@ -148,8 +148,81 @@ beforeEach(() => {
   nextDeleteError = null;
   holdTransactionInsert = null;
   sequence = 0;
+  window.history.replaceState(null, "", "/");
   window.localStorage.clear();
   jest.clearAllMocks();
+});
+
+test("combines transaction filters, restores them from the URL, and clears empty results", async () => {
+  rows.budget_accounts = [{ id: "bank", name: "Bank" }, { id: "cash", name: "Cash" }];
+  rows.budget_categories = [
+    { id: "food", name: "Food", group_id: "general", description: "", notes: "", target_amount: null, target_period: null },
+    { id: "travel", name: "Travel", group_id: "general", description: "", notes: "", target_amount: null, target_period: null },
+  ];
+  rows.budget_transactions = [
+    { id: "1", account_id: "bank", destination_account_id: null, category_id: "food", date: "2025-01-15", kind: "expense", description: "Lunch", payee: "Market", amount: 1250 },
+    { id: "2", account_id: "cash", destination_account_id: null, category_id: "travel", date: "2025-02-01", kind: "expense", description: "Taxi", payee: "Market", amount: 1250 },
+    { id: "3", account_id: "bank", destination_account_id: "cash", category_id: null, date: "2025-01-20", kind: "transfer", description: "Move", payee: null, amount: 3000 },
+  ];
+  const page = render(<BudgetPage />);
+  await screen.findByRole("heading", { name: "Dashboard" });
+  fireEvent.click(screen.getByRole("button", { name: "transactions" }));
+  fireEvent.change(screen.getByLabelText("Search transactions"), { target: { value: "market" } });
+  fireEvent.change(screen.getByLabelText("From date"), { target: { value: "2025-01-01" } });
+  fireEvent.change(screen.getByLabelText("To date"), { target: { value: "2025-01-31" } });
+  fireEvent.change(screen.getByLabelText("Filter account"), { target: { value: "bank" } });
+  fireEvent.change(screen.getByLabelText("Filter category"), { target: { value: "food" } });
+  fireEvent.change(screen.getByLabelText("Filter type"), { target: { value: "expense" } });
+  expect(screen.getByText("Lunch")).toBeInTheDocument();
+  expect(screen.queryByText("Taxi")).not.toBeInTheDocument();
+  expect(screen.queryByText("Move")).not.toBeInTheDocument();
+  expect(new URLSearchParams(window.location.search).get("q")).toBe("market");
+  page.unmount();
+  render(<BudgetPage />);
+  await screen.findByRole("heading", { name: "Transactions" });
+  expect(screen.getByLabelText("Filter category")).toHaveValue("food");
+  expect(screen.getByLabelText("From date")).toHaveValue("2025-01-01");
+  expect(screen.getByText("Lunch")).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Search transactions"), { target: { value: "12.50" } });
+  expect(screen.getByText("Lunch")).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Search transactions"), { target: { value: "missing" } });
+  expect(screen.getByText("No transactions match your filters.")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+  expect(screen.getByText("Taxi")).toBeInTheDocument();
+  expect(new URLSearchParams(window.location.search).has("q")).toBe(false);
+  fireEvent.change(screen.getByLabelText("Filter account"), { target: { value: "cash" } });
+  fireEvent.change(screen.getByLabelText("Filter type"), { target: { value: "transfer" } });
+  expect(screen.getByText("Move")).toBeInTheDocument();
+  expect(screen.queryByText("Taxi")).not.toBeInTheDocument();
+});
+
+test("recategorizes expenses and loan repayments, but not other transaction kinds", async () => {
+  rows.budget_accounts = [{ id: "bank", name: "Bank" }, { id: "loan", name: "Loan", type: "loan" }];
+  rows.budget_categories = [
+    { id: "food", name: "Food", group_id: "general", description: "", notes: "", target_amount: null, target_period: null },
+    { id: "travel", name: "Travel", group_id: "general", description: "", notes: "", target_amount: null, target_period: null },
+  ];
+  rows.budget_transactions = [
+    { id: "1", account_id: "bank", destination_account_id: null, category_id: "food", date: "2025-01-15", kind: "expense", description: "Lunch", payee: "Market", amount: 1250 },
+    { id: "2", account_id: "bank", destination_account_id: "loan", category_id: "food", date: "2025-01-16", kind: "transfer", budget_effect: "loan_repayment", description: "Repayment", payee: null, amount: 3000 },
+    { id: "3", account_id: "bank", destination_account_id: null, category_id: null, date: "2025-01-17", kind: "income", description: "Salary", payee: "Work", amount: 5000 },
+  ];
+  render(<BudgetPage />);
+  await screen.findByRole("heading", { name: "Dashboard" });
+  fireEvent.click(screen.getByRole("button", { name: "transactions" }));
+  expect(screen.queryByLabelText("Category for Salary on 2025-01-17")).not.toBeInTheDocument();
+  nextError = "Update failed";
+  fireEvent.change(screen.getByLabelText("Category for Lunch on 2025-01-15"), { target: { value: "travel" } });
+  await screen.findByRole("alert");
+  expect(screen.getByLabelText("Category for Lunch on 2025-01-15")).toHaveValue("food");
+  fireEvent.change(screen.getByLabelText("Category for Lunch on 2025-01-15"), { target: { value: "travel" } });
+  await waitFor(() => expect(screen.getByLabelText("Category for Lunch on 2025-01-15")).toHaveValue("travel"));
+  fireEvent.change(screen.getByLabelText("Category for Repayment on 2025-01-16"), { target: { value: "travel" } });
+  await waitFor(() => expect(rows.budget_transactions.find(t => t.id === "2")?.category_id).toBe("travel"));
+  fireEvent.change(screen.getByLabelText("Filter category"), { target: { value: "travel" } });
+  expect(screen.getByText("Lunch")).toBeInTheDocument();
+  expect(screen.getByText("Repayment")).toBeInTheDocument();
+  expect(screen.queryByText("Salary")).not.toBeInTheDocument();
 });
 
 test("switches themes and restores the preference on the next visit", async () => {
@@ -931,7 +1004,7 @@ test("shows monthly cashflow and routes dashboard transaction shortcuts to accou
   fireEvent.click(screen.getByRole("button", { name: "Add transaction" }));
   expect(screen.getByText(/Select an account to see/)).toBeInTheDocument();
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "transactions" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "transactions" })).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "View Bank" }));
   fireEvent.click(screen.getByRole("button", { name: "dashboard" }));
   fireEvent.click(screen.getByRole("button", { name: "View accounts" }));
