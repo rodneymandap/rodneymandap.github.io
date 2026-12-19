@@ -1,4 +1,4 @@
-import { accountBalance, categoryAvailable, dashboardSummary, monthlyCashflow, parseAmount, parseBalance, readyToAssign, Transaction } from "../lib/budget";
+import { accountBalance, categoryAvailable, dashboardSummary, monthlyCashflow, parseAmount, parseBalance, readyToAssign, savingsGoalMetrics, Transaction } from "../lib/budget";
 
 const transactions: Transaction[] = [
   { id: "1", kind: "income", account_id: "a", destination_account_id: null, category_id: null, date: "2026-01-01", amount: 100000, description: "Pay", payee: null },
@@ -92,4 +92,39 @@ test("tracks liabilities, loan funding, repayments and adjustments without chang
   const reclassified = [{ ...accounts[0], type: "loan" as const }, { ...accounts[1], type: "other" as const }];
   expect(dashboardSummary(reclassified, ledger, "2026-01")).toEqual(dashboardSummary(accounts, ledger, "2026-01"));
   expect(readyToAssign("2026-01", assignments, ledger)).toBe(30000);
+});
+
+test("derives goal progress, monthly contribution, pace, status, and projected completion from a category", () => {
+  const goal = {
+    id: "vacation", name: "Vacation", target_amount: 120000, deadline: "2026-03-31",
+    category_id: "travel", account_id: null, archived_at: null, created_at: "2025-01-01T00:00:00Z",
+  };
+  const goalAssignments = ["2025-11", "2025-12", "2026-01"].map(month => ({
+    category_id: "travel", month: `${month}-01`, amount: 20000,
+  }));
+  expect(savingsGoalMetrics(goal, goalAssignments, [], "2026-01-15")).toEqual({
+    currentAmount: 60000,
+    progress: 50,
+    monthlyContribution: 20000,
+    monthlyPace: 20000,
+    projectedCompletion: "2026-04",
+    status: "On track",
+  });
+});
+
+test("derives account goal progress from balances and reports completed and overdue goals", () => {
+  const goal = {
+    id: "emergency", name: "Emergency fund", target_amount: 50000, deadline: "2025-12-31",
+    category_id: null, account_id: "savings", archived_at: null, created_at: "2025-01-01T00:00:00Z",
+  };
+  const ledger: Transaction[] = [
+    { ...transactions[0], id: "deposit", account_id: "savings", amount: 60000 },
+    { ...transactions[0], id: "opening", account_id: "savings", kind: "adjustment", adjustment_direction: "increase", amount: 5000 },
+  ];
+  expect(savingsGoalMetrics(goal, [], ledger, "2026-01-15")).toMatchObject({
+    currentAmount: 65000, progress: 100, monthlyContribution: 0, projectedCompletion: "2026-01", status: "Complete",
+  });
+  expect(savingsGoalMetrics({ ...goal, target_amount: 100000 }, [], ledger, "2026-01-15")).toMatchObject({
+    currentAmount: 65000, progress: 65, monthlyContribution: 0, status: "Behind",
+  });
 });

@@ -31,6 +31,24 @@ export type Transaction = {
   budget_effect?: "none" | "loan_disbursement" | "loan_repayment";
 };
 export type Assignment = { category_id: string; month: string; amount: number };
+export type SavingsGoal = {
+  id: string;
+  name: string;
+  target_amount: number;
+  deadline: string;
+  category_id: string | null;
+  account_id: string | null;
+  archived_at: string | null;
+  created_at: string;
+};
+export type GoalMetrics = {
+  currentAmount: number;
+  progress: number;
+  monthlyContribution: number;
+  monthlyPace: number;
+  projectedCompletion: string | null;
+  status: "Complete" | "On track" | "Behind";
+};
 
 export const DEFAULT_CATEGORIES = [
   "Housing", "Utilities", "Groceries", "Transportation", "Health",
@@ -116,4 +134,55 @@ export function readyToAssign(month: string, assignments: Assignment[], transact
   const income = transactions.filter(t => (t.kind === "income" || t.budget_effect === "loan_disbursement") && t.date <= end).reduce((s, t) => s + t.amount, 0);
   const assigned = assignments.filter(a => a.month <= end).reduce((s, a) => s + a.amount, 0);
   return income - assigned;
+}
+
+export function savingsGoalMetrics(
+  goal: SavingsGoal,
+  assignments: Assignment[],
+  transactions: Transaction[],
+  today: string,
+): GoalMetrics {
+  const month = today.slice(0, 7);
+  const currentAmount = Math.max(0, goal.category_id
+    ? categoryAvailable(goal.category_id, month, assignments, transactions)
+    : goal.account_id ? accountBalance(goal.account_id, transactions) : 0);
+  const progress = Math.min(100, Math.round(currentAmount / goal.target_amount * 100));
+  const [year, monthNumber] = month.split("-").map(Number);
+  const deadlineMonth = goal.deadline.slice(0, 7);
+  const monthsRemaining = goal.deadline < today ? 0
+    : Math.max(1, (Number(deadlineMonth.slice(0, 4)) - year) * 12 + Number(deadlineMonth.slice(5, 7)) - monthNumber + 1);
+  const remaining = Math.max(0, goal.target_amount - currentAmount);
+  const monthlyContribution = monthsRemaining ? Math.ceil(remaining / monthsRemaining) : 0;
+  let netContribution = 0;
+  for (let offset = 0; offset < 3; offset += 1) {
+    const date = new Date(Date.UTC(year, monthNumber - 1 - offset, 1));
+    const contributionMonth = date.toISOString().slice(0, 7);
+    if (goal.category_id) {
+      netContribution += assignments
+        .filter(assignment => assignment.category_id === goal.category_id && assignment.month.slice(0, 7) === contributionMonth)
+        .reduce((sum, assignment) => sum + assignment.amount, 0);
+      netContribution -= transactions
+        .filter(transaction => transaction.category_id === goal.category_id
+          && transaction.date.slice(0, 7) === contributionMonth
+          && (transaction.kind === "expense" || transaction.budget_effect === "loan_repayment"))
+        .reduce((sum, transaction) => sum + transaction.amount, 0);
+    } else if (goal.account_id) {
+      netContribution += transactions
+        .filter(transaction => transaction.date.slice(0, 7) === contributionMonth && transaction.kind !== "adjustment")
+        .reduce((sum, transaction) => {
+          if (transaction.account_id === goal.account_id) {
+            return sum + (transaction.kind === "income" ? transaction.amount : -transaction.amount);
+          }
+          return transaction.kind === "transfer" && transaction.destination_account_id === goal.account_id
+            ? sum + transaction.amount : sum;
+        }, 0);
+    }
+  }
+  const monthlyPace = Math.max(0, Math.floor(netContribution / 3));
+  const projectedCompletion = currentAmount >= goal.target_amount ? month
+    : monthlyPace > 0 ? new Date(Date.UTC(year, monthNumber - 1 + Math.ceil(remaining / monthlyPace), 1)).toISOString().slice(0, 7)
+      : null;
+  const status = currentAmount >= goal.target_amount ? "Complete"
+    : monthsRemaining > 0 && monthlyPace >= monthlyContribution ? "On track" : "Behind";
+  return { currentAmount, progress, monthlyContribution, monthlyPace, projectedCompletion, status };
 }

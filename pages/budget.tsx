@@ -4,8 +4,8 @@ import { createClient, Session, SupabaseClient } from "@supabase/supabase-js";
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import {
-  Account, AccountType, ACCOUNT_TYPES, Assignment, Category, CategoryGroup, DEFAULT_CATEGORIES, TargetPeriod, Transaction,
-  accountBalance, categoryAvailable, dashboardSummary, isLiability, monthlyCashflow, parseAmount, parseBalance, readyToAssign,
+  Account, AccountType, ACCOUNT_TYPES, Assignment, Category, CategoryGroup, DEFAULT_CATEGORIES, SavingsGoal, TargetPeriod, Transaction,
+  accountBalance, categoryAvailable, dashboardSummary, isLiability, monthlyCashflow, parseAmount, parseBalance, readyToAssign, savingsGoalMetrics,
 } from "../lib/budget";
 import LoanScheduleEditor from "../components/loan-schedule-editor";
 import TransactionList from "../components/transaction-list";
@@ -34,6 +34,7 @@ const panel = "rounded-2xl border border-slate-200 bg-white dark:border-slate-70
 const themeKey = "budget-tracker-theme";
 const sectionPaths = {
   dashboard: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
+  goals: "M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.1 2.1m8.6 8.6 2.1 2.1m0-12.8-2.1 2.1m-8.6 8.6-2.1 2.1 M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z",
   budget: "M4 4h16v16H4z M8 8h8 M8 12h3 M8 16h3 M15 12h1 M15 16h1",
   accounts: "M3 7h18v13H3z M3 7V4h15v3 M16 12h5v4h-5z",
   transactions: "M4 5h16M4 10h16M4 15h16M4 20h16",
@@ -112,6 +113,16 @@ function SpendingChart({ entries }: { entries: ChartEntry[] }) {
   </figure>;
 }
 
+function GoalProgressRing({ name, progress }: { name: string; progress: number }) {
+  return <div role="progressbar" aria-label={`${name} progress`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress} aria-valuetext={`${progress}% complete`} className="relative h-16 w-16 shrink-0">
+    <svg aria-hidden="true" viewBox="0 0 40 40" className="h-full w-full -rotate-90">
+      <circle cx="20" cy="20" r="16" fill="none" stroke="currentColor" strokeWidth="4" className="text-slate-200 dark:text-slate-700" />
+      <circle cx="20" cy="20" r="16" fill="none" stroke="currentColor" strokeWidth="4" strokeDasharray="100.53" strokeDashoffset={100.53 * (1 - progress / 100)} strokeLinecap="round" className={progress === 100 ? "text-emerald-600 dark:text-emerald-400" : "text-blue-700 dark:text-blue-400"} />
+    </svg>
+    <span aria-hidden="true" className="absolute inset-0 flex items-center justify-center text-xs font-bold tabular-nums">{progress}%</span>
+  </div>;
+}
+
 async function readAll<T>(db: SupabaseClient, table: string, columns: string, order: string): Promise<T[]> {
   const rows: T[] = [];
   let total: number;
@@ -138,6 +149,7 @@ export default function BudgetPage() {
   const [password, setPassword] = useState("");
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
+  const [goals, setGoals] = useState<SavingsGoal[]>([]);
   const [groups, setGroups] = useState<CategoryGroup[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [loanSchedules, setLoanSchedules] = useState<LoanSchedule[]>([]);
@@ -171,6 +183,15 @@ export default function BudgetPage() {
   const [detailNotes, setDetailNotes] = useState("");
   const [detailTarget, setDetailTarget] = useState("");
   const [detailPeriod, setDetailPeriod] = useState<TargetPeriod>("monthly");
+  const [goalFormOpen, setGoalFormOpen] = useState(false);
+  const [editingGoalId, setEditingGoalId] = useState("");
+  const [goalName, setGoalName] = useState("");
+  const [goalTarget, setGoalTarget] = useState("");
+  const [goalDeadline, setGoalDeadline] = useState("");
+  const [goalSourceType, setGoalSourceType] = useState<"category" | "account">("category");
+  const [goalCategoryId, setGoalCategoryId] = useState("");
+  const [goalAccountId, setGoalAccountId] = useState("");
+  const [goalNotice, setGoalNotice] = useState("");
   const [amount, setAmount] = useState("");
   const [description, setDescription] = useState("");
   const [payee, setPayee] = useState("");
@@ -185,7 +206,7 @@ export default function BudgetPage() {
   const transactionDialogWasOpen = useRef(false);
   const [assignAmount, setAssignAmount] = useState("");
   const [busy, setBusy] = useState(false);
-  const [view, setView] = useState<"dashboard" | "budget" | "accounts" | "transactions">("dashboard");
+  const [view, setView] = useState<"dashboard" | "goals" | "budget" | "accounts" | "transactions">("dashboard");
   const [reconcileAccount, setReconcileAccount] = useState("");
   const [actualBalance, setActualBalance] = useState("");
   const [reconcileCategory, setReconcileCategory] = useState("");
@@ -193,7 +214,7 @@ export default function BudgetPage() {
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [themeError, setThemeError] = useState("");
 
-  function navigate(next: "dashboard" | "budget" | "accounts" | "transactions") {
+  function navigate(next: "dashboard" | "goals" | "budget" | "accounts" | "transactions") {
     setView(next);
     const url = new URL(window.location.href);
     if (next === "transactions") url.searchParams.set("view", "transactions");
@@ -205,7 +226,7 @@ export default function BudgetPage() {
     const sync = () => {
       const saved = window.history.state?.budgetView;
       setView(new URLSearchParams(window.location.search).get("view") === "transactions" ? "transactions"
-        : saved === "budget" || saved === "accounts" ? saved : "dashboard");
+        : saved === "goals" || saved === "budget" || saved === "accounts" ? saved : "dashboard");
     };
     if (new URLSearchParams(window.location.search).get("view") === "transactions") setView("transactions");
     window.addEventListener("popstate", sync);
@@ -251,15 +272,16 @@ export default function BudgetPage() {
       setError(accessError?.message || "This account is not authorized to use the tracker.");
       return;
     }
-    let loadedAccounts: Account[], loadedCategories: Category[], loadedGroups: CategoryGroup[], loadedTransactions: Transaction[], loadedAssignments: Assignment[], loadedSchedules: LoanSchedule[];
+    let loadedAccounts: Account[], loadedCategories: Category[], loadedGroups: CategoryGroup[], loadedTransactions: Transaction[], loadedAssignments: Assignment[], loadedSchedules: LoanSchedule[], loadedGoals: SavingsGoal[];
     try {
-      [loadedAccounts, loadedCategories, loadedGroups, loadedTransactions, loadedAssignments, loadedSchedules] = await Promise.all([
+      [loadedAccounts, loadedCategories, loadedGroups, loadedTransactions, loadedAssignments, loadedSchedules, loadedGoals] = await Promise.all([
         readAll<Account>(client, "budget_accounts", "id,name,type", "id"),
         readAll<Category>(client, "budget_categories", "id,name,group_id,description,notes,target_amount,target_period", "id"),
         readAll<CategoryGroup>(client, "budget_category_groups", "id,name", "id"),
         readAll<Transaction>(client, "budget_transactions", "id,account_id,destination_account_id,category_id,date,description,payee,amount,kind,adjustment_direction,budget_effect", "id"),
         readAll<Assignment>(client, "budget_assignments", "category_id,month,amount", "category_id"),
         readAll<LoanSchedule>(client, "budget_loan_schedules", "account_id,principal,annual_rate_bps,term_months,first_due_date,installments", "account_id"),
+        readAll<SavingsGoal>(client, "budget_savings_goals", "id,name,target_amount,deadline,category_id,account_id,archived_at,created_at", "deadline"),
       ]);
     } catch (loadError) {
       setAuthorized(false);
@@ -284,6 +306,7 @@ export default function BudgetPage() {
     }
     setAccounts(loadedAccounts.sort((a, b) => a.name.localeCompare(b.name)));
     setCategories(loadedCategories.sort((a, b) => a.name.localeCompare(b.name)));
+    setGoals(loadedGoals.sort((a, b) => a.deadline.localeCompare(b.deadline) || a.name.localeCompare(b.name)));
     setGroups(loadedGroups.sort((a, b) => a.name.localeCompare(b.name)));
     setTransactions(loadedTransactions.sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id)));
     setAssignments(loadedAssignments);
@@ -293,8 +316,10 @@ export default function BudgetPage() {
 
   useEffect(() => {
     setAuthorized(false);
-    setAccounts([]); setCategories([]); setGroups([]); setTransactions([]); setAssignments([]); setLoanSchedules([]);
+    setAccounts([]); setCategories([]); setGoals([]); setGroups([]); setTransactions([]); setAssignments([]); setLoanSchedules([]);
     setSelectedCategory(""); setNewCategoryGroup(""); setCreateCategoryForm(null);
+    setGoalFormOpen(false); setEditingGoalId(""); setGoalName(""); setGoalTarget(""); setGoalDeadline(""); setGoalCategoryId(""); setGoalAccountId(""); setGoalNotice("");
+    setView(new URLSearchParams(window.location.search).get("view") === "transactions" ? "transactions" : "dashboard");
     setReconcileAccount(""); setActualBalance(""); setReconcileCategory(""); setReconcileNotice("");
     setAccountName(""); setAccountType("other"); setEditingType(false); setOpeningBalance(""); setOpeningCategory(""); setCreateAccountOpen(false); setSelectedAccountId(""); setRenameAccount(""); setEditingAccount(false);
     accountDialogWasOpen.current = false;
@@ -477,6 +502,53 @@ export default function BudgetPage() {
       target_amount: target, target_period: target === null ? null : detailPeriod,
     }).eq("id", selectedCategory));
   }
+  function openGoalForm(goal?: SavingsGoal) {
+    setError(""); setGoalNotice("");
+    setEditingGoalId(goal?.id ?? "");
+    setGoalName(goal?.name ?? "");
+    setGoalTarget(goal ? (goal.target_amount / 100).toFixed(2) : "");
+    setGoalDeadline(goal?.deadline ?? "");
+    setGoalSourceType(goal?.account_id ? "account" : "category");
+    setGoalCategoryId(goal?.category_id ?? categories[0]?.id ?? "");
+    setGoalAccountId(goal?.account_id ?? accounts.find(account => !isLiability(account.type))?.id ?? "");
+    setGoalFormOpen(true);
+  }
+  function resetGoalForm() {
+    setGoalFormOpen(false); setEditingGoalId(""); setGoalName(""); setGoalTarget(""); setGoalDeadline("");
+    setGoalSourceType("category"); setGoalCategoryId(""); setGoalAccountId(""); setError("");
+  }
+  async function saveGoal(event: FormEvent) {
+    event.preventDefault();
+    if (!client || !session) return;
+    const target = parseAmount(goalTarget.trim());
+    const selectedAccount = accounts.find(account => account.id === goalAccountId && !isLiability(account.type));
+    const validDeadline = /^\d{4}-\d{2}-\d{2}$/.test(goalDeadline)
+      && Number.isFinite(Date.parse(`${goalDeadline}T00:00:00Z`))
+      && new Date(`${goalDeadline}T00:00:00Z`).toISOString().slice(0, 10) === goalDeadline;
+    if (!goalName.trim() || goalName.trim().length > 100 || target === null || target <= 0 || !validDeadline
+      || (goalSourceType === "category" && !categories.some(category => category.id === goalCategoryId))
+      || (goalSourceType === "account" && !selectedAccount)) {
+      setError("Enter a name, positive target, valid deadline, and a valid category or account source."); return;
+    }
+    const values = {
+      name: goalName.trim(), target_amount: target, deadline: goalDeadline,
+      category_id: goalSourceType === "category" ? goalCategoryId : null,
+      account_id: goalSourceType === "account" ? goalAccountId : null,
+    };
+    await perform(
+      () => editingGoalId
+        ? client!.from("budget_savings_goals").update(values).eq("id", editingGoalId)
+        : client!.from("budget_savings_goals").insert({ user_id: session!.user.id, ...values }),
+      () => { resetGoalForm(); setGoalNotice(editingGoalId ? "Savings goal updated." : "Savings goal created."); },
+    );
+  }
+  async function archiveGoal(goal: SavingsGoal) {
+    if (!client || !window.confirm(`Archive ${goal.name}? You can still review it in archived goals.`)) return;
+    await perform(
+      () => client!.from("budget_savings_goals").update({ archived_at: new Date().toISOString() }).eq("id", goal.id),
+      () => setGoalNotice(`${goal.name} archived.`),
+    );
+  }
   async function reconcile(event: FormEvent) {
     event.preventDefault();
     if (!client || !session) return;
@@ -568,7 +640,11 @@ export default function BudgetPage() {
     if (transactions.some(t => t.account_id === selectedAccount.id || t.destination_account_id === selectedAccount.id)) {
       setError("This account has transactions. Delete them from account details before deleting the account."); return;
     }
-    if (!window.confirm(`Delete ${selectedAccount.name}? This cannot be undone.`)) return;
+    const linkedGoals = goals.filter(goal => goal.account_id === selectedAccount.id);
+    const warning = linkedGoals.length
+      ? `Delete ${selectedAccount.name}? This will also delete ${linkedGoals.length} linked savings goal${linkedGoals.length === 1 ? "" : "s"}. This cannot be undone.`
+      : `Delete ${selectedAccount.name}? This cannot be undone.`;
+    if (!window.confirm(warning)) return;
     await perform(async () => {
       const result = await client!.from("budget_accounts").delete().eq("id", selectedAccount.id);
       if (result.error?.code === "23503") return { error: { message: "This account has transactions. Delete them from account details before deleting the account." } };
@@ -594,6 +670,10 @@ export default function BudgetPage() {
   const validDifference = difference !== null && Number.isSafeInteger(selectedBalance) && Number.isSafeInteger(difference);
   const activeAccount = accounts.find(a => a.id === selectedAccountId);
   const activeTransactions = activeAccount ? transactions.filter(t => t.account_id === activeAccount.id || t.destination_account_id === activeAccount.id) : [];
+  const activeGoals = goals.filter(goal => !goal.archived_at);
+  const archivedGoals = goals.filter(goal => Boolean(goal.archived_at));
+  const topGoals = activeGoals.slice(0, 3);
+  const metricsForGoal = (goal: SavingsGoal) => savingsGoalMetrics(goal, assignments, transactions, today());
   const initialBalance = openingBalance.trim() ? parseBalance(openingBalance.trim()) : 0;
 
   return <div className={theme === "dark" ? "dark" : ""}><main className="min-h-screen bg-slate-50 text-slate-900 antialiased dark:bg-slate-900 dark:text-slate-100 dark:[color-scheme:dark]">
@@ -610,7 +690,7 @@ export default function BudgetPage() {
         </div>
       </header>
       {themeError && <p role="status" className="mt-5 text-sm text-slate-700 dark:text-slate-300">{themeError}</p>}
-      {error && !createCategoryForm && !createAccountOpen && !transactionOpen && <p role="alert" className="mt-5 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-900 dark:border-red-800 dark:bg-red-900/30 dark:text-red-200">{error}</p>}
+      {error && !createCategoryForm && !createAccountOpen && !transactionOpen && !goalFormOpen && <p role="alert" className="mt-5 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-900 dark:border-red-800 dark:bg-red-900/30 dark:text-red-200">{error}</p>}
       {!client ? <p className="mt-8">Supabase is not configured. Set the project URL and public key before using the tracker.</p>
         : checking ? <p className="mt-8">Loading…</p>
         : !session ? <form onSubmit={signIn} className={`${panel} mx-auto my-12 grid max-w-md gap-5 p-6 sm:my-20 sm:p-8`}>
@@ -621,7 +701,7 @@ export default function BudgetPage() {
         </form> : !authorized ? <p className="mt-8">Your budget is unavailable. Check your account access or sign out.</p> : <div className="mt-5 grid items-start gap-5 md:grid-cols-[12rem_minmax(0,1fr)] lg:gap-6">
           <aside className={`${panel} min-w-0 p-2 md:sticky md:top-6 md:p-3`}>
           <nav aria-label="Budget tracker sections" className="grid grid-cols-2 gap-1 sm:grid-cols-4 md:grid-cols-1 md:gap-2">
-            {(["dashboard", "budget", "accounts", "transactions"] as const).map(section => <button
+            {(["dashboard", "goals", "budget", "accounts", "transactions"] as const).map(section => <button
               key={section}
               type="button"
               aria-current={view === section ? "page" : undefined}
@@ -663,6 +743,20 @@ export default function BudgetPage() {
                 <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">{label === "Cashflow" ? "Income minus expenses" : "Selected month"}</p>
               </div>)}
             </dl>
+            <div className={`${panel} min-w-0 p-5`}>
+              <div className="flex flex-wrap items-center justify-between gap-3"><h3 className="text-lg font-semibold tracking-tight">Savings goals</h3><button type="button" className={secondaryButton} onClick={() => { setGoalNotice(""); navigate("goals"); }}>View all goals</button></div>
+              {topGoals.length === 0 ? <p className="mt-3 text-sm text-slate-600 dark:text-slate-300">No active goals yet. <button type="button" className="font-semibold text-blue-800 underline dark:text-blue-300" onClick={() => { navigate("goals"); openGoalForm(); }}>Create a savings goal</button>.</p>
+                : <ul className="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{topGoals.map(goal => {
+                  const metrics = metricsForGoal(goal);
+                  return <li key={goal.id} className="flex min-w-0 items-center gap-4 rounded-xl border border-slate-200 p-4 dark:border-slate-700">
+                    <GoalProgressRing name={goal.name} progress={metrics.progress} />
+                    <div className="min-w-0"><h4 className="break-words font-semibold">{goal.name}</h4>
+                      <p className={`mt-1 text-sm font-medium ${metrics.status === "Complete" ? "text-emerald-700 dark:text-emerald-400" : metrics.status === "Behind" ? "text-amber-800 dark:text-amber-300" : "text-blue-800 dark:text-blue-300"}`}>{metrics.status === "Complete" ? "🎉 Goal reached" : metrics.status}</p>
+                      <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">{money(metrics.currentAmount)} of {money(goal.target_amount)} · due {goal.deadline}</p>
+                    </div>
+                  </li>;
+                })}</ul>}
+            </div>
             {accounts.length === 0 && <p className="text-sm">Start by <button type="button" className="font-semibold text-blue-800 underline dark:text-blue-300" onClick={openAccountDialog}>adding an account</button>.</p>}
             <div className="grid items-start gap-4 xl:grid-cols-2">
             <div className={`${panel} min-w-0 p-5`}><h3 className="text-lg font-semibold tracking-tight">Cashflow</h3><p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Income and expenses by month. Transfers are excluded.</p>
@@ -677,6 +771,46 @@ export default function BudgetPage() {
               </div>
             </div>
             </div>
+          </section>}
+          {view === "goals" && <section className="space-y-5">
+            <div className="flex flex-wrap items-end justify-between gap-4"><div><h2 className="text-2xl font-semibold tracking-tight">Savings goals</h2><p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Track progress toward the things you’re saving for.</p></div>
+              {!goalFormOpen && <button type="button" className={button} disabled={busy} onClick={() => openGoalForm()}>Add a goal</button>}
+            </div>
+            {goalNotice && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900 dark:bg-emerald-900/30 dark:text-emerald-200">{goalNotice}</p>}
+            {goalFormOpen && <form onSubmit={saveGoal} className={`${panel} grid gap-4 p-5 sm:p-6`}>
+              <h3 className="text-lg font-semibold">{editingGoalId ? "Edit savings goal" : "Create a savings goal"}</h3>
+              {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-900 dark:border-red-800 dark:bg-red-900/30 dark:text-red-200">{error}</p>}
+              {field("Goal name", <input className={input} value={goalName} onChange={event => setGoalName(event.target.value)} required maxLength={100} placeholder="e.g. Emergency fund" />)}
+              {field("Target amount (PHP)", <input className={input} inputMode="decimal" value={goalTarget} onChange={event => setGoalTarget(event.target.value)} required placeholder="e.g. 50000" />)}
+              {field("Deadline", <input className={input} type="date" value={goalDeadline} onChange={event => setGoalDeadline(event.target.value)} required />)}
+              {field("Track progress from", <select className={input} value={goalSourceType} onChange={event => setGoalSourceType(event.target.value as "category" | "account")}>
+                <option value="category">Budget category</option><option value="account">Account</option>
+              </select>)}
+              {goalSourceType === "category"
+                ? field("Category", <select className={input} value={goalCategoryId} onChange={event => setGoalCategoryId(event.target.value)} required><option value="">Select category</option>{categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}</select>)
+                : field("Account", <select className={input} value={goalAccountId} onChange={event => setGoalAccountId(event.target.value)} required><option value="">Select account</option>{accounts.filter(account => !isLiability(account.type)).map(account => <option key={account.id} value={account.id}>{account.name}</option>)}</select>)}
+              <div className="flex flex-wrap gap-3"><button className={button} disabled={busy}>{editingGoalId ? "Save goal" : "Create goal"}</button><button type="button" className={secondaryButton} disabled={busy} onClick={resetGoalForm}>Cancel</button></div>
+            </form>}
+            {activeGoals.length === 0 ? <div className={`${panel} p-6 text-sm text-slate-600 dark:text-slate-300`}>No active savings goals. Add a goal to get started.</div>
+              : <ul className="grid gap-4 xl:grid-cols-2">{activeGoals.map(goal => {
+                const metrics = metricsForGoal(goal);
+                const sourceName = goal.category_id ? categories.find(category => category.id === goal.category_id)?.name : accounts.find(account => account.id === goal.account_id)?.name;
+                return <li key={goal.id} className={`${panel} min-w-0 p-5`}>
+                  <div className="flex items-start gap-4"><GoalProgressRing name={goal.name} progress={metrics.progress} />
+                    <div className="min-w-0 flex-1"><div className="flex flex-wrap items-start justify-between gap-2"><h3 className="break-words text-lg font-semibold">{goal.name}</h3><span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${metrics.status === "Complete" ? "bg-emerald-100 text-emerald-900 dark:bg-emerald-900/50 dark:text-emerald-200" : metrics.status === "Behind" ? "bg-amber-100 text-amber-900 dark:bg-amber-900/50 dark:text-amber-200" : "bg-blue-100 text-blue-900 dark:bg-blue-900/50 dark:text-blue-200"}`}>{metrics.status === "Complete" ? "🎉 Goal reached" : metrics.status}</span></div>
+                      <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">{money(metrics.currentAmount)} saved of {money(goal.target_amount)}</p>
+                      <p className="mt-2 text-sm">Deadline: <time dateTime={goal.deadline}>{goal.deadline}</time></p>
+                      <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">Progress from {sourceName ?? "linked source"}</p>
+                      {metrics.status !== "Complete" && <p className="mt-2 text-sm font-medium">Suggested monthly contribution: {money(metrics.monthlyContribution)}</p>}
+                      <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">Projected completion: {metrics.status === "Complete" ? "Goal reached" : metrics.projectedCompletion ? monthLabel(metrics.projectedCompletion) : "Not enough contribution history yet"}</p>
+                    </div>
+                  </div>
+                  <div className="mt-4 flex flex-wrap gap-3 border-t border-slate-200 pt-4 dark:border-slate-700"><button type="button" className={secondaryButton} disabled={busy} onClick={() => openGoalForm(goal)}>Edit {goal.name}</button><button type="button" className={secondaryButton} disabled={busy} onClick={() => void archiveGoal(goal)}>Archive {goal.name}</button></div>
+                </li>;
+              })}</ul>}
+            {archivedGoals.length > 0 && <details className={`${panel} p-5`}><summary className="cursor-pointer font-semibold">Archived goals ({archivedGoals.length})</summary>
+              <ul className="mt-3 divide-y divide-slate-200 dark:divide-slate-700">{archivedGoals.map(goal => <li key={goal.id} className="flex flex-wrap justify-between gap-3 py-3 text-sm"><span>{goal.name} · {money(goal.target_amount)} · due {goal.deadline}</span><span className="text-slate-600 dark:text-slate-300">Archived</span></li>)}</ul>
+            </details>}
           </section>}
           {view === "budget" && <section>
             <div className="flex flex-wrap items-end justify-between gap-5">
