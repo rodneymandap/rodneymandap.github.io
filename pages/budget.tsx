@@ -151,7 +151,7 @@ function NetWorthChart({ months, money, compactMoney, locale }: {
 }
 
 function CashflowChart({ months, onAddTransaction, money, compactMoney, locale, animate }: {
-  months: ReturnType<typeof monthlyCashflow>; onAddTransaction: () => void; money: (amount: number) => string;
+  months: ReturnType<typeof monthlyCashflow>; onAddTransaction: React.MouseEventHandler<HTMLButtonElement>; money: (amount: number) => string;
   compactMoney: (amount: number) => string; locale: string; animate: boolean;
 }) {
   const hasActivity = months.some(month => month.income > 0 || month.expenses > 0);
@@ -182,7 +182,7 @@ function CashflowChart({ months, onAddTransaction, money, compactMoney, locale, 
 }
 
 function SpendingChart({ entries, onAddTransaction, money, locale, animate }: {
-  entries: ChartEntry[]; onAddTransaction: () => void; money: (amount: number) => string; locale: string; animate: boolean;
+  entries: ChartEntry[]; onAddTransaction: React.MouseEventHandler<HTMLButtonElement>; money: (amount: number) => string; locale: string; animate: boolean;
 }) {
   const total = entries.reduce((sum, entry) => sum + entry.amount, 0);
   const share = (amount: number) => new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 1 }).format(amount / total);
@@ -313,6 +313,7 @@ export default function BudgetPage() {
   const [frequency, setFrequency] = useState<"" | RecurringSeries["frequency"]>("");
   const [recurringEnd, setRecurringEnd] = useState("");
   const [transactionOpen, setTransactionOpen] = useState(false);
+  const [transactionAccountId, setTransactionAccountId] = useState("");
   const transactionDialogRef = useRef<HTMLDialogElement>(null);
   const transactionTriggerRef = useRef<HTMLButtonElement>(null);
   const transactionDialogWasOpen = useRef(false);
@@ -544,7 +545,7 @@ export default function BudgetPage() {
     if (transactionOpen && !dialog.open) {
       dialog.showModal();
       transactionDialogWasOpen.current = true;
-      dialog.querySelector("select")?.focus();
+      (dialog.querySelector("select") ?? dialog.querySelector("button"))?.focus();
     } else if (!transactionOpen && dialog.open) {
       dialog.close();
     }
@@ -593,7 +594,7 @@ export default function BudgetPage() {
   async function addTransaction(event: FormEvent) {
     event.preventDefault();
     if (!client || !session) return;
-    const source = accounts.find(item => item.id === selectedAccountId);
+    const source = accounts.find(item => item.id === transactionAccountId);
     const targetAccount = accounts.find(item => item.id === destination);
     const cents = source ? parseCurrencyAmount(amount, source.currency_code ?? "PHP", preferences.locale) : null;
     if (!cents || !source || (kind === "expense" && !categories.some(item => item.id === category))
@@ -636,6 +637,11 @@ export default function BudgetPage() {
   function closeTransactionDialog() {
     if (busy) return;
     setTransactionOpen(false); resetTransactionDraft(); setError("");
+  }
+  function openTransactionDialog(trigger: HTMLButtonElement, accountId = "") {
+    transactionTriggerRef.current = trigger;
+    setTransactionAccountId(accountId || accounts[0]?.id || "");
+    setError(""); setReconcileNotice(""); setTransactionOpen(true);
   }
   function showAccountsForTransactions() {
     setSelectedAccountId(""); setEditingAccount(false); setRenameAccount("");
@@ -876,9 +882,8 @@ export default function BudgetPage() {
     if (categories[0]) selectCategory(categories[0]);
     else startCategoryCreation();
   }
-  function startFirstTransaction() {
-    if (accounts.length === 0) openAccountDialog();
-    else showAccountsForTransactions();
+  function startFirstTransaction(event: React.MouseEvent<HTMLButtonElement>) {
+    openTransactionDialog(event.currentTarget);
   }
   function selectAccount(id: string) {
     setSelectedAccountId(id); setEditingAccount(false); setEditingType(false); setEditingCurrency(false); setRenameAccount("");
@@ -1002,6 +1007,7 @@ export default function BudgetPage() {
   const difference = parsedBalance === null ? null : parsedBalance - selectedBalance;
   const validDifference = difference !== null && Number.isSafeInteger(selectedBalance) && Number.isSafeInteger(difference);
   const activeAccount = accounts.find(a => a.id === selectedAccountId);
+  const transactionAccount = accounts.find(a => a.id === transactionAccountId);
   const activeTransactions = activeAccount ? transactions.filter(t => t.account_id === activeAccount.id || t.destination_account_id === activeAccount.id) : [];
   const defaultCurrencyLocked = accounts.length > 0 || transactions.length > 0 || assignments.length > 0
     || categories.some(category => category.target_amount !== null) || goals.length > 0 || loanSchedules.length > 0;
@@ -1057,7 +1063,7 @@ export default function BudgetPage() {
           </details>}
           </aside>
           <div className="min-w-0">
-          {view === "transactions" && <TransactionList transactions={transactions} accounts={accounts} categories={categories} busy={busy} locale={preferences.locale} defaultCurrency={preferences.default_currency} firstDayOfWeek={preferences.first_day_of_week} onCategoryChange={(transaction, categoryId) => void recategorize(transaction, categoryId)} />}
+          {view === "transactions" && <><div className="mb-4 flex justify-end"><button type="button" className={button} disabled={busy} aria-haspopup="dialog" aria-controls="add-transaction-dialog" onClick={startFirstTransaction}>Add transaction</button></div><TransactionList transactions={transactions} accounts={accounts} categories={categories} busy={busy} locale={preferences.locale} defaultCurrency={preferences.default_currency} firstDayOfWeek={preferences.first_day_of_week} onCategoryChange={(transaction, categoryId) => void recategorize(transaction, categoryId)} /></>}
           {view === "reports" && <BudgetReports accounts={accounts} categories={categories} transactions={transactions} currency={preferences.default_currency} locale={preferences.locale} money={money} compactMoney={compactMoney} />}
           {view === "settings" && <section className="space-y-5">
             <div><h2 className="text-2xl font-semibold tracking-tight">Settings</h2><p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Choose how amounts and dates are displayed.</p></div>
@@ -1075,7 +1081,7 @@ export default function BudgetPage() {
               <div><h2 className="text-2xl font-semibold tracking-tight">Dashboard</h2><p className="mt-1 text-sm text-slate-600 dark:text-slate-400">See where your money stands.</p></div>
               <div className="flex w-full flex-wrap items-end gap-3 sm:w-auto">
               <div className="min-w-0 flex-1 basis-40 sm:w-48 sm:flex-none sm:basis-auto"><MonthPicker label="Dashboard month" value={dashboardMonth} onChange={setDashboardMonth} locale={preferences.locale} /></div>
-              <button type="button" className={button} onClick={showAccountsForTransactions}><span aria-hidden="true" className="text-lg leading-none">+</span>Add transaction</button>
+              <button type="button" className={button} disabled={busy} aria-haspopup="dialog" aria-controls="add-transaction-dialog" onClick={startFirstTransaction}><span aria-hidden="true" className="text-lg leading-none">+</span>Add transaction</button>
               </div>
               <UpcomingBills series={recurringSeries} occurrences={recurringOccurrences} accounts={accounts} today={today()} locale={preferences.locale} currency={preferences.default_currency} busy={busy} onResolve={resolveRecurring} onUpdate={(rule, changes) => saveRecurring(() => client!.from("budget_recurring_series").update(changes).eq("id", rule.id))} onDelete={rule => saveRecurring(() => client!.from("budget_recurring_series").delete().eq("id", rule.id))} />
             </div>
@@ -1324,7 +1330,7 @@ export default function BudgetPage() {
                 {editingType && <form onSubmit={saveAccountType} className="mt-4 grid gap-3">{field("New account type", <select className={input} value={editAccountType} onChange={e => setEditAccountType(e.target.value as AccountType)}>{ACCOUNT_TYPES.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}</select>)}<p className="text-sm text-slate-600 dark:text-slate-300">Existing transactions and historical reports will not change.</p><div className="flex flex-wrap gap-3"><button className={button} disabled={busy}>Save type</button><button type="button" className={secondaryButton} onClick={() => setEditingType(false)}>Cancel type change</button></div></form>}
                 {editingCurrency && <form onSubmit={saveAccountCurrency} className="mt-4 grid gap-3">{field("Account currency", <select className={input} value={editAccountCurrency} disabled={busy || activeTransactions.length > 0 || recurringSeries.some(rule => rule.account_id === activeAccount.id)} onChange={e => setEditAccountCurrency(e.target.value)}>{CURRENCIES.map(currency => <option key={currency.code} value={currency.code}>{currency.code} — {currency.name}</option>)}</select>)}{field(`Exchange rate (1 ${editAccountCurrency} = ${preferences.default_currency})`, <input className={input} inputMode="decimal" value={editAccountRate} onChange={e => setEditAccountRate(e.target.value)} required />)}<p className="text-sm text-slate-600 dark:text-slate-300">{activeTransactions.length > 0 ? "Currency cannot be changed after transactions exist. The exchange rate can still be updated." : recurringSeries.some(rule => rule.account_id === activeAccount.id) ? "Currency cannot be changed while recurring series exist. The exchange rate can still be updated." : "Used to convert this account into your default currency for budgets and totals. Updating it does not change stored transaction amounts."}</p><div className="flex flex-wrap gap-3"><button className={button} disabled={busy}>Save currency</button><button type="button" className={secondaryButton} onClick={() => setEditingCurrency(false)}>Cancel currency change</button></div></form>}
                 {activeAccount.type === "loan" && <LoanScheduleEditor key={activeAccount.id} accountId={activeAccount.id} balance={accountBalanceFor(activeAccount.id)} currency={activeAccount.currency_code ?? "PHP"} locale={preferences.locale} saved={loanSchedules.find(schedule => schedule.account_id === activeAccount.id)} busy={busy} onSave={schedule => void perform(() => client!.from("budget_loan_schedules").upsert({ ...schedule, user_id: session!.user.id }, { onConflict: "user_id,account_id" }), () => setReconcileNotice("Loan estimate saved."))} />}
-                <div className="mt-6 border-t border-slate-200 pt-5 dark:border-slate-700"><div className="flex flex-wrap items-center justify-between gap-3"><h4 className="font-semibold">Transactions</h4><button ref={transactionTriggerRef} type="button" className={button} disabled={busy} aria-haspopup="dialog" aria-controls="add-transaction-dialog" onClick={() => { setError(""); setReconcileNotice(""); setTransactionOpen(true); }}>Add transaction</button></div>
+                <div className="mt-6 border-t border-slate-200 pt-5 dark:border-slate-700"><div className="flex flex-wrap items-center justify-between gap-3"><h4 className="font-semibold">Transactions</h4><button type="button" className={button} disabled={busy} aria-haspopup="dialog" aria-controls="add-transaction-dialog" onClick={event => openTransactionDialog(event.currentTarget, activeAccount.id)}>Add transaction</button></div>
                   {activeTransactions.length === 0 ? <p className="mt-3 text-sm text-slate-600 dark:text-slate-300">No transactions for this account yet.</p> : <ul className="mt-3 divide-y divide-slate-100 dark:divide-slate-700">{activeTransactions.map(t => {
                     const incoming = t.kind === "income" || (t.kind === "adjustment" && t.adjustment_direction === "increase") || (t.kind === "transfer" && t.destination_account_id === activeAccount.id);
                     const counterpart = t.kind === "transfer" ? accounts.find(a => a.id === (incoming ? t.account_id : t.destination_account_id))?.name : undefined;
@@ -1336,26 +1342,6 @@ export default function BudgetPage() {
                     return <li key={t.id} className="flex flex-wrap items-start justify-between gap-3 py-3"><div className="min-w-0"><p className="break-words text-sm font-semibold">{transactionTitle(t)}</p><p className="mt-1 break-words text-xs text-slate-600 dark:text-slate-300">{dateLabel(t.date)} · {t.kind === "transfer" ? `${incoming ? "Transfer from" : "Transfer to"} ${counterpart ?? "unknown account"}${t.budget_effect === "loan_repayment" ? ` · Principal payment · ${categories.find(c => c.id === t.category_id)?.name ?? "Unknown category"}` : t.budget_effect === "loan_disbursement" ? " · Loan funding" : ""}` : t.kind === "expense" ? `Expense · ${categories.find(c => c.id === t.category_id)?.name ?? "Unknown category"}` : t.kind === "adjustment" ? "Balance adjustment" : "Income"}{t.payee ? ` · ${t.kind === "income" ? "From" : "To"} ${t.payee}` : ""}</p></div><div className="flex items-center gap-2"><span className={`text-sm font-semibold tabular-nums ${incoming ? "text-emerald-700 dark:text-emerald-400" : ""}`}>{incoming ? "+" : "−"}{money(shownAmount, shownCurrency)}</span><button type="button" className="min-h-11 rounded-lg px-3 text-xs font-medium text-red-800 underline decoration-red-300 underline-offset-4 hover:bg-red-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-600 disabled:opacity-50 dark:text-red-300 dark:hover:bg-red-900/30" disabled={busy} onClick={() => void deleteTransaction(t)}>Delete<span className="sr-only"> {transactionTitle(t)}</span></button></div></li>;
                   })}</ul>}
                 </div>
-                <dialog ref={transactionDialogRef} id="add-transaction-dialog" aria-modal="true" aria-labelledby="add-transaction-title" onCancel={e => { e.preventDefault(); closeTransactionDialog(); }} className="fixed inset-0 m-auto max-h-[calc(100vh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-y-auto rounded-2xl border border-slate-200 bg-white p-5 text-slate-900 shadow-xl dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 sm:p-6 [&::backdrop]:bg-slate-900/60">
-                  <div className="flex items-start justify-between gap-4"><div className="min-w-0"><h4 id="add-transaction-title" className="text-xl font-bold">Add transaction</h4><p className="mt-1 break-words text-sm text-slate-600 dark:text-slate-300">Account: <span className="font-semibold">{activeAccount.name}</span></p></div><button type="button" aria-label="Close dialog" disabled={busy} onClick={closeTransactionDialog} className={`${secondaryButton} h-11 w-11 shrink-0 text-xl`}>×</button></div>
-                  {error && <p role="alert" className="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-900 dark:border-red-800 dark:bg-red-900/30 dark:text-red-200">{error}</p>}
-                  <form onSubmit={addTransaction} className="mt-5 grid gap-4">
-                    {field("Type", <select className={input} value={kind} disabled={busy} onChange={e => { setKind(e.target.value as typeof kind); setBudgetEffect("none"); setError(""); }}><option value="expense">Expense</option><option value="income">Income</option><option value="transfer">Transfer</option></select>)}
-                    {kind === "expense" && field("Category", <select className={input} value={category} disabled={busy} onChange={e => setCategory(e.target.value)} required><option value="">Select category</option>{categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select>)}
-                    {kind === "transfer" && <>{field("Destination account", <select className={input} value={destination} disabled={busy || accounts.length < 2} onChange={e => { setDestination(e.target.value); setBudgetEffect("none"); }} required><option value="">Select account</option>{accounts.filter(a => a.id !== activeAccount.id).map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select>)}{accounts.length < 2 && <p className="text-sm text-slate-600 dark:text-slate-300">Add another account before making a transfer.</p>}
-                    {destination && <>{field("Transfer purpose", <select className={input} value={budgetEffect} disabled={busy} onChange={e => setBudgetEffect(e.target.value as typeof budgetEffect)}><option value="none">Ordinary transfer</option>{activeAccount.type === "loan" && !isLiability(accounts.find(a => a.id === destination)?.type ?? "other") && <option value="loan_disbursement">Loan funding to budget</option>}{!isLiability(activeAccount.type) && accounts.find(a => a.id === destination)?.type === "loan" && <option value="loan_repayment">Loan principal payment</option>}</select>)}
-                    {budgetEffect === "loan_disbursement" && <p className="text-sm text-slate-600 dark:text-slate-300">This adds funds to Ready to assign without counting as income.</p>}
-                    {budgetEffect === "loan_repayment" && <>{field("Principal payment category", <select className={input} value={category} disabled={busy} onChange={e => setCategory(e.target.value)} required><option value="">Select category</option>{categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select>)}<p className="text-sm text-slate-600 dark:text-slate-300">The principal reduces this category’s available balance but is not a cashflow expense. Enter interest separately as an expense on the loan.</p></>}</>}
-                    </>}
-                    {kind !== "transfer" && field(kind === "income" ? "Received from" : "Payee", <input className={input} value={payee} disabled={busy} onChange={e => setPayee(e.target.value)} required maxLength={200} placeholder={kind === "income" ? "e.g. employer or client" : "e.g. person or business"} />)}
-                    {field(currencyInputLabel(activeAccount.currency_code ?? "PHP"), <input className={input} inputMode="decimal" value={amount} disabled={busy} onChange={e => setAmount(e.target.value)} required />)}
-                    {field("Date", <input className={input} type="date" max={today()} value={date} disabled={busy} onChange={e => setDate(e.target.value)} required />)}
-                    {field("Description (optional)", <input className={input} value={description} disabled={busy} onChange={e => setDescription(e.target.value)} maxLength={200} />)}
-                    {kind !== "transfer" && <>{field("Repeat", <select className={input} value={frequency} disabled={busy} onChange={e => setFrequency(e.target.value as typeof frequency)}><option value="">Does not repeat</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option><option value="yearly">Yearly</option></select>)}
-                      {frequency && field("Repeat until (optional)", <input className={input} type="date" min={date} value={recurringEnd} disabled={busy} onChange={e => setRecurringEnd(e.target.value)} />)}</>}
-                    <div className="flex flex-wrap gap-3"><button className={button} disabled={busy || (kind === "transfer" && accounts.length < 2)}>{busy ? "Adding…" : "Add transaction"}</button><button type="button" className={secondaryButton} disabled={busy} onClick={closeTransactionDialog}>Cancel</button></div>
-                  </form>
-                </dialog>
                 </>}
               </aside>
               </div>
@@ -1376,6 +1362,27 @@ export default function BudgetPage() {
               </dialog>
             </section>}
           </div>
+          <dialog ref={transactionDialogRef} id="add-transaction-dialog" aria-modal="true" aria-labelledby="add-transaction-title" onCancel={e => { e.preventDefault(); closeTransactionDialog(); }} className="fixed inset-0 m-auto max-h-[calc(100vh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-y-auto rounded-2xl border border-slate-200 bg-white p-5 text-slate-900 shadow-xl dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 sm:p-6 [&::backdrop]:bg-slate-900/60">
+            <div className="flex items-start justify-between gap-4"><h4 id="add-transaction-title" className="text-xl font-bold">Add transaction</h4><button type="button" aria-label="Close dialog" disabled={busy} onClick={closeTransactionDialog} className={`${secondaryButton} h-11 w-11 shrink-0 text-xl`}>×</button></div>
+            {error && <p role="alert" className="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-900 dark:border-red-800 dark:bg-red-900/30 dark:text-red-200">{error}</p>}
+            {transactionOpen && (!accounts.length ? <div className="mt-5 grid justify-items-start gap-4"><p className="text-sm text-slate-600 dark:text-slate-300">Add an account before recording a transaction.</p><button type="button" className={button} onClick={() => { closeTransactionDialog(); openAccountDialog(); }}>Add account</button><button type="button" className={secondaryButton} onClick={closeTransactionDialog}>Cancel</button></div> : <form onSubmit={addTransaction} className="mt-5 grid gap-4">
+              {field("Source account", <select className={input} value={transactionAccountId} disabled={busy} onChange={e => { setTransactionAccountId(e.target.value); setDestination(""); setBudgetEffect("none"); setError(""); }} required><option value="">Select account</option>{accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select>)}
+              {field("Type", <select className={input} value={kind} disabled={busy} onChange={e => { setKind(e.target.value as typeof kind); setBudgetEffect("none"); setError(""); }}><option value="expense">Expense</option><option value="income">Income</option><option value="transfer">Transfer</option></select>)}
+              {kind === "expense" && field("Category", <select className={input} value={category} disabled={busy} onChange={e => setCategory(e.target.value)} required><option value="">Select category</option>{categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select>)}
+              {kind === "transfer" && <>{field("Destination account", <select className={input} value={destination} disabled={busy || accounts.length < 2} onChange={e => { setDestination(e.target.value); setBudgetEffect("none"); }} required><option value="">Select account</option>{accounts.filter(a => a.id !== transactionAccountId).map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select>)}{accounts.length < 2 && <p className="text-sm text-slate-600 dark:text-slate-300">Add another account before making a transfer.</p>}
+              {destination && transactionAccount && <>{field("Transfer purpose", <select className={input} value={budgetEffect} disabled={busy} onChange={e => setBudgetEffect(e.target.value as typeof budgetEffect)}><option value="none">Ordinary transfer</option>{transactionAccount.type === "loan" && !isLiability(accounts.find(a => a.id === destination)?.type ?? "other") && <option value="loan_disbursement">Loan funding to budget</option>}{!isLiability(transactionAccount.type) && accounts.find(a => a.id === destination)?.type === "loan" && <option value="loan_repayment">Loan principal payment</option>}</select>)}
+              {budgetEffect === "loan_disbursement" && <p className="text-sm text-slate-600 dark:text-slate-300">This adds funds to Ready to assign without counting as income.</p>}
+              {budgetEffect === "loan_repayment" && <>{field("Principal payment category", <select className={input} value={category} disabled={busy} onChange={e => setCategory(e.target.value)} required><option value="">Select category</option>{categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select>)}<p className="text-sm text-slate-600 dark:text-slate-300">The principal reduces this category’s available balance but is not a cashflow expense. Enter interest separately as an expense on the loan.</p></>}</>}
+              </>}
+              {kind !== "transfer" && field(kind === "income" ? "Received from" : "Payee", <input className={input} value={payee} disabled={busy} onChange={e => setPayee(e.target.value)} required maxLength={200} placeholder={kind === "income" ? "e.g. employer or client" : "e.g. person or business"} />)}
+              {field(currencyInputLabel(transactionAccount?.currency_code ?? "PHP"), <input className={input} inputMode="decimal" value={amount} disabled={busy} onChange={e => setAmount(e.target.value)} required />)}
+              {field("Date", <input className={input} type="date" max={today()} value={date} disabled={busy} onChange={e => setDate(e.target.value)} required />)}
+              {field("Description (optional)", <input className={input} value={description} disabled={busy} onChange={e => setDescription(e.target.value)} maxLength={200} />)}
+              {kind !== "transfer" && <>{field("Repeat", <select className={input} value={frequency} disabled={busy} onChange={e => setFrequency(e.target.value as typeof frequency)}><option value="">Does not repeat</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option><option value="yearly">Yearly</option></select>)}
+                {frequency && field("Repeat until (optional)", <input className={input} type="date" min={date} value={recurringEnd} disabled={busy} onChange={e => setRecurringEnd(e.target.value)} />)}</>}
+              <div className="flex flex-wrap gap-3"><button className={button} disabled={busy || (kind === "transfer" && accounts.length < 2)}>{busy ? "Adding…" : "Add transaction"}</button><button type="button" className={secondaryButton} disabled={busy} onClick={closeTransactionDialog}>Cancel</button></div>
+            </form>)}
+          </dialog>
         </div>}
     </div>
   </main></div>;
