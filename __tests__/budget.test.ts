@@ -1,4 +1,4 @@
-import { accountBalance, categoryAvailable, dashboardSummary, monthlyCashflow, parseAmount, parseBalance, readyToAssign, savingsGoalMetrics, Transaction } from "../lib/budget";
+import { accountBalance, categoryAvailable, dashboardSummary, monthlyCashflow, monthlyNetWorth, parseAmount, parseBalance, readyToAssign, savingsGoalMetrics, spendingInsights, Transaction } from "../lib/budget";
 
 const transactions: Transaction[] = [
   { id: "1", kind: "income", account_id: "a", destination_account_id: null, category_id: null, date: "2026-01-01", amount: 100000, description: "Pay", payee: null },
@@ -69,6 +69,30 @@ test("groups six cashflow months across years, fills gaps, and excludes transfer
   expect(monthlyCashflow([], "2024-03").map(month => month.month)).toEqual([
     "2023-10", "2023-11", "2023-12", "2024-01", "2024-02", "2024-03",
   ]);
+});
+
+test("reconstructs month-end net worth with transfers, liabilities, adjustments and future transactions", () => {
+  const accounts = [{ id: "a", name: "Bank", type: "checking" as const }, { id: "b", name: "Loan", type: "loan" as const }];
+  const ledger: Transaction[] = [
+    ...transactions,
+    { ...transactions[0], id: "debt", account_id: "b", kind: "adjustment", adjustment_direction: "decrease", amount: 40000, date: "2025-12-01" },
+    { ...transactions[0], id: "future", date: "2026-03-01", amount: 999999 },
+  ];
+  expect(monthlyNetWorth(accounts, ledger, "2026-02")).toEqual([
+    { month: "2025-12", balance: -40000 },
+    { month: "2026-01", balance: 30000 },
+    { month: "2026-02", balance: 20000 },
+  ]);
+  expect(monthlyNetWorth(accounts, ledger, "2025-11")).toEqual([]);
+  expect(monthlyNetWorth([], ledger, "2026-02")).toEqual([]);
+});
+
+test("only reports category insights with a meaningful baseline in both months", () => {
+  const categories = ["food", "travel", "new"].map(id => ({ id, name: id, group_id: "g", description: "", notes: "", target_amount: null, target_period: null }));
+  expect(spendingInsights(categories, new Map([["food", 132], ["travel", 50], ["new", 10]]), new Map([["food", 100], ["travel", 100]]))).toEqual([
+    "food is 32% higher than last month.", "travel is 50% lower than last month.",
+  ]);
+  expect(spendingInsights(categories, new Map(), new Map([["food", 100]]))).toEqual([]);
 });
 
 test("tracks liabilities, loan funding, repayments and adjustments without changing cashflow", () => {
