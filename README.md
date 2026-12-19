@@ -183,6 +183,19 @@ local account and writes the local public API URL and anon key to
 conflicting Supabase values. Restart the dev server after setup. The local
 database persists across restarts; `yarn supabase:stop` stops the services.
 
+#### Responsive verification
+
+The tracker was checked in Chromium at 320×700, 768×1024, and 1440×900
+CSS pixels. All seven sections stayed within the page width with a local
+account and opening transaction, and at 320 pixels with an empty budget; the
+phone light and desktop dark dashboard screenshots were reviewed. Navigation,
+transaction filters, and account creation were exercised. Report tables,
+loading, and error states are covered by component tests.
+
+This is not a full device or accessibility audit: other browser engines, real
+mobile devices, 200% browser zoom, screen readers, print output, and more
+complex populated and error states still require manual verification.
+
 The devcontainer includes Docker-in-Docker and forwards ports 3000, 54321
 (Supabase API), and 54323 (Studio) when using VS Code. For the GitHub Copilot
 app, choose **Run in devcontainer** from the play button instead: it starts

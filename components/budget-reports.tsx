@@ -35,9 +35,9 @@ function ChartTable({ data, caption, headers, locale, cells }: {
   locale: string;
   cells: (row: BudgetReportData["categoryTrend"][number]) => (string | number)[];
 }) {
-  return <div className="sr-only"><table><caption>{caption}</caption><thead><tr>{headers.map(header => <th key={header} scope="col">{header}</th>)}</tr></thead>
+  return <details className="mt-4 text-sm"><summary className="min-h-11 cursor-pointer py-3 font-semibold text-blue-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 dark:text-blue-300">View data table</summary><div className="overflow-x-auto"><table className="w-full text-left"><caption className="text-left font-semibold">{caption}</caption><thead><tr>{headers.map(header => <th className="p-2" key={header} scope="col">{header}</th>)}</tr></thead>
     <tbody>{data.map(row => <tr key={row.month}><th scope="row">{monthLabel(row.month, locale)}</th>{cells(row).map((cell, index) => <td key={index}>{cell}</td>)}</tr>)}</tbody>
-  </table></div>;
+  </table></div></details>;
 }
 
 export default function BudgetReports({ accounts, categories, transactions, currency, locale, money, compactMoney }: {
@@ -133,8 +133,8 @@ export default function BudgetReports({ accounts, categories, transactions, curr
                 <Bar dataKey="amount" name="Expenses" fill="#1d4ed8" maxBarSize={24} />
               </BarChart>
             </ResponsiveContainer>}
-            <div className="sr-only"><table><caption>Top payees by expense</caption><thead><tr><th scope="col">Payee</th><th scope="col">Expenses</th></tr></thead>
-              <tbody>{topPayees.map(item => <tr key={item.payee}><th scope="row">{item.payee}</th><td>{money(item.amount)}</td></tr>)}</tbody></table></div>
+            <details className="mt-4 text-sm"><summary className="min-h-11 cursor-pointer py-3 font-semibold text-blue-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 dark:text-blue-300">View data table</summary><div className="overflow-x-auto"><table className="w-full text-left"><caption className="text-left font-semibold">Top payees by expense</caption><thead><tr><th scope="col">Payee</th><th scope="col">Expenses</th></tr></thead>
+              <tbody>{topPayees.map(item => <tr key={item.payee}><th scope="row">{item.payee}</th><td>{money(item.amount)}</td></tr>)}</tbody></table></div></details>
           </figure>
         </section>
         <section className={panel} aria-labelledby="income-expense-title">
@@ -152,8 +152,8 @@ export default function BudgetReports({ accounts, categories, transactions, curr
                 <Bar dataKey="expenses" name="Expenses" fill="#be123c" />
               </BarChart>
             </ResponsiveContainer>}
-            <div className="sr-only"><table><caption>Monthly income, expenses, and cashflow</caption><thead><tr><th scope="col">Month</th><th scope="col">Income</th><th scope="col">Expenses</th><th scope="col">Cashflow</th></tr></thead>
-              <tbody>{report!.cashflow.map(item => <tr key={item.month}><th scope="row">{monthLabel(item.month, locale)}</th><td>{money(item.income)}</td><td>{money(item.expenses)}</td><td>{money(item.cashflow)}</td></tr>)}</tbody></table></div>
+            <details className="mt-4 text-sm"><summary className="min-h-11 cursor-pointer py-3 font-semibold text-blue-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 dark:text-blue-300">View data table</summary><div className="overflow-x-auto"><table className="w-full text-left"><caption className="text-left font-semibold">Monthly income, expenses, and cashflow</caption><thead><tr><th scope="col">Month</th><th scope="col">Income</th><th scope="col">Expenses</th><th scope="col">Cashflow</th></tr></thead>
+              <tbody>{report!.cashflow.map(item => <tr key={item.month}><th scope="row">{monthLabel(item.month, locale)}</th><td>{money(item.income)}</td><td>{money(item.expenses)}</td><td>{money(item.cashflow)}</td></tr>)}</tbody></table></div></details>
           </figure>
         </section>
         <section className={panel} aria-labelledby="net-worth-report-title">

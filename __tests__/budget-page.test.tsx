@@ -169,6 +169,35 @@ beforeEach(() => {
   jest.clearAllMocks();
 });
 
+test("keeps all tracker sections available in navigation", async () => {
+  render(<BudgetPage />);
+  await screen.findByRole("heading", { name: "Dashboard" });
+  const nav = screen.getByRole("navigation", { name: "Budget tracker sections" });
+  for (const section of ["dashboard", "reports", "goals", "budget", "accounts", "transactions", "settings"]) {
+    const item = within(nav).getByRole("button", { name: section });
+    fireEvent.click(item);
+    expect(item).toHaveAttribute("aria-current", "page");
+  }
+});
+
+test("keeps filters compact and allows clearing them while results are visible", async () => {
+  rows.budget_accounts = [{ id: "bank", name: "Bank" }];
+  rows.budget_transactions = [{ id: "1", account_id: "bank", destination_account_id: null, category_id: null, date: "2025-01-15", kind: "income", description: "Salary", payee: null, amount: 1250 }];
+  render(<BudgetPage />);
+  await screen.findByRole("heading", { name: "Dashboard" });
+  fireEvent.click(screen.getByRole("button", { name: "transactions" }));
+  const disclosure = screen.getByText("More filters").parentElement;
+  expect(disclosure).not.toHaveAttribute("open");
+  fireEvent.change(screen.getByLabelText("Search transactions"), { target: { value: "salary" } });
+  expect(screen.getByText("Salary")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+  expect(screen.getByLabelText("Search transactions")).toHaveValue("");
+  expect(new URLSearchParams(window.location.search).has("q")).toBe(false);
+  expect(new URLSearchParams(window.location.search).get("view")).toBe("transactions");
+  fireEvent.click(screen.getByText("More filters"));
+  expect(disclosure).toHaveAttribute("open");
+});
+
 test("creates a recurring transaction from the transaction form", async () => {
   rows.budget_accounts = [{ id: "bank", name: "Bank", type: "checking" }];
   render(<BudgetPage />);
@@ -202,6 +231,7 @@ test("combines transaction filters, restores them from the URL, and clears empty
   const page = render(<BudgetPage />);
   await screen.findByRole("heading", { name: "Dashboard" });
   fireEvent.click(screen.getByRole("button", { name: "transactions" }));
+  fireEvent.click(screen.getByText("More filters"));
   fireEvent.change(screen.getByLabelText("Search transactions"), { target: { value: "market" } });
   fireEvent.change(screen.getByLabelText("From date"), { target: { value: "2025-01-01" } });
   fireEvent.change(screen.getByLabelText("To date"), { target: { value: "2025-01-31" } });
@@ -215,6 +245,7 @@ test("combines transaction filters, restores them from the URL, and clears empty
   page.unmount();
   render(<BudgetPage />);
   await screen.findByRole("heading", { name: "Transactions" });
+  fireEvent.click(screen.getByText("More filters (5 active)"));
   expect(screen.getByLabelText("Filter category")).toHaveValue("food");
   expect(screen.getByLabelText("From date")).toHaveValue("2025-01-01");
   expect(screen.getByText("Lunch")).toBeInTheDocument();
@@ -254,6 +285,7 @@ test("recategorizes expenses and loan repayments, but not other transaction kind
   await waitFor(() => expect(screen.getByLabelText("Category for Lunch on 2025-01-15")).toHaveValue("travel"));
   fireEvent.change(screen.getByLabelText("Category for Repayment on 2025-01-16"), { target: { value: "travel" } });
   await waitFor(() => expect(rows.budget_transactions.find(t => t.id === "2")?.category_id).toBe("travel"));
+  fireEvent.click(screen.getByText("More filters"));
   fireEvent.change(screen.getByLabelText("Filter category"), { target: { value: "travel" } });
   expect(screen.getByText("Lunch")).toBeInTheDocument();
   expect(screen.getByText("Repayment")).toBeInTheDocument();
@@ -1259,6 +1291,7 @@ test("shows selectable reports with accessible tables and transfer-free cashflow
   fireEvent.change(screen.getByLabelText("Date range"), { target: { value: "custom" } });
   fireEvent.change(screen.getByLabelText("Start date"), { target: { value: "2026-01-01" } });
   fireEvent.change(screen.getByLabelText("End date"), { target: { value: "2026-01-31" } });
+  screen.getAllByText("View data table").forEach(summary => fireEvent.click(summary));
 
   const cashflow = screen.getByRole("table", { name: "Monthly income, expenses, and cashflow" });
   expect(within(cashflow).getByRole("row", { name: /Jan 2026/ })).toHaveTextContent("₱100.00");

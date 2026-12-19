@@ -7,6 +7,9 @@ module.exports = {
   ],
   theme: {
     extend: {
+      minHeight: {
+        11: '2.75rem',
+      },
       colors: {
         portfolio: {
           paper: '#101923',
