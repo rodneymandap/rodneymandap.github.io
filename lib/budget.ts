@@ -128,6 +128,32 @@ export function monthlyCashflow(transactions: Transaction[], endMonth: string): 
   return months;
 }
 
+export function monthlyNetWorth(accounts: Account[], transactions: Transaction[], endMonth: string): { month: string; balance: number }[] {
+  const accountIds = new Set(accounts.map(account => account.id));
+  const relevant = transactions.filter(transaction => accountIds.has(transaction.account_id) || (transaction.destination_account_id && accountIds.has(transaction.destination_account_id)));
+  const firstMonth = relevant.reduce<string | null>((first, transaction) => {
+    const month = transaction.date.slice(0, 7);
+    return first === null || month < first ? month : first;
+  }, null);
+  if (!firstMonth) return [];
+  return monthlyCashflow([], endMonth)
+    .filter(({ month }) => month >= firstMonth)
+    .map(({ month }) => ({
+      month,
+      balance: accounts.reduce((sum, account) => sum + accountBalance(account.id, relevant.filter(transaction => transaction.date.slice(0, 7) <= month)), 0),
+    }));
+}
+
+export function spendingInsights(categories: Category[], current: Map<string, number>, previous: Map<string, number>): string[] {
+  return categories.flatMap(category => {
+    const amount = current.get(category.id) ?? 0;
+    const before = previous.get(category.id) ?? 0;
+    if (amount <= 0 || before <= 0 || amount === before) return [];
+    const change = Math.round(Math.abs(amount - before) / before * 100);
+    return change === 0 ? [] : [`${category.name} is ${change}% ${amount > before ? "higher" : "lower"} than last month.`];
+  });
+}
+
 export function categoryAvailable(id: string, month: string, assignments: Assignment[], transactions: Transaction[]): number {
   const end = `${month}-31`;
   const assigned = assignments.filter(a => a.category_id === id && a.month <= end).reduce((s, a) => s + a.amount, 0);
