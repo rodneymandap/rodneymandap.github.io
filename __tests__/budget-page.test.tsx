@@ -72,7 +72,9 @@ const mockClient = {
         if (upsert && table === "budget_loan_schedules") {
           rows[table] = rows[table].filter(r => r.account_id !== row.account_id);
         }
-        if (table === "budget_categories") {
+        if (table === "budget_savings_goals") {
+          rows[table].push({ id: `row${++sequence}`, archived_at: null, created_at: "2026-01-01T00:00:00Z", ...row });
+        } else if (table === "budget_categories") {
           if (!row.group_id && !rows.budget_category_groups.some(group => group.name === "General")) {
             rows.budget_category_groups.push({ id: "general", user_id: row.user_id, name: "General" });
           }
@@ -141,7 +143,7 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
-  rows = { budget_accounts: [], budget_categories: [], budget_category_groups: [], budget_transactions: [], budget_assignments: [], budget_loan_schedules: [] };
+  rows = { budget_accounts: [], budget_categories: [], budget_category_groups: [], budget_transactions: [], budget_assignments: [], budget_loan_schedules: [], budget_savings_goals: [] };
   allowed = true;
   session = { user: { id: "owner" } };
   nextError = null;
@@ -1069,4 +1071,65 @@ test("renders vertical monthly cashflow bars and a selected-month expense donut"
   chooseMonth("Dashboard month", "2026-08");
   expect(comparison.querySelector("svg")).not.toBeInTheDocument();
   expect(within(comparison).getByText("No income or expenses in these six months.")).toBeInTheDocument();
+});
+
+test("creates, edits, archives, and lists savings goals linked to a category", async () => {
+  render(<BudgetPage />);
+  await screen.findByRole("heading", { name: "Dashboard" });
+  fireEvent.click(screen.getByRole("button", { name: "goals" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add a goal" }));
+  fireEvent.change(screen.getByLabelText("Goal name"), { target: { value: "Vacation" } });
+  fireEvent.change(screen.getByLabelText("Target amount (PHP)"), { target: { value: "5000" } });
+  fireEvent.change(screen.getByLabelText("Deadline"), { target: { value: "2027-12-31" } });
+  fireEvent.change(screen.getByLabelText("Category"), { target: { value: rows.budget_categories[0].id } });
+  fireEvent.click(screen.getByRole("button", { name: "Create goal" }));
+  await screen.findByRole("button", { name: "Edit Vacation" });
+  expect(rows.budget_savings_goals[0]).toMatchObject({
+    name: "Vacation", target_amount: 500000, deadline: "2027-12-31",
+    category_id: rows.budget_categories[0].id, account_id: null,
+  });
+  expect(screen.getByRole("button", { name: "Archive Vacation" })).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "Edit Vacation" }));
+  fireEvent.change(screen.getByLabelText("Goal name"), { target: { value: "Summer trip" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save goal" }));
+  await screen.findByRole("button", { name: "Edit Summer trip" });
+  expect(rows.budget_savings_goals[0].name).toBe("Summer trip");
+
+  jest.spyOn(window, "confirm").mockReturnValue(true);
+  fireEvent.click(screen.getByRole("button", { name: "Archive Summer trip" }));
+  await screen.findByText("Archived goals (1)");
+  expect(rows.budget_savings_goals[0].archived_at).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "dashboard" }));
+  expect(screen.getByText(/No active goals yet/)).toBeInTheDocument();
+});
+
+test("shows account-linked goal progress and a completion celebration on the dashboard", async () => {
+  rows.budget_accounts = [{ id: "reserve", name: "Emergency savings", type: "savings" }];
+  rows.budget_transactions = [{ id: "deposit", account_id: "reserve", kind: "income", amount: 60000, description: "Deposit", date: "2026-01-01" }];
+  rows.budget_savings_goals = [{
+    id: "emergency-goal", name: "Emergency fund", target_amount: 50000, deadline: "2027-12-31",
+    category_id: null, account_id: "reserve", archived_at: null, created_at: "2026-01-01T00:00:00Z",
+  }];
+  render(<BudgetPage />);
+  await screen.findByRole("heading", { name: "Dashboard" });
+  expect(screen.getByRole("progressbar", { name: "Emergency fund progress" })).toHaveAttribute("aria-valuenow", "100");
+  expect(screen.getByText("🎉 Goal reached")).toBeInTheDocument();
+});
+
+test("warns before deleting an account linked to a savings goal", async () => {
+  rows.budget_accounts = [{ id: "reserve", name: "Emergency savings", type: "savings" }];
+  rows.budget_savings_goals = [{
+    id: "emergency-goal", name: "Emergency fund", target_amount: 50000, deadline: "2027-12-31",
+    category_id: null, account_id: "reserve", archived_at: null, created_at: "2026-01-01T00:00:00Z",
+  }];
+  const confirm = jest.spyOn(window, "confirm").mockReturnValue(false);
+  render(<BudgetPage />);
+  await screen.findByRole("heading", { name: "Dashboard" });
+  fireEvent.click(screen.getByRole("button", { name: "accounts" }));
+  fireEvent.click(screen.getByRole("button", { name: "View Emergency savings" }));
+  fireEvent.click(screen.getByRole("button", { name: "Delete account" }));
+  expect(confirm).toHaveBeenCalledWith(expect.stringContaining("delete 1 linked savings goal"));
+  expect(rows.budget_savings_goals).toHaveLength(1);
+  confirm.mockRestore();
 });

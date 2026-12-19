@@ -1,5 +1,5 @@
 {
-  "id": "c9126612-c720-4e20-add3-5a9a4b8954be",
+  "id": "117f1a09-51a2-47b5-87fe-6b7848205ec8",
   "prevId": "1d0bda2b-1d56-4ac7-ad11-8279b27287ad",
   "version": "7",
   "dialect": "postgresql",
@@ -542,6 +542,154 @@
       "checkConstraints": {},
       "isRLSEnabled": true
     },
+    "public.budget_savings_goals": {
+      "name": "budget_savings_goals",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "auth.uid()"
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "target_amount": {
+          "name": "target_amount",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "deadline": {
+          "name": "deadline",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "category_id": {
+          "name": "category_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "archived_at": {
+          "name": "archived_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "budget_savings_goals_user_id_users_id_fk": {
+          "name": "budget_savings_goals_user_id_users_id_fk",
+          "tableFrom": "budget_savings_goals",
+          "tableTo": "users",
+          "schemaTo": "auth",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "budget_savings_goal_category_fk": {
+          "name": "budget_savings_goal_category_fk",
+          "tableFrom": "budget_savings_goals",
+          "tableTo": "budget_categories",
+          "columnsFrom": [
+            "user_id",
+            "category_id"
+          ],
+          "columnsTo": [
+            "user_id",
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "budget_savings_goal_account_fk": {
+          "name": "budget_savings_goal_account_fk",
+          "tableFrom": "budget_savings_goals",
+          "tableTo": "budget_accounts",
+          "columnsFrom": [
+            "user_id",
+            "account_id"
+          ],
+          "columnsTo": [
+            "user_id",
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "budget_savings_goals_user_id_id_key": {
+          "name": "budget_savings_goals_user_id_id_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "user_id",
+            "id"
+          ]
+        }
+      },
+      "policies": {
+        "budget_owner_only": {
+          "name": "budget_owner_only",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": [
+            "authenticated"
+          ],
+          "using": "\"budget_savings_goals\".\"user_id\" = auth.uid() and public.is_budget_owner()",
+          "withCheck": "\"budget_savings_goals\".\"user_id\" = auth.uid() and public.is_budget_owner()"
+        }
+      },
+      "checkConstraints": {
+        "budget_savings_goals_name_check": {
+          "name": "budget_savings_goals_name_check",
+          "value": "length(trim(\"budget_savings_goals\".\"name\")) between 1 and 100"
+        },
+        "budget_savings_goals_target_check": {
+          "name": "budget_savings_goals_target_check",
+          "value": "\"budget_savings_goals\".\"target_amount\" between 1 and 9007199254740991"
+        },
+        "budget_savings_goals_source_check": {
+          "name": "budget_savings_goals_source_check",
+          "value": "(\"budget_savings_goals\".\"category_id\" is not null and \"budget_savings_goals\".\"account_id\" is null) or (\"budget_savings_goals\".\"category_id\" is null and \"budget_savings_goals\".\"account_id\" is not null)"
+        }
+      },
+      "isRLSEnabled": true
+    },
     "public.budget_transactions": {
       "name": "budget_transactions",
       "schema": "",
@@ -726,162 +874,6 @@
         "budget_transactions_budget_effect_check": {
           "name": "budget_transactions_budget_effect_check",
           "value": "(\"budget_transactions\".\"kind\" = 'transfer' and \"budget_transactions\".\"budget_effect\" in ('none', 'loan_disbursement', 'loan_repayment')) or (\"budget_transactions\".\"kind\" <> 'transfer' and \"budget_transactions\".\"budget_effect\" = 'none')"
-        }
-      },
-      "isRLSEnabled": true
-    },
-    "public.invite_admins": {
-      "name": "invite_admins",
-      "schema": "",
-      "columns": {
-        "user_id": {
-          "name": "user_id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "invite_admins_user_id_users_id_fk": {
-          "name": "invite_admins_user_id_users_id_fk",
-          "tableFrom": "invite_admins",
-          "tableTo": "users",
-          "schemaTo": "auth",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": true
-    },
-    "public.user_invitations": {
-      "name": "user_invitations",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "email": {
-          "name": "email",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "role": {
-          "name": "role",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'member'"
-        },
-        "token_hash": {
-          "name": "token_hash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_by": {
-          "name": "created_by",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "expires_at": {
-          "name": "expires_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "accepted_at": {
-          "name": "accepted_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "revoked_at": {
-          "name": "revoked_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {
-        "user_invitations_token_hash_key": {
-          "name": "user_invitations_token_hash_key",
-          "columns": [
-            {
-              "expression": "token_hash",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "user_invitations_active_email_key": {
-          "name": "user_invitations_active_email_key",
-          "columns": [
-            {
-              "expression": "lower(\"email\")",
-              "asc": true,
-              "isExpression": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"user_invitations\".\"accepted_at\" is null and \"user_invitations\".\"revoked_at\" is null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "user_invitations_created_by_users_id_fk": {
-          "name": "user_invitations_created_by_users_id_fk",
-          "tableFrom": "user_invitations",
-          "tableTo": "users",
-          "schemaTo": "auth",
-          "columnsFrom": [
-            "created_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "user_invitations_role_check": {
-          "name": "user_invitations_role_check",
-          "value": "\"user_invitations\".\"role\" in ('member', 'admin')"
         }
       },
       "isRLSEnabled": true

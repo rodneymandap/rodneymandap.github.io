@@ -137,3 +137,23 @@ export const budgetAssignments = pgTable("budget_assignments", {
   check("budget_assignments_amount_check", sql`${t.amount} >= 0`),
   ownerPolicy(t.userId),
 ]).enableRLS();
+
+export const budgetSavingsGoals = pgTable("budget_savings_goals", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  userId: userId(),
+  name: text("name").notNull(),
+  targetAmount: bigint("target_amount", { mode: "number" }).notNull(),
+  deadline: date("deadline").notNull(),
+  categoryId: uuid("category_id"),
+  accountId: uuid("account_id"),
+  archivedAt: timestamp("archived_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, t => [
+  unique("budget_savings_goals_user_id_id_key").on(t.userId, t.id),
+  foreignKey({ name: "budget_savings_goal_category_fk", columns: [t.userId, t.categoryId], foreignColumns: [budgetCategories.userId, budgetCategories.id] }).onDelete("cascade"),
+  foreignKey({ name: "budget_savings_goal_account_fk", columns: [t.userId, t.accountId], foreignColumns: [budgetAccounts.userId, budgetAccounts.id] }).onDelete("cascade"),
+  check("budget_savings_goals_name_check", sql`length(trim(${t.name})) between 1 and 100`),
+  check("budget_savings_goals_target_check", sql`${t.targetAmount} between 1 and 9007199254740991`),
+  check("budget_savings_goals_source_check", sql`(${t.categoryId} is not null and ${t.accountId} is null) or (${t.categoryId} is null and ${t.accountId} is not null)`),
+  ownerPolicy(t.userId),
+]).enableRLS();
