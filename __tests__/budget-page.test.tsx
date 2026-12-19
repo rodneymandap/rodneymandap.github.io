@@ -1024,8 +1024,50 @@ test("explains dashboard empty states", async () => {
   expect(screen.getByText(/Add your first account/)).toBeInTheDocument();
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "dashboard" }));
-  fireEvent.click(screen.getByRole("button", { name: "adding an account" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add your first account" }));
   expect(screen.getByRole("dialog", { name: "Add an account" })).toBeVisible();
+});
+
+test("shows and persists the welcome checklist dismissal", async () => {
+  const page = render(<BudgetPage />);
+  await screen.findByRole("heading", { name: "Dashboard" });
+  expect(screen.getByRole("heading", { name: "Welcome! Let’s get your budget started." })).toBeInTheDocument();
+  const checklist = screen.getByRole("region", { name: "Welcome! Let’s get your budget started." });
+  expect(within(checklist).getAllByRole("button", { name: "Start" })).toHaveLength(4);
+  fireEvent.click(within(checklist).getByRole("button", { name: "Dismiss checklist" }));
+  expect(window.localStorage.getItem("budget-onboarding-dismissed-owner")).toBe("true");
+  page.unmount();
+  render(<BudgetPage />);
+  await screen.findByRole("heading", { name: "Dashboard" });
+  expect(screen.queryByRole("heading", { name: "Welcome! Let’s get your budget started." })).not.toBeInTheDocument();
+});
+
+test("applies the starter category template and allows its categories to be edited", async () => {
+  render(<BudgetPage />);
+  await screen.findByRole("heading", { name: "Dashboard" });
+  fireEvent.click(screen.getByRole("button", { name: "budget" }));
+  fireEvent.click(screen.getByRole("button", { name: "Apply Needs / Wants / Savings template" }));
+  await screen.findByText("Needs");
+  const needs = rows.budget_category_groups.find(group => group.name === "Needs");
+  const groceries = rows.budget_categories.find(category => category.name === "Groceries");
+  expect(needs).toBeDefined();
+  expect(groceries?.group_id).toBe(needs?.id);
+  expect(rows.budget_category_groups.map(group => group.name)).toEqual(expect.arrayContaining(["Needs", "Wants", "Savings"]));
+  expect(screen.getByRole("button", { name: "Starter template applied" })).toBeDisabled();
+
+  fireEvent.click(screen.getByRole("button", { name: "Groceries" }));
+  fireEvent.change(screen.getByLabelText("Category name"), { target: { value: "Market" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save category details" }));
+  await waitFor(() => expect(rows.budget_categories.find(category => category.id === groceries?.id)?.name).toBe("Market"));
+});
+
+test("explains Ready to assign through a keyboard-accessible tooltip", async () => {
+  render(<BudgetPage />);
+  await screen.findByRole("heading", { name: "Dashboard" });
+  fireEvent.click(screen.getByRole("button", { name: "budget" }));
+  const helpButton = screen.getByRole("button", { name: "About Ready to assign" });
+  expect(helpButton).toHaveAttribute("aria-describedby", "ready-to-assign-help");
+  expect(document.getElementById("ready-to-assign-help")).toHaveTextContent("A negative balance means you assigned more than you have.");
 });
 
 test("renders vertical monthly cashflow bars and a selected-month expense donut", async () => {

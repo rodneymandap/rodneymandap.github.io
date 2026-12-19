@@ -55,6 +55,12 @@ export const DEFAULT_CATEGORIES = [
   "Debt payments", "Savings", "Entertainment", "Other",
 ];
 
+export const STARTER_CATEGORY_TEMPLATE = [
+  { group: "Needs", categories: ["Housing", "Utilities", "Groceries", "Transportation", "Health", "Debt payments"] },
+  { group: "Wants", categories: ["Entertainment", "Other"] },
+  { group: "Savings", categories: ["Savings"] },
+];
+
 export function parseAmount(value: string): number | null {
   if (!/^\d+(?:\.\d{1,2})?$/.test(value)) return null;
   const [whole, fraction = ""] = value.split(".");
