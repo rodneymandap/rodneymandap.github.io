@@ -1,7 +1,7 @@
 export type AccountType = "cash" | "checking" | "savings" | "e_wallet" | "credit_card" | "loan" | "other";
 export type BudgetColor = "blue" | "emerald" | "amber" | "violet" | "rose" | "cyan" | "orange";
 export type BudgetIcon = "tag" | "home" | "cart" | "car" | "heart" | "leaf" | "star" | "wallet" | "bank";
-export type Account = { id: string; name: string; type: AccountType; icon: BudgetIcon; color: BudgetColor };
+export type Account = { id: string; name: string; type: AccountType; icon?: BudgetIcon; color?: BudgetColor };
 export const BUDGET_COLORS: { value: BudgetColor; label: string }[] = [
   { value: "blue", label: "Blue" }, { value: "emerald", label: "Green" }, { value: "amber", label: "Gold" },
   { value: "violet", label: "Violet" }, { value: "rose", label: "Rose" }, { value: "cyan", label: "Cyan" },
@@ -25,8 +25,8 @@ export type TargetPeriod = "weekly" | "monthly" | "one-time";
 export type Category = {
   id: string;
   name: string;
-  icon: BudgetIcon;
-  color: BudgetColor;
+  icon?: BudgetIcon;
+  color?: BudgetColor;
   group_id: string;
   description: string;
   notes: string;
