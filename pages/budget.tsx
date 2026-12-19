@@ -1040,26 +1040,26 @@ export default function BudgetPage() {
           {field("Password", <input className={input} type="password" required autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} />)}
           <button className={button} disabled={busy}>Sign in</button>
         </form> : !authorized && loadingBudget ? <DashboardSkeleton /> : !authorized ? <p className="mt-8">Your budget is unavailable. Check your account access or sign out.</p> : <div className="mt-5 grid items-start gap-5 md:grid-cols-[12rem_minmax(0,1fr)] lg:gap-6">
-          <aside className={`${panel} min-w-0 p-2 md:sticky md:top-6 md:p-3`}>
-          <nav aria-label="Budget tracker sections" className="grid grid-cols-2 gap-1 sm:grid-cols-4 md:grid-cols-1 md:gap-2">
+          <aside className={`${panel} min-w-0 p-2 md:sticky md:top-6 md:max-h-[calc(100vh-3rem)] md:overflow-y-auto md:p-3`}>
+          <nav aria-label="Budget tracker sections" className="flex gap-1 overflow-x-auto md:grid md:grid-cols-1 md:gap-2">
             {(["dashboard", "reports", "goals", "budget", "accounts", "transactions", "settings"] as const).map(section => <button
               key={section}
               type="button"
               aria-current={view === section ? "page" : undefined}
               onClick={() => navigate(section)}
-              className={`flex min-h-11 min-w-0 flex-col items-center justify-center gap-2 rounded-lg px-1 py-3 text-xs font-medium capitalize transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:focus-visible:outline-blue-400 md:flex-row md:justify-start md:px-3 md:text-sm ${view === section ? "bg-blue-50 text-blue-800 dark:bg-blue-900/50 dark:text-blue-200" : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-700 dark:hover:text-slate-100"}`}
+              className={`flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-medium capitalize transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:focus-visible:outline-blue-400 md:justify-start ${view === section ? "bg-blue-50 text-blue-800 dark:bg-blue-900/50 dark:text-blue-200" : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-700 dark:hover:text-slate-100"}`}
             ><SectionIcon name={section} />{section}</button>)}
           </nav>
           {view === "budget" && <div className="mt-6 hidden border-t border-slate-200 px-2 pb-2 pt-5 dark:border-slate-700 md:block">
-            <div className="flex items-center justify-between gap-2"><h2 className="text-sm font-bold">Accounts</h2><button type="button" className="text-sm font-semibold text-blue-800 underline dark:text-blue-300" onClick={() => navigate("accounts")}>Manage</button></div>
+            <div className="flex items-center justify-between gap-2"><h2 className="text-sm font-bold">Accounts</h2><button type="button" className="min-h-11 text-sm font-semibold text-blue-800 underline dark:text-blue-300" onClick={() => navigate("accounts")}>Manage</button></div>
             <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">Current balances</p>
             {accounts.length === 0 ? <p className="mt-3 text-sm text-slate-600 dark:text-slate-300">No accounts yet.</p> : <ul className="mt-3 space-y-3">{accounts.map(a => <li key={a.id} className="flex items-center gap-2 text-sm"><VisualMark icon={a.icon ?? "wallet"} color={colorValue(a.color, "emerald")} className="h-7 w-7 rounded-lg text-sm" /><span className="min-w-0"><span className="block break-words font-medium">{a.name}</span><span className="tabular-nums text-slate-600 dark:text-slate-300">{accountBalanceLabel(a, accountBalanceFor(a.id), preferences.locale)}</span></span></li>)}</ul>}
           </div>}
           {view === "budget" && <details className="mx-2 mt-3 border-t border-slate-200 py-3 dark:border-slate-700 md:hidden">
-            <summary className="cursor-pointer text-sm font-bold">Account overview</summary>
+            <summary className="min-h-11 cursor-pointer py-3 text-sm font-bold">Account overview</summary>
             <p className="mt-2 text-xs text-slate-600 dark:text-slate-300">Current balances</p>
             {accounts.length === 0 ? <p className="mt-2 text-sm">No accounts yet.</p> : <ul className="mt-2 space-y-2">{accounts.map(a => <li key={a.id} className="flex items-center justify-between gap-3 text-sm"><span className="flex min-w-0 items-center gap-2"><VisualMark icon={a.icon ?? "wallet"} color={colorValue(a.color, "emerald")} className="h-7 w-7 rounded-lg text-sm" /><span className="break-words">{a.name}</span></span><span className="shrink-0 tabular-nums">{accountBalanceLabel(a, accountBalanceFor(a.id), preferences.locale)}</span></li>)}</ul>}
-            <button type="button" className="mt-3 text-sm font-semibold text-blue-800 underline dark:text-blue-300" onClick={() => navigate("accounts")}>Manage accounts</button>
+            <button type="button" className="mt-3 min-h-11 text-sm font-semibold text-blue-800 underline dark:text-blue-300" onClick={() => navigate("accounts")}>Manage accounts</button>
           </details>}
           </aside>
           <div className="min-w-0">

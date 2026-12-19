@@ -50,21 +50,28 @@ export default function TransactionList({ transactions, accounts, categories, bu
     && (!filters.type || t.kind === filters.type));
   const field = (label: string, child: React.ReactNode) => <label className="grid min-w-0 gap-2 text-sm font-medium">{label}{child}</label>;
   const change = (key: keyof Filters, value: string) => updateFilters({ ...filters, [key]: value });
+  const activeFilters = filterKeys.filter(key => key !== "q" && filters[key]).length;
 
   return <section className="space-y-4">
     <div><h2 className="text-2xl font-semibold tracking-tight">Transactions</h2><p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Search and filter all transactions.</p></div>
-    <div className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-800 sm:grid-cols-2 lg:grid-cols-3">
+    <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-800">
       {field("Search transactions", <input className={input} type="search" placeholder="Payee, description, or amount" value={filters.q} onChange={e => change("q", e.target.value)} />)}
+      <details>
+      <summary className="min-h-11 cursor-pointer py-3 text-sm font-semibold text-blue-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 dark:text-blue-300">More filters{activeFilters > 0 ? ` (${activeFilters} active)` : ""}</summary>
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
       {field("From date", <input className={input} type="date" value={filters.from} onChange={e => change("from", e.target.value)} />)}
       {field("To date", <input className={input} type="date" value={filters.to} onChange={e => change("to", e.target.value)} />)}
       <div className="flex items-end"><button type="button" className="min-h-11 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-700" onClick={() => updateFilters({ ...filters, ...currentWeekRange(new Date(), firstDayOfWeek) })}>This week</button></div>
       {field("Filter account", <select className={input} value={filters.account} onChange={e => change("account", e.target.value)}><option value="">All accounts</option>{accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select>)}
       {field("Filter category", <select className={input} value={filters.category} onChange={e => change("category", e.target.value)}><option value="">All categories</option><option value="uncategorized">Uncategorized</option>{categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select>)}
       {field("Filter type", <select className={input} value={filters.type} onChange={e => change("type", e.target.value)}><option value="">All types</option><option value="income">Income</option><option value="expense">Expense</option><option value="transfer">Transfer</option><option value="adjustment">Adjustment</option></select>)}
+      </div>
+      </details>
+      {filterKeys.some(key => filters[key]) && <button type="button" className="min-h-11 text-sm font-semibold text-blue-800 underline focus-visible:outline focus-visible:outline-2 dark:text-blue-300" onClick={() => updateFilters(emptyFilters)}>Clear filters</button>}
     </div>
     <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-800">
       <p className="text-sm text-slate-600 dark:text-slate-300" aria-live="polite">{matches.length} {matches.length === 1 ? "transaction" : "transactions"}</p>
-      {matches.length === 0 ? <div className="py-4 text-sm"><p>No transactions match your filters.</p><button type="button" className="mt-3 min-h-11 font-semibold text-blue-800 underline focus-visible:outline focus-visible:outline-2 dark:text-blue-300" onClick={() => updateFilters(emptyFilters)}>Clear filters</button></div> :
+      {matches.length === 0 ? <div className="py-4 text-sm"><p>No transactions match your filters.</p></div> :
         <ul className="mt-2 divide-y divide-slate-100 dark:divide-slate-700">{matches.map(t => {
           const title = t.description.trim() || (t.kind === "adjustment" ? "Balance adjustment" : t.kind[0].toUpperCase() + t.kind.slice(1));
           const editable = t.kind === "expense" || (t.kind === "transfer" && t.budget_effect === "loan_repayment");
