@@ -407,7 +407,7 @@ test("customizes category and account icons and colors consistently", async () =
   expect(container.querySelector('[class*="fill-rose-700"]')).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: "budget" }));
-  fireEvent.click(screen.getByRole("button", { name: /Groceries/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Groceries" }));
   fireEvent.change(screen.getByLabelText("Category icon"), { target: { value: "cart" } });
   fireEvent.change(screen.getByLabelText("Category color"), { target: { value: "amber" } });
   fireEvent.click(screen.getByRole("button", { name: "Save category details" }));
@@ -491,6 +491,67 @@ test("keeps target progress within its range when a category is overspent or ove
   expect(screen.getByRole("progressbar", { name: "Groceries target progress" })).toHaveAttribute("value", "0");
   expect(screen.getByRole("progressbar", { name: "Savings target progress" })).toHaveAttribute("value", "5000");
   expect(screen.getByText(/-₱20.00 available of ₱100.00 monthly target/)).toBeInTheDocument();
+});
+
+test("saves a category warning threshold and covers overspending from carried-over funds", async () => {
+  rows.budget_category_groups = [{ id: "general", name: "General" }];
+  rows.budget_categories = [
+    { id: "food", name: "Groceries", group_id: "general", description: "", notes: "", target_amount: null, target_period: null, warning_threshold: 75 },
+    { id: "save", name: "Savings", group_id: "general", description: "", notes: "", target_amount: null, target_period: null, warning_threshold: 75 },
+  ];
+  rows.budget_assignments = [{ category_id: "save", month: "2025-12-01", amount: 5000 }];
+  rows.budget_transactions = [{ id: "expense", kind: "expense", category_id: "food", account_id: "bank", destination_account_id: null, date: "2026-01-15", amount: 2000, description: "Food" }];
+  render(<BudgetPage />);
+  await screen.findByRole("heading", { name: "Dashboard" });
+  fireEvent.click(screen.getByRole("button", { name: "budget" }));
+  chooseMonth("Budget month", "2026-01");
+  expect(screen.getByRole("progressbar", { name: "Groceries spending progress" })).toHaveAttribute("aria-valuetext", "Overspent with no budget");
+  fireEvent.click(screen.getByRole("button", { name: "Cover Groceries overspending" }));
+  expect(screen.getByText("Overspent by ₱20.00.")).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Spending warning threshold (%)"), { target: { value: "90" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save category details" }));
+  await waitFor(() => expect(rows.budget_categories[0].warning_threshold).toBe(90));
+  fireEvent.change(screen.getByLabelText("Cover from category"), { target: { value: "save" } });
+  fireEvent.click(screen.getByRole("button", { name: "Cover from another category" }));
+  await waitFor(() => expect(rows.budget_assignments).toEqual(expect.arrayContaining([
+    expect.objectContaining({ category_id: "food", month: "2026-01-01", amount: 2000 }),
+    expect.objectContaining({ category_id: "save", month: "2026-01-01", amount: -2000 }),
+  ])));
+  await waitFor(() => expect(screen.queryByText("Overspent by ₱20.00.")).not.toBeInTheDocument());
+  expect(screen.getByLabelText("Set this month’s assignment (PHP)")).toHaveValue("20.00");
+});
+
+test("shows the configured warning state and leaves assignments unchanged if covering fails", async () => {
+  rows.budget_category_groups = [{ id: "general", name: "General" }];
+  rows.budget_categories = [
+    { id: "food", name: "Groceries", group_id: "general", description: "", notes: "", target_amount: null, target_period: null, warning_threshold: 80 },
+    { id: "save", name: "Savings", group_id: "general", description: "", notes: "", target_amount: null, target_period: null },
+    { id: "empty", name: "Empty", group_id: "general", description: "", notes: "", target_amount: null, target_period: null },
+  ];
+  rows.budget_assignments = [
+    { category_id: "food", month: "2026-01-01", amount: 10000 },
+    { category_id: "save", month: "2026-01-01", amount: 5000 },
+  ];
+  rows.budget_transactions = [{ id: "expense", kind: "expense", category_id: "food", account_id: "bank", destination_account_id: null, date: "2026-01-15", amount: 8000, description: "Food" }];
+  render(<BudgetPage />);
+  await screen.findByRole("heading", { name: "Dashboard" });
+  fireEvent.click(screen.getByRole("button", { name: "budget" }));
+  chooseMonth("Budget month", "2026-01");
+  expect(screen.getByRole("progressbar", { name: "Groceries spending progress" })).toHaveAttribute("aria-valuetext", "80% spent");
+  expect(screen.getByText(/Nearing budget/)).toBeInTheDocument();
+  rows.budget_transactions[0].amount = 12000;
+  fireEvent.click(screen.getByRole("button", { name: "Groceries" }));
+  fireEvent.click(screen.getByRole("button", { name: "Set amount" }));
+  await screen.findByRole("button", { name: "Cover Groceries overspending" });
+  expect(within(screen.getByLabelText("Cover from category")).queryByRole("option", { name: "Empty" })).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Cover from category"), { target: { value: "save" } });
+  nextError = "Cover failed";
+  fireEvent.click(screen.getByRole("button", { name: "Cover from another category" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Cover failed");
+  expect(rows.budget_assignments).toEqual(expect.arrayContaining([
+    expect.objectContaining({ category_id: "food", amount: 10000 }),
+    expect.objectContaining({ category_id: "save", amount: 5000 }),
+  ]));
 });
 
 test("denies users outside the allowlist", async () => {

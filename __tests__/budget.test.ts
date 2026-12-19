@@ -1,4 +1,4 @@
-import { accountBalance, budgetReportData, categoryAvailable, dashboardSummary, monthlyCashflow, monthlyNetWorth, parseAmount, parseBalance, readyToAssign, savingsGoalMetrics, spendingInsights, Transaction } from "../lib/budget";
+import { accountBalance, budgetReportData, categoryAvailable, categorySpendingStatus, dashboardSummary, monthlyCashflow, monthlyNetWorth, parseAmount, parseBalance, readyToAssign, savingsGoalMetrics, spendingInsights, Transaction } from "../lib/budget";
 
 const transactions: Transaction[] = [
   { id: "1", kind: "income", account_id: "a", destination_account_id: null, category_id: null, date: "2026-01-01", amount: 100000, description: "Pay", payee: null },
@@ -33,6 +33,21 @@ test("category overspending carries into the next month", () => {
   expect(categoryAvailable("food", "2026-01", assignments, transactions)).toBe(-10000);
   expect(categoryAvailable("food", "2026-02", assignments, transactions)).toBe(-5000);
   expect(readyToAssign("2026-02", assignments, transactions)).toBe(65000);
+});
+
+test("classifies spending at warning and overspending boundaries, including carryover", () => {
+  const category = { id: "food", name: "Food", group_id: "g", description: "", notes: "", target_amount: null, target_period: null };
+  const assigned = [{ category_id: "food", month: "2025-12-01", amount: 10000 }];
+  const expense = { ...transactions[1], date: "2026-01-10" };
+  const status = (amount: number, threshold = 75) => categorySpendingStatus({ ...category, warning_threshold: threshold }, "2026-01", assigned, [{ ...expense, amount }], []);
+  expect(status(7499).state).toBe("ok");
+  expect(status(7500).state).toBe("warning");
+  expect(status(10000).state).toBe("warning");
+  expect(status(10001).state).toBe("overspent");
+  expect(status(8000, 90).state).toBe("ok");
+  expect(status(9000, 90).state).toBe("warning");
+  expect(categorySpendingStatus(category, "2026-01", [], [expense], []).state).toBe("overspent");
+  expect(categorySpendingStatus(category, "2026-02", [], [expense], []).state).toBe("overspent");
 });
 
 test("over-assigning makes ready to assign negative", () => {
