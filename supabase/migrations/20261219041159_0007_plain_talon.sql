@@ -1,5 +1,5 @@
 CREATE TABLE "invite_admins" (
-	"user_id" uuid PRIMARY KEY NOT NULL REFERENCES "auth"."users"("id") ON DELETE cascade
+	"user_id" uuid PRIMARY KEY NOT NULL
 );
 --> statement-breakpoint
 ALTER TABLE "invite_admins" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
@@ -8,7 +8,7 @@ CREATE TABLE "user_invitations" (
 	"email" text NOT NULL,
 	"role" text DEFAULT 'member' NOT NULL,
 	"token_hash" text NOT NULL,
-	"created_by" uuid NOT NULL REFERENCES "auth"."users"("id") ON DELETE cascade,
+	"created_by" uuid NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"expires_at" timestamp with time zone NOT NULL,
 	"accepted_at" timestamp with time zone,
@@ -16,9 +16,11 @@ CREATE TABLE "user_invitations" (
 	CONSTRAINT "user_invitations_role_check" CHECK ("user_invitations"."role" in ('member', 'admin'))
 );
 --> statement-breakpoint
-CREATE UNIQUE INDEX "user_invitations_token_hash_key" ON "user_invitations" USING btree ("token_hash");--> statement-breakpoint
-CREATE UNIQUE INDEX "user_invitations_active_email_key" ON "user_invitations" USING btree (lower("email")) WHERE "accepted_at" is null and "revoked_at" is null;--> statement-breakpoint
 ALTER TABLE "user_invitations" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "invite_admins" ADD CONSTRAINT "invite_admins_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "auth"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "user_invitations" ADD CONSTRAINT "user_invitations_created_by_users_id_fk" FOREIGN KEY ("created_by") REFERENCES "auth"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+CREATE UNIQUE INDEX "user_invitations_token_hash_key" ON "user_invitations" USING btree ("token_hash");--> statement-breakpoint
+CREATE UNIQUE INDEX "user_invitations_active_email_key" ON "user_invitations" USING btree (lower("email")) WHERE accepted_at is null and revoked_at is null;--> statement-breakpoint
 REVOKE ALL ON public.invite_admins, public.user_invitations FROM PUBLIC, anon, authenticated;--> statement-breakpoint
 GRANT ALL ON public.invite_admins, public.user_invitations TO service_role;--> statement-breakpoint
 CREATE FUNCTION public.create_user_invitation(p_email text, p_role text, p_token_hash text, p_expires_at timestamptz, p_created_by uuid)

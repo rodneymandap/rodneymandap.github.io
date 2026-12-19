@@ -36,7 +36,7 @@ export const userInvitations = pgTable("user_invitations", {
   check("user_invitations_role_check", sql`${t.role} in ('member', 'admin')`),
   uniqueIndex("user_invitations_token_hash_key").on(t.tokenHash),
   uniqueIndex("user_invitations_active_email_key").on(sql`lower(${t.email})`)
-    .where(sql`${t.acceptedAt} is null and ${t.revokedAt} is null`),
+    .where(sql`accepted_at is null and revoked_at is null`),
 ]).enableRLS();
 
 export const budgetAccounts = pgTable("budget_accounts", {
