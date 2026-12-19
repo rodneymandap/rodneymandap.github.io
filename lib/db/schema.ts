@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
-  AnyPgColumn, bigint, check, date, foreignKey, integer, jsonb, pgPolicy, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid,
+  AnyPgColumn, bigint, check, date, foreignKey, integer, jsonb, numeric, pgPolicy, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid,
 } from "drizzle-orm/pg-core";
 import { authenticatedRole, authUsers } from "drizzle-orm/supabase";
 
@@ -44,10 +44,26 @@ export const budgetAccounts = pgTable("budget_accounts", {
   userId: userId(),
   name: text("name").notNull(),
   type: text("type").notNull().default("other"),
+  currencyCode: text("currency_code").notNull().default("PHP"),
+  exchangeRate: numeric("exchange_rate", { precision: 20, scale: 10 }).notNull().default("1"),
 }, t => [
   unique("budget_accounts_user_id_id_key").on(t.userId, t.id),
   check("budget_accounts_name_check", sql`length(trim(${t.name})) between 1 and 100`),
   check("budget_accounts_type_check", sql`${t.type} in ('cash', 'checking', 'savings', 'e_wallet', 'credit_card', 'loan', 'other')`),
+  check("budget_accounts_currency_check", sql`${t.currencyCode} in ('PHP', 'USD', 'EUR', 'GBP', 'JPY', 'CAD', 'AUD', 'SGD', 'CNY', 'INR', 'CHF', 'NZD', 'HKD', 'KRW', 'THB', 'IDR', 'MYR', 'VND', 'TWD', 'AED', 'SAR', 'BHD', 'KWD', 'BRL', 'MXN', 'ZAR', 'SEK', 'NOK', 'DKK', 'PLN', 'CZK', 'HUF', 'TRY', 'ILS')`),
+  check("budget_accounts_exchange_rate_check", sql`${t.exchangeRate} > 0 and ${t.exchangeRate} <= 10000000000`),
+  ownerPolicy(t.userId),
+]).enableRLS();
+
+export const budgetPreferences = pgTable("budget_preferences", {
+  userId: uuid("user_id").notNull().default(sql`auth.uid()`).primaryKey().references(() => authUsers.id, { onDelete: "cascade" }),
+  defaultCurrency: text("default_currency").notNull().default("PHP"),
+  locale: text("locale").notNull().default("en-PH"),
+  firstDayOfWeek: integer("first_day_of_week").notNull().default(1),
+}, t => [
+  check("budget_preferences_currency_check", sql`${t.defaultCurrency} in ('PHP', 'USD', 'EUR', 'GBP', 'JPY', 'CAD', 'AUD', 'SGD', 'CNY', 'INR', 'CHF', 'NZD', 'HKD', 'KRW', 'THB', 'IDR', 'MYR', 'VND', 'TWD', 'AED', 'SAR', 'BHD', 'KWD', 'BRL', 'MXN', 'ZAR', 'SEK', 'NOK', 'DKK', 'PLN', 'CZK', 'HUF', 'TRY', 'ILS')`),
+  check("budget_preferences_locale_check", sql`${t.locale} in ('en-PH', 'en-US', 'en-GB', 'de-DE', 'fr-FR', 'ja-JP')`),
+  check("budget_preferences_first_day_check", sql`${t.firstDayOfWeek} in (0, 1)`),
   ownerPolicy(t.userId),
 ]).enableRLS();
 

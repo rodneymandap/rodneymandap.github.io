@@ -39,7 +39,10 @@ const mockClient = {
       return { data: null, error: { message } };
     }
     const id = `row${++sequence}`;
-    rows.budget_accounts.push({ id, user_id: session!.user.id, name: args.account_name, type: args.account_type || "other" });
+    rows.budget_accounts.push({
+      id, user_id: session!.user.id, name: args.account_name, type: args.account_type || "other",
+      currency_code: args.account_currency || "PHP", exchange_rate: Number(args.account_exchange_rate || 1),
+    });
     const balance = Number(args.opening_balance);
     const liability = args.account_type === "loan" || args.account_type === "credit_card";
     if (balance !== 0) rows.budget_transactions.push({
@@ -52,7 +55,7 @@ const mockClient = {
     return { data: id, error: null };
   }),
   from: jest.fn((table: string) => {
-    const tableRows = () => table === "budget_accounts" ? rows[table].map(row => ({ type: "other", ...row })) : rows[table];
+    const tableRows = () => table === "budget_accounts" ? rows[table].map(row => ({ type: "other", currency_code: "PHP", exchange_rate: 1, ...row })) : rows[table];
     const select = {
       order: () => select,
       range: async () => ({ data: tableRows(), count: rows[table].length, error: null }),
@@ -71,6 +74,9 @@ const mockClient = {
         }
         if (upsert && table === "budget_loan_schedules") {
           rows[table] = rows[table].filter(r => r.account_id !== row.account_id);
+        }
+        if (upsert && table === "budget_preferences") {
+          rows[table] = rows[table].filter(r => r.user_id !== row.user_id);
         }
         if (table === "budget_savings_goals") {
           rows[table].push({ id: `row${++sequence}`, archived_at: null, created_at: "2026-01-01T00:00:00Z", ...row });
@@ -143,7 +149,7 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
-  rows = { budget_accounts: [], budget_categories: [], budget_category_groups: [], budget_transactions: [], budget_assignments: [], budget_loan_schedules: [], budget_savings_goals: [] };
+  rows = { budget_accounts: [], budget_categories: [], budget_category_groups: [], budget_transactions: [], budget_assignments: [], budget_loan_schedules: [], budget_savings_goals: [], budget_preferences: [] };
   allowed = true;
   session = { user: { id: "owner" } };
   nextError = null;
@@ -1174,4 +1180,58 @@ test("warns before deleting an account linked to a savings goal", async () => {
   expect(confirm).toHaveBeenCalledWith(expect.stringContaining("delete 1 linked savings goal"));
   expect(rows.budget_savings_goals).toHaveLength(1);
   confirm.mockRestore();
+});
+
+test("saves locale and week preferences without reinterpreting existing amounts", async () => {
+  rows.budget_accounts = [{ id: "bank", name: "Bank", type: "checking" }];
+  rows.budget_transactions = [{ id: "income", account_id: "bank", kind: "income", amount: 123456, description: "Pay", date: "2026-01-01" }];
+  render(<BudgetPage />);
+  await screen.findByRole("heading", { name: "Dashboard" });
+  fireEvent.click(screen.getByRole("button", { name: "settings" }));
+  expect(screen.getByLabelText("Default currency")).toBeDisabled();
+  fireEvent.change(screen.getByLabelText("Number and date format"), { target: { value: "en-US" } });
+  fireEvent.change(screen.getByLabelText("First day of week"), { target: { value: "0" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+  await screen.findByText("Settings saved.");
+  expect(rows.budget_preferences[0]).toMatchObject({
+    default_currency: "PHP", locale: "en-US", first_day_of_week: 0,
+  });
+});
+
+test("allows choosing a default currency before currency-denominated data exists", async () => {
+  render(<BudgetPage />);
+  await screen.findByRole("heading", { name: "Dashboard" });
+  fireEvent.click(screen.getByRole("button", { name: "settings" }));
+  fireEvent.change(screen.getByLabelText("Default currency"), { target: { value: "USD" } });
+  await screen.findByText("Default currency saved.");
+  expect(rows.budget_preferences[0]).toMatchObject({ default_currency: "USD" });
+});
+
+test("prevents changing an account currency after transactions exist", async () => {
+  rows.budget_accounts = [{ id: "bank", name: "Bank", type: "checking" }];
+  rows.budget_transactions = [{ id: "income", account_id: "bank", kind: "income", amount: 123456, description: "Pay", date: "2026-01-01" }];
+  render(<BudgetPage />);
+  await screen.findByRole("heading", { name: "Dashboard" });
+  fireEvent.click(screen.getByRole("button", { name: "accounts" }));
+  fireEvent.click(screen.getByRole("button", { name: "View Bank" }));
+  fireEvent.click(screen.getByRole("button", { name: "Currency and rate" }));
+  const currencyForm = screen.getByText("Currency cannot be changed after transactions exist. The exchange rate can still be updated.").closest("form");
+  expect(within(currencyForm!).getByLabelText("Account currency")).toBeDisabled();
+});
+
+test("creates a foreign-currency account without changing its stored opening amount", async () => {
+  render(<BudgetPage />);
+  await screen.findByRole("heading", { name: "Dashboard" });
+  fireEvent.click(screen.getByRole("button", { name: "Add your first account" }));
+  fireEvent.change(screen.getByLabelText("Account name"), { target: { value: "Dollar account" } });
+  fireEvent.change(screen.getByLabelText("Account currency"), { target: { value: "USD" } });
+  fireEvent.change(screen.getByLabelText("Exchange rate (1 USD = PHP)"), { target: { value: "55.5" } });
+  fireEvent.change(screen.getByLabelText("Initial balance (USD)"), { target: { value: "10.25" } });
+  fireEvent.click(within(screen.getByRole("dialog", { name: "Add an account" })).getByRole("button", { name: "Add account" }));
+  await screen.findByText("Dollar account");
+  expect(mockClient.rpc).toHaveBeenCalledWith("create_budget_account", expect.objectContaining({
+    account_currency: "USD", account_exchange_rate: 55.5, opening_balance: 1025,
+  }));
+  expect(rows.budget_accounts[0]).toMatchObject({ currency_code: "USD", exchange_rate: 55.5 });
+  expect(rows.budget_transactions[0]).toMatchObject({ amount: 1025, kind: "income" });
 });

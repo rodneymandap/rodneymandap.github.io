@@ -4,15 +4,15 @@ type MonthPickerProps = {
   label: string;
   value: string;
   onChange: (month: string) => void;
+  locale?: string;
   disabled?: boolean;
   align?: "start" | "end";
 };
 
-const months = Array.from({ length: 12 }, (_, index) =>
-  new Intl.DateTimeFormat("en-PH", { month: "long", timeZone: "UTC" }).format(new Date(Date.UTC(2020, index, 1))),
-);
-
-export default function MonthPicker({ label, value, onChange, disabled = false, align = "start" }: MonthPickerProps) {
+export default function MonthPicker({ label, value, onChange, disabled = false, align = "start", locale = "en-PH" }: MonthPickerProps) {
+  const months = Array.from({ length: 12 }, (_, index) =>
+    new Intl.DateTimeFormat(locale, { month: "long", timeZone: "UTC" }).format(new Date(Date.UTC(2020, index, 1))),
+  );
   const id = useId();
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);

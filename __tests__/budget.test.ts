@@ -51,6 +51,24 @@ test("summarizes monthly cashflow without counting transfers and keeps total bal
   expect(dashboardSummary([], [], "2026-03")).toMatchObject({ balance: 0, income: 0, expenses: 0, cashflow: 0 });
 });
 
+test("converts account balances and budget activity into the default currency", () => {
+  const accounts = [
+    { id: "usd", name: "Dollar account", type: "checking" as const, currency_code: "USD", exchange_rate: 55.5 },
+    { id: "php", name: "Peso account", type: "cash" as const, currency_code: "PHP", exchange_rate: 1 },
+  ];
+  const ledger: Transaction[] = [
+    { ...transactions[0], id: "usd-income", account_id: "usd", amount: 10000 },
+    { ...transactions[2], id: "transfer", account_id: "usd", destination_account_id: "php", amount: 5000 },
+    { ...transactions[3], id: "usd-expense", account_id: "usd", date: "2026-01-03", amount: 5000 },
+    { ...transactions[3], id: "php-expense", account_id: "php", date: "2026-01-04", amount: 10000 },
+  ];
+  expect(accountBalance("php", ledger, accounts)).toBe(267500);
+  expect(dashboardSummary(accounts, ledger, "2026-01", "PHP")).toMatchObject({
+    balance: 267500, assets: 267500, income: 555000, expenses: 287500, cashflow: 267500,
+  });
+  expect(categoryAvailable("food", "2026-01", assignments, ledger, accounts, "PHP")).toBe(-267500);
+});
+
 test("groups six cashflow months across years, fills gaps, and excludes transfers and out-of-range transactions", () => {
   const series = monthlyCashflow([
     ...transactions,
