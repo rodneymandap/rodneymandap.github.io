@@ -1006,6 +1006,45 @@ test("signs in and shows database errors", async () => {
   await screen.findByLabelText("Password");
 });
 
+test("shows loading skeletons until budget access is resolved", async () => {
+  let resolveAccess!: (value: { data: boolean; error: null }) => void;
+  mockClient.rpc.mockImplementationOnce(() => new Promise(resolve => { resolveAccess = resolve; }));
+  render(<BudgetPage />);
+  await waitFor(() => expect(resolveAccess).toBeDefined());
+  expect(screen.getByRole("status", { name: "Loading budget" })).toBeInTheDocument();
+  expect(screen.queryByText(/Your budget is unavailable/)).not.toBeInTheDocument();
+  resolveAccess({ data: true, error: null });
+  await screen.findByRole("heading", { name: "Dashboard" });
+  expect(screen.queryByRole("status", { name: "Loading budget" })).not.toBeInTheDocument();
+});
+
+test("shows accessible monthly trends, category insights and month-end net worth", async () => {
+  rows.budget_accounts = [{ id: "bank", name: "Bank" }];
+  rows.budget_categories = [{ id: "food", name: "Dining out" }, { id: "new", name: "New category" }];
+  rows.budget_transactions = [
+    { id: "1", account_id: "bank", destination_account_id: null, category_id: null, date: "2025-12-01", kind: "income", amount: 10000, description: "Pay" },
+    { id: "2", account_id: "bank", destination_account_id: null, category_id: "food", date: "2025-12-02", kind: "expense", amount: 1000, description: "Food" },
+    { id: "3", account_id: "bank", destination_account_id: null, category_id: null, date: "2026-01-01", kind: "income", amount: 12000, description: "Pay" },
+    { id: "4", account_id: "bank", destination_account_id: null, category_id: "food", date: "2026-01-02", kind: "expense", amount: 1320, description: "Food" },
+    { id: "5", account_id: "bank", destination_account_id: null, category_id: "new", date: "2026-01-03", kind: "expense", amount: 100, description: "New" },
+    { id: "6", account_id: "bank", destination_account_id: null, category_id: null, date: "2026-02-01", kind: "income", amount: 50000, description: "Future" },
+  ];
+  render(<BudgetPage />);
+  await screen.findByRole("heading", { name: "Dashboard" });
+  chooseMonth("Dashboard month", "2026-01");
+  expect(within(screen.getByText("Monthly income", { selector: "dt" }).parentElement!).getByText("▲ Increased 20.0% vs previous month")).toBeInTheDocument();
+  expect(within(screen.getByText("Monthly expense", { selector: "dt" }).parentElement!).getByText("▲ Increased 42.0% vs previous month")).toHaveClass("text-red-800");
+  expect(within(screen.getByText("Savings rate", { selector: "dt" }).parentElement!).getByText(/▼ Decreased/)).toBeInTheDocument();
+  expect(screen.getByText("Dining out is 32% higher than last month.")).toBeInTheDocument();
+  expect(screen.queryByText(/New category is/)).not.toBeInTheDocument();
+  const history = within(screen.getByRole("figure", { name: "Net worth by month" }));
+  expect(history.getByText("₱195.80")).toBeInTheDocument();
+  expect(within(screen.getByText("Net worth", { selector: "dt" }).parentElement!).getByText("₱195.80")).toBeInTheDocument();
+  chooseMonth("Dashboard month", "2025-12");
+  expect(screen.queryByRole("heading", { name: "Insights" })).not.toBeInTheDocument();
+  expect(within(screen.getByText("Monthly income", { selector: "dt" }).parentElement!).getByText("Not enough data to compare")).toBeInTheDocument();
+});
+
 test("shows monthly cashflow and routes dashboard transaction shortcuts to account selection", async () => {
   rows.budget_accounts = [{ id: "bank", name: "Bank" }, { id: "reserve", name: "Reserve" }];
   rows.budget_categories = [{ id: "food", name: "Groceries" }, { id: "travel", name: "Travel" }];
@@ -1020,7 +1059,7 @@ test("shows monthly cashflow and routes dashboard transaction shortcuts to accou
   render(<BudgetPage />);
   await screen.findByRole("heading", { name: "Dashboard" });
   chooseMonth("Dashboard month", "2026-02");
-  expect(screen.getByText("₱15.00")).toBeInTheDocument();
+  expect(screen.getByText("₱15.00", { selector: "dd" })).toBeInTheDocument();
   expect(screen.getByText("-₱60.00", { selector: "dd" })).toBeInTheDocument();
   expect(screen.getByText("₱40.00")).toBeInTheDocument();
   expect(within(screen.getByText("Travel", { selector: "li span" }).closest("li")!).getByText("₱20.00")).toBeInTheDocument();
@@ -1028,8 +1067,7 @@ test("shows monthly cashflow and routes dashboard transaction shortcuts to accou
   expect(screen.getByText("Transfer")).toBeInTheDocument();
   chooseMonth("Dashboard month", "2026-01");
   expect(within(screen.getByRole("figure", { name: "Cashflow by month" })).getByText("₱100.00")).toBeInTheDocument();
-  expect(screen.getByText("₱75.00", { selector: "dd" })).toBeInTheDocument();
-  expect(screen.getByText("₱15.00")).toBeInTheDocument();
+  expect(screen.getAllByText("₱75.00", { selector: "dd" })).toHaveLength(2);
   fireEvent.click(screen.getByRole("button", { name: "Add transaction" }));
   expect(screen.getByText(/Select an account to see/)).toBeInTheDocument();
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();

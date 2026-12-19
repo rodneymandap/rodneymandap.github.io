@@ -2,10 +2,10 @@ import Head from "next/head";
 import MonthPicker from "../components/month-picker";
 import { createClient, Session, SupabaseClient } from "@supabase/supabase-js";
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Bar, BarChart, CartesianGrid, Cell, Line, LineChart, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import {
   Account, AccountType, ACCOUNT_TYPES, Assignment, BUDGET_COLORS, BUDGET_ICONS, BudgetColor, BudgetIcon, Category, CategoryGroup, DEFAULT_CATEGORIES, SavingsGoal, STARTER_CATEGORY_TEMPLATE, TargetPeriod, Transaction,
-  accountBalance, categoryAvailable, dashboardSummary, isLiability, monthlyCashflow, parseAmount, parseBalance, readyToAssign, savingsGoalMetrics,
+  accountBalance, categoryAvailable, dashboardSummary, isLiability, monthlyCashflow, monthlyNetWorth, parseAmount, parseBalance, readyToAssign, savingsGoalMetrics, spendingInsights,
 } from "../lib/budget";
 import LoanScheduleEditor from "../components/loan-schedule-editor";
 import TransactionList from "../components/transaction-list";
@@ -101,6 +101,41 @@ const monthLabel = (month: string, includeYear = true) => new Intl.DateTimeForma
   month: "short", year: includeYear ? "numeric" : undefined, timeZone: "UTC",
 }).format(new Date(`${month}-01T00:00:00Z`));
 
+function Trend({ change, text, inverse = false }: { change: number | null; text: string; inverse?: boolean }) {
+  if (change === null) return <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">Not enough data to compare</p>;
+  const positive = inverse ? change < 0 : change > 0;
+  return <p className={`mt-1 text-xs font-medium ${change === 0 ? "text-slate-600 dark:text-slate-300" : positive ? "text-emerald-800 dark:text-emerald-300" : "text-red-800 dark:text-red-300"}`}>
+    {change > 0 ? "▲ Increased" : change < 0 ? "▼ Decreased" : "— No change"} {text} vs previous month
+  </p>;
+}
+
+function DashboardSkeleton() {
+  return <div role="status" aria-label="Loading budget" className="mt-8 space-y-4">
+    <span className="sr-only">Loading budget…</span>
+    <div aria-hidden="true" className="grid grid-cols-2 gap-4 xl:grid-cols-4">
+      {[0, 1, 2, 3].map(index => <div key={index} className={`${panel} animate-pulse p-5 motion-reduce:animate-none`}><div className="h-4 w-24 rounded bg-slate-200 dark:bg-slate-700" /><div className="mt-4 h-7 w-32 max-w-full rounded bg-slate-200 dark:bg-slate-700" /></div>)}
+    </div>
+    <div aria-hidden="true" className={`${panel} h-64 animate-pulse bg-slate-200 motion-reduce:animate-none dark:bg-slate-700`} />
+  </div>;
+}
+
+function NetWorthChart({ months }: { months: ReturnType<typeof monthlyNetWorth> }) {
+  return <figure aria-label="Net worth by month" className="mt-4">
+    {months.length === 0 ? <p className="text-sm text-slate-600 dark:text-slate-300">No balance history for these months.</p> : <>
+      <ResponsiveContainer width="100%" height={240} minWidth={0}>
+        <LineChart data={months} margin={{ top: 8, right: 12, bottom: 0, left: 0 }} accessibilityLayer>
+          <CartesianGrid vertical={false} stroke="currentColor" strokeDasharray="3 4" className="text-slate-200 dark:text-slate-700" />
+          <XAxis dataKey="month" axisLine={false} tickLine={false} tick={{ fill: "currentColor", fontSize: 11 }} tickFormatter={value => monthLabel(value, false)} interval={0} />
+          <YAxis width={48} axisLine={false} tickLine={false} tick={{ fill: "currentColor", fontSize: 11 }} tickFormatter={value => new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP", notation: "compact", maximumFractionDigits: 1 }).format(value / 100)} />
+          <Tooltip content={({ active, payload }) => active && payload?.length ? <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 shadow-md dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100">{monthLabel(payload[0].payload.month)}: {money(Number(payload[0].value))}</div> : null} />
+          <Line type="linear" dataKey="balance" name="Net worth" stroke="currentColor" strokeWidth={2} className="text-blue-700 dark:text-blue-400" isAnimationActive={false} />
+        </LineChart>
+      </ResponsiveContainer>
+      <div className="sr-only"><table><caption>Month-end net worth</caption><thead><tr><th>Month</th><th>Net worth</th></tr></thead><tbody>{months.map(month => <tr key={month.month}><th scope="row">{monthLabel(month.month)}</th><td>{money(month.balance)}</td></tr>)}</tbody></table></div>
+    </>}
+  </figure>;
+}
+
 function CashflowChart({ months, onAddTransaction, animate }: { months: ReturnType<typeof monthlyCashflow>; onAddTransaction: () => void; animate: boolean }) {
   const hasActivity = months.some(month => month.income > 0 || month.expenses > 0);
   return <figure aria-label="Cashflow by month" className="mt-4">
@@ -188,6 +223,7 @@ export default function BudgetPage() {
   const [session, setSession] = useState<Session | null>(null);
   const [checking, setChecking] = useState(true);
   const [authorized, setAuthorized] = useState(false);
+  const [loadingBudget, setLoadingBudget] = useState(true);
   const [error, setError] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -401,7 +437,10 @@ export default function BudgetPage() {
     accountDialogWasOpen.current = false;
     setTransactionOpen(false); setAmount(""); setDescription(""); setPayee(""); setDate(today()); setKind("expense"); setDestination(""); setBudgetEffect("none"); setCategory("");
     transactionDialogWasOpen.current = false;
-    if (session) void load();
+    if (session) {
+      setLoadingBudget(true);
+      void load().finally(() => setLoadingBudget(false));
+    }
   }, [session, load]);
 
   useEffect(() => {
@@ -795,6 +834,19 @@ export default function BudgetPage() {
   ];
   const dashboard = dashboardSummary(accounts, transactions, dashboardMonth);
   const cashflowMonths = monthlyCashflow(transactions, dashboardMonth);
+  const previousMonth = cashflowMonths[4].month;
+  const previousDashboard = dashboardSummary(accounts, transactions, previousMonth);
+  const netWorthMonths = monthlyNetWorth(accounts, transactions, dashboardMonth);
+  const monthEndTransactions = transactions.filter(transaction => transaction.date.slice(0, 7) <= dashboardMonth);
+  const monthEndSummary = dashboardSummary(accounts, monthEndTransactions, dashboardMonth);
+  const previousNetWorth = netWorthMonths.length > 1 ? netWorthMonths[netWorthMonths.length - 2].balance : null;
+  const netWorthChange = previousNetWorth === null ? null : monthEndSummary.balance - previousNetWorth;
+  const incomeChange = previousDashboard.income > 0 && dashboard.income > 0 ? (dashboard.income - previousDashboard.income) / previousDashboard.income * 100 : null;
+  const expenseChange = previousDashboard.expenses > 0 && dashboard.expenses > 0 ? (dashboard.expenses - previousDashboard.expenses) / previousDashboard.expenses * 100 : null;
+  const savingsRate = dashboard.income > 0 ? dashboard.cashflow / dashboard.income * 100 : null;
+  const previousSavingsRate = previousDashboard.income > 0 ? previousDashboard.cashflow / previousDashboard.income * 100 : null;
+  const savingsChange = savingsRate !== null && previousSavingsRate !== null ? savingsRate - previousSavingsRate : null;
+  const insights = spendingInsights(categories, dashboard.expensesByCategory, previousDashboard.expensesByCategory);
   const breakdown = categories
     .map(c => ({ ...c, icon: c.icon ?? "tag", color: colorValue(c.color), amount: dashboard.expensesByCategory.get(c.id) ?? 0 }))
     .filter(c => c.amount > 0)
@@ -828,13 +880,13 @@ export default function BudgetPage() {
       {themeError && <p role="status" className="mt-5 text-sm text-slate-700 dark:text-slate-300">{themeError}</p>}
       {error && !createCategoryForm && !createAccountOpen && !transactionOpen && !goalFormOpen && <p role="alert" className="mt-5 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-900 dark:border-red-800 dark:bg-red-900/30 dark:text-red-200">{error}</p>}
       {!client ? <p className="mt-8">Supabase is not configured. Set the project URL and public key before using the tracker.</p>
-        : checking ? <p className="mt-8">Loading…</p>
+        : checking ? <DashboardSkeleton />
         : !session ? <form onSubmit={signIn} className={`${panel} mx-auto my-12 grid max-w-md gap-5 p-6 sm:my-20 sm:p-8`}>
           <div><h2 className="text-2xl font-semibold tracking-tight">Sign in</h2><p className="mt-2 text-sm text-slate-600 dark:text-slate-400">Your budget, all in one place.</p></div>
           {field("Email", <input className={input} type="email" required autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} />)}
           {field("Password", <input className={input} type="password" required autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} />)}
           <button className={button} disabled={busy}>Sign in</button>
-        </form> : !authorized ? <p className="mt-8">Your budget is unavailable. Check your account access or sign out.</p> : <div className="mt-5 grid items-start gap-5 md:grid-cols-[12rem_minmax(0,1fr)] lg:gap-6">
+        </form> : !authorized && loadingBudget ? <DashboardSkeleton /> : !authorized ? <p className="mt-8">Your budget is unavailable. Check your account access or sign out.</p> : <div className="mt-5 grid items-start gap-5 md:grid-cols-[12rem_minmax(0,1fr)] lg:gap-6">
           <aside className={`${panel} min-w-0 p-2 md:sticky md:top-6 md:p-3`}>
           <nav aria-label="Budget tracker sections" className="grid grid-cols-2 gap-1 sm:grid-cols-4 md:grid-cols-1 md:gap-2">
             {(["dashboard", "goals", "budget", "accounts", "transactions"] as const).map(section => <button
@@ -882,15 +934,24 @@ export default function BudgetPage() {
             <dl className={`${panel} grid grid-cols-2 xl:grid-cols-4`}>
               <div className="p-4 sm:p-5">
                 <dt className="text-sm font-medium text-slate-600 dark:text-slate-400">Net worth</dt>
-                <dd className="mt-2 break-words text-lg font-semibold tracking-tight tabular-nums sm:text-2xl">{money(dashboard.balance)}</dd>
-                <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">Assets {money(dashboard.assets)} · Debts {money(dashboard.liabilities)}</p>
+                <dd className="mt-2 break-words text-lg font-semibold tracking-tight tabular-nums sm:text-2xl">{money(monthEndSummary.balance)}</dd>
+                <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">Month end · Assets {money(monthEndSummary.assets)} · Debts {money(monthEndSummary.liabilities)}</p>
+                <Trend change={netWorthChange} text={money(Math.abs(netWorthChange ?? 0))} />
               </div>
-              {([["Monthly income", dashboard.income], ["Monthly expense", dashboard.expenses], ["Cashflow", dashboard.cashflow]] as const).map(([label, value]) => <div key={label} className="p-4 sm:p-5">
+              {([["Monthly income", dashboard.income, incomeChange], ["Monthly expense", dashboard.expenses, expenseChange]] as const).map(([label, value, change]) => <div key={label} className="p-4 sm:p-5">
                 <dt className="text-sm font-medium text-slate-600 dark:text-slate-400">{label}</dt>
-                <dd className={`mt-2 break-words text-lg font-semibold tracking-tight tabular-nums sm:text-2xl ${label === "Cashflow" && value < 0 ? "text-red-800 dark:text-red-300" : label === "Monthly income" ? "text-emerald-700 dark:text-emerald-400" : ""}`}>{money(value)}</dd>
-                <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">{label === "Cashflow" ? "Income minus expenses" : "Selected month"}</p>
+                <dd className="mt-2 break-words text-lg font-semibold tracking-tight tabular-nums sm:text-2xl">{money(value)}</dd>
+                <Trend change={change} text={`${Math.abs(change ?? 0).toFixed(1)}%`} inverse={label === "Monthly expense"} />
               </div>)}
+              <div className="p-4 sm:p-5"><dt className="text-sm font-medium text-slate-600 dark:text-slate-400">Savings rate</dt>
+                <dd className="mt-2 break-words text-lg font-semibold tracking-tight tabular-nums sm:text-2xl">{savingsRate === null ? "Unavailable" : `${savingsRate.toFixed(1)}%`}</dd>
+                <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">Income minus expenses, divided by income</p>
+                <Trend change={savingsChange} text={`${Math.abs(savingsChange ?? 0).toFixed(1)} percentage points`} />
+              </div>
             </dl>
+            <dl className={`${panel} p-4 sm:p-5`}><dt className="text-sm font-medium text-slate-600 dark:text-slate-400">Cashflow</dt><dd className="mt-2 text-lg font-semibold tabular-nums">{money(dashboard.cashflow)}</dd><p className="mt-1 text-xs text-slate-600 dark:text-slate-400">Income minus expenses</p></dl>
+            {insights.length > 0 && <section className={`${panel} p-5`} aria-labelledby="insights-title"><h3 id="insights-title" className="text-lg font-semibold">Insights</h3><ul className="mt-3 space-y-2 text-sm text-slate-700 dark:text-slate-300">{insights.map(insight => <li key={insight}>{insight}</li>)}</ul></section>}
+            <section className={`${panel} min-w-0 p-5`}><h3 className="text-lg font-semibold tracking-tight">Net worth over time</h3><p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Month-end balances for the six months ending in the selected month.</p><NetWorthChart months={netWorthMonths} /></section>
             <div className={`${panel} min-w-0 p-5`}>
               <div className="flex flex-wrap items-center justify-between gap-3"><h3 className="text-lg font-semibold tracking-tight">Savings goals</h3><button type="button" className={secondaryButton} onClick={() => { setGoalNotice(""); navigate("goals"); }}>View all goals</button></div>
               {topGoals.length === 0 ? <p className="mt-3 text-sm text-slate-600 dark:text-slate-300">No active goals yet. <button type="button" className="font-semibold text-blue-800 underline dark:text-blue-300" onClick={() => { navigate("goals"); openGoalForm(); }}>Create a savings goal</button>.</p>

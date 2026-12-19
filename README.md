@@ -32,8 +32,8 @@ without converting them to monthly amounts.
 Use the month picker on the Dashboard or Budget to choose a month and year or
 return to the current month. The Budget arrows also step one month at a time.
 
-The Dashboard opens by default and shows net worth, assets and debts, income,
-expenses, net cashflow, and spending by category for a selectable month, plus
+The Dashboard opens by default and shows month-end net worth, assets and debts,
+income, expenses, savings rate, net cashflow, and spending by category for a selectable month, plus
 the five most recent transactions and shortcuts to Accounts. The Recharts cashflow
 chart uses grouped vertical bars to compare income and expenses over the six months
 ending in the selected month, including months without activity. Its tooltips show
@@ -41,8 +41,12 @@ exact PHP income, expenses, and net cashflow; the same values are available in a
 screen-reader table. A donut chart shows the selected month's spending by category,
 with exact PHP amounts and percentages in its legend. Transfers are
 excluded from cashflow. Existing opening balances and reconciliation adjustments
-remain included according to their original transaction type. Net worth and recent
-transactions are independent of the selected month.
+remain included according to their original transaction type. A line chart shows
+month-end net worth over the same six-month window, starting with the first recorded
+balance activity. KPI trends compare with the previous month; savings-rate changes
+are in percentage points, and net-worth changes are in pesos. Category insights
+appear only when both months have spending in that category. Recent transactions
+are independent of the selected month.
 
 Use the theme switch in the tracker header to choose light or dark mode. The
 preference is saved in the current browser and does not change the portfolio.
