@@ -178,6 +178,121 @@ export function monthlyNetWorth(accounts: Account[], transactions: Transaction[]
     }));
 }
 
+export type BudgetReportData = {
+  months: string[];
+  categoryTrend: { month: string; [category: string]: string | number }[];
+  categoryTotals: { id: string; name: string; amount: number }[];
+  topPayees: { payee: string; amount: number }[];
+  cashflow: { month: string; income: number; expenses: number; cashflow: number }[];
+  netWorthByType: { month: string; [accountType: string]: string | number }[];
+  accountTypes: AccountType[];
+};
+
+function monthsBetween(startMonth: string, endMonth: string): string[] {
+  const months: string[] = [];
+  let [year, month] = startMonth.split("-").map(Number);
+  const [endYear, endMonthNumber] = endMonth.split("-").map(Number);
+  while (year < endYear || (year === endYear && month <= endMonthNumber)) {
+    months.push(`${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}`);
+    month += 1;
+    if (month > 12) {
+      year += 1;
+      month = 1;
+    }
+  }
+  return months;
+}
+
+function endOfMonth(month: string): string {
+  const [year, monthNumber] = month.split("-").map(Number);
+  const date = new Date(0);
+  date.setUTCHours(0, 0, 0, 0);
+  date.setUTCFullYear(year, monthNumber, 0);
+  return date.toISOString().slice(0, 10);
+}
+
+export function budgetReportData(
+  accounts: Account[],
+  categories: Category[],
+  transactions: Transaction[],
+  startDate: string,
+  endDate: string,
+  defaultCurrency = "PHP",
+): BudgetReportData {
+  const startMonth = startDate.slice(0, 7);
+  const endMonth = endDate.slice(0, 7);
+  const months = monthsBetween(startMonth, endMonth);
+  const reportTransactions = transactions.filter(transaction =>
+    transaction.date >= startDate && transaction.date <= endDate
+      && (transaction.kind === "income" || transaction.kind === "expense"),
+  );
+  const amountInDefaultCurrency = (transaction: Transaction) => {
+    const account = accounts.find(item => item.id === transaction.account_id);
+    return account ? defaultAmount(transaction.amount, account, defaultCurrency) : transaction.amount;
+  };
+  const categoryTrend = months.map(month => {
+    const row: { month: string; [category: string]: string | number } = { month };
+    for (const category of categories) row[`category_${category.id}`] = 0;
+    return row;
+  });
+  const categoryNames = new Map(categories.map(category => [category.id, category.name]));
+  const cashflow = months.map(month => ({ month, income: 0, expenses: 0, cashflow: 0 }));
+  const monthIndexes = new Map(months.map((month, index) => [month, index]));
+  const categoryTotals = new Map<string, number>();
+  const payeeTotals = new Map<string, number>();
+
+  for (const transaction of reportTransactions) {
+    const index = monthIndexes.get(transaction.date.slice(0, 7));
+    if (index === undefined) continue;
+    const amount = amountInDefaultCurrency(transaction);
+    if (transaction.kind === "income") cashflow[index].income += amount;
+    else {
+      cashflow[index].expenses += amount;
+      if (transaction.category_id) {
+        const key = `category_${transaction.category_id}`;
+        if (!(key in categoryTrend[index])) {
+          categoryNames.set(transaction.category_id, "Uncategorized");
+          for (const row of categoryTrend) row[key] = 0;
+        }
+        categoryTrend[index][key] = Number(categoryTrend[index][key]) + amount;
+        categoryTotals.set(transaction.category_id, (categoryTotals.get(transaction.category_id) ?? 0) + amount);
+      }
+      const payee = transaction.payee?.trim() || transaction.description.trim() || "Unspecified";
+      payeeTotals.set(payee, (payeeTotals.get(payee) ?? 0) + amount);
+    }
+  }
+  for (const month of cashflow) month.cashflow = month.income - month.expenses;
+
+  const accountTypes = [...new Set(accounts.map(account => account.type))];
+  const netWorthByType = months.map(month => {
+    const monthEndDate = endOfMonth(month);
+    const asOf = monthEndDate > endDate ? endDate : monthEndDate;
+    const transactionsAsOf = transactions.filter(transaction => transaction.date <= asOf);
+    const row: { month: string; [accountType: string]: string | number } = { month };
+    for (const type of accountTypes) row[type] = 0;
+    for (const account of accounts) {
+      const balance = defaultAmount(accountBalance(account.id, transactionsAsOf, accounts), account, defaultCurrency);
+      row[account.type] = Number(row[account.type]) + balance;
+    }
+    return row;
+  });
+
+  return {
+    months,
+    categoryTrend,
+    categoryTotals: [...categoryTotals].map(([id, amount]) => ({
+      id,
+      name: categoryNames.get(id) ?? "Uncategorized",
+      amount,
+    })).sort((a, b) => b.amount - a.amount || a.name.localeCompare(b.name)),
+    topPayees: [...payeeTotals].map(([payee, amount]) => ({ payee, amount }))
+      .sort((a, b) => b.amount - a.amount || a.payee.localeCompare(b.payee)),
+    cashflow,
+    netWorthByType,
+    accountTypes,
+  };
+}
+
 export function spendingInsights(categories: Category[], current: Map<string, number>, previous: Map<string, number>): string[] {
   return categories.flatMap(category => {
     const amount = current.get(category.id) ?? 0;

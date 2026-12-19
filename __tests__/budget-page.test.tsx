@@ -1112,6 +1112,36 @@ test("shows monthly cashflow and routes dashboard transaction shortcuts to accou
   expect(screen.queryByText("Tracked balance")).not.toBeInTheDocument();
 });
 
+test("shows selectable reports with accessible tables and transfer-free cashflow", async () => {
+  rows.budget_accounts = [
+    { id: "bank", name: "Bank", type: "checking" },
+    { id: "reserve", name: "Reserve", type: "savings" },
+  ];
+  rows.budget_categories = [{ id: "food", name: "Groceries" }];
+  rows.budget_transactions = [
+    { id: "1", account_id: "bank", date: "2026-01-01", kind: "income", amount: 10000, description: "Salary" },
+    { id: "2", account_id: "bank", date: "2026-01-02", kind: "expense", category_id: "food", amount: 2500, payee: "Market", description: "Groceries" },
+    { id: "3", account_id: "bank", destination_account_id: "reserve", date: "2026-01-03", kind: "transfer", amount: 1000, payee: "Transfer only", description: "Transfer" },
+  ];
+  render(<BudgetPage />);
+  await screen.findByRole("heading", { name: "Dashboard" });
+  fireEvent.click(screen.getByRole("button", { name: "reports" }));
+  expect(screen.getByRole("heading", { name: "Reports" })).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Date range"), { target: { value: "custom" } });
+  fireEvent.change(screen.getByLabelText("Start date"), { target: { value: "2026-01-01" } });
+  fireEvent.change(screen.getByLabelText("End date"), { target: { value: "2026-01-31" } });
+
+  const cashflow = screen.getByRole("table", { name: "Monthly income, expenses, and cashflow" });
+  expect(within(cashflow).getByRole("row", { name: /Jan 2026/ })).toHaveTextContent("₱100.00");
+  expect(within(cashflow).getByRole("row", { name: /Jan 2026/ })).toHaveTextContent("₱25.00");
+  expect(within(cashflow).getByRole("row", { name: /Jan 2026/ })).toHaveTextContent("₱75.00");
+  expect(screen.getByRole("table", { name: "Monthly spending by category" })).toHaveTextContent("Groceries");
+  expect(screen.getByRole("table", { name: "Top payees by expense" })).toHaveTextContent("Market");
+  expect(screen.getByRole("table", { name: "Month-end net worth by account type" })).toHaveTextContent("Checking account");
+  expect(screen.queryByText("Transfer only")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Print or save report as PDF" })).toBeInTheDocument();
+});
+
 test("explains dashboard empty states", async () => {
   render(<BudgetPage />);
   await screen.findByRole("heading", { name: "Dashboard" });
