@@ -149,7 +149,7 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
-  rows = { budget_accounts: [], budget_categories: [], budget_category_groups: [], budget_transactions: [], budget_assignments: [], budget_loan_schedules: [], budget_savings_goals: [], budget_preferences: [] };
+  rows = { budget_accounts: [], budget_categories: [], budget_category_groups: [], budget_transactions: [], budget_assignments: [], budget_loan_schedules: [], budget_savings_goals: [], budget_preferences: [], budget_recurring_series: [], budget_recurring_occurrences: [] };
   allowed = true;
   session = { user: { id: "owner" } };
   nextError = null;
