@@ -720,7 +720,7 @@ test("keeps a failed transaction draft but discards it on cancel or Escape", asy
   fireEvent.click(screen.getByRole("button", { name: "View Bank" }));
   const trigger = screen.getByRole("button", { name: "Add transaction" });
   fireEvent.click(trigger);
-  expect(screen.getByLabelText("Type")).toHaveFocus();
+  expect(screen.getByLabelText("Source account")).toHaveFocus();
   fireEvent.change(screen.getByLabelText("Type"), { target: { value: "income" } });
   fireEvent.change(screen.getByLabelText("Description (optional)"), { target: { value: "Draft" } });
   fireEvent.change(screen.getByLabelText("Received from"), { target: { value: "Client" } });
@@ -1139,7 +1139,7 @@ test("shows accessible monthly trends, category insights and month-end net worth
   expect(within(screen.getByText("Monthly income", { selector: "dt" }).parentElement!).getByText("Not enough data to compare")).toBeInTheDocument();
 });
 
-test("shows monthly cashflow and routes dashboard transaction shortcuts to account selection", async () => {
+test("shows monthly cashflow and opens transaction entry from the dashboard", async () => {
   rows.budget_accounts = [{ id: "bank", name: "Bank" }, { id: "reserve", name: "Reserve" }];
   rows.budget_categories = [{ id: "food", name: "Groceries" }, { id: "travel", name: "Travel" }];
   rows.budget_transactions = [
@@ -1162,15 +1162,83 @@ test("shows monthly cashflow and routes dashboard transaction shortcuts to accou
   chooseMonth("Dashboard month", "2026-01");
   expect(within(screen.getByRole("figure", { name: "Cashflow by month" })).getByText("₱100.00")).toBeInTheDocument();
   expect(screen.getAllByText("₱75.00", { selector: "dd" })).toHaveLength(2);
-  fireEvent.click(screen.getByRole("button", { name: "Add transaction" }));
-  expect(screen.getByText(/Select an account to see/)).toBeInTheDocument();
-  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "transactions" })).toBeInTheDocument();
+  const trigger = screen.getByRole("button", { name: "Add transaction" });
+  fireEvent.click(trigger);
+  expect(screen.getByLabelText("Source account")).toHaveValue("bank");
+  expect(screen.getByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+  expect(trigger).toHaveFocus();
+  fireEvent.click(screen.getByRole("button", { name: "accounts" }));
   fireEvent.click(screen.getByRole("button", { name: "View Bank" }));
   fireEvent.click(screen.getByRole("button", { name: "dashboard" }));
   fireEvent.click(screen.getByRole("button", { name: "View accounts" }));
   expect(screen.getByText(/Select an account to see/)).toBeInTheDocument();
   expect(screen.queryByText("Tracked balance")).not.toBeInTheDocument();
+});
+
+test("saves dashboard transactions to the chosen account and refreshes the view", async () => {
+  rows.budget_accounts = [{ id: "bank", name: "Bank" }, { id: "dollar", name: "Dollar", currency_code: "USD" }];
+  render(<BudgetPage />);
+  await screen.findByRole("heading", { name: "Dashboard" });
+  const trigger = screen.getByRole("button", { name: "Add transaction" });
+  fireEvent.click(trigger);
+  fireEvent.change(screen.getByLabelText("Source account"), { target: { value: "dollar" } });
+  fireEvent.change(screen.getByLabelText("Type"), { target: { value: "income" } });
+  fireEvent.change(screen.getByLabelText("Received from"), { target: { value: "Client" } });
+  fireEvent.change(screen.getByLabelText("Amount (USD)"), { target: { value: "12.34" } });
+  fireEvent.change(screen.getByLabelText("Description (optional)"), { target: { value: "Dashboard income" } });
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Add transaction" }));
+  await screen.findByText("Dashboard income");
+  expect(rows.budget_transactions[0]).toMatchObject({ account_id: "dollar", amount: 1234, kind: "income" });
+  await waitFor(() => expect(trigger).toHaveFocus());
+});
+
+test("preselects the account from details and resets transfer destination when the source changes", async () => {
+  rows.budget_accounts = [{ id: "bank", name: "Bank" }, { id: "loan", name: "Loan", type: "loan" }];
+  render(<BudgetPage />);
+  await screen.findByRole("heading", { name: "Dashboard" });
+  fireEvent.click(screen.getByRole("button", { name: "accounts" }));
+  fireEvent.click(screen.getByRole("button", { name: "View Loan" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add transaction" }));
+  expect(screen.getByLabelText("Source account")).toHaveValue("loan");
+  fireEvent.change(screen.getByLabelText("Type"), { target: { value: "transfer" } });
+  fireEvent.change(screen.getByLabelText("Destination account"), { target: { value: "bank" } });
+  fireEvent.change(screen.getByLabelText("Transfer purpose"), { target: { value: "loan_disbursement" } });
+  fireEvent.change(screen.getByLabelText("Source account"), { target: { value: "bank" } });
+  expect(screen.getByLabelText("Destination account")).toHaveValue("");
+  expect(screen.queryByLabelText("Transfer purpose")).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Destination account"), { target: { value: "loan" } });
+  expect(screen.getByLabelText("Transfer purpose")).toHaveValue("none");
+  fireEvent.change(screen.getByLabelText("Amount (PHP)"), { target: { value: "10" } });
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Add transaction" }));
+  await waitFor(() => expect(rows.budget_transactions).toHaveLength(1));
+  expect(rows.budget_transactions[0]).toMatchObject({ account_id: "bank", destination_account_id: "loan", budget_effect: "none" });
+});
+
+test("offers account creation before recording a transaction when no accounts exist", async () => {
+  render(<BudgetPage />);
+  await screen.findByRole("heading", { name: "Dashboard" });
+  const trigger = screen.getByRole("button", { name: "Add transaction" });
+  fireEvent.click(trigger);
+  expect(screen.getByText("Add an account before recording a transaction.")).toBeInTheDocument();
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+  expect(trigger).toHaveFocus();
+  fireEvent.click(trigger);
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Add account" }));
+  expect(screen.getByRole("dialog", { name: "Add an account" })).toBeVisible();
+  expect(screen.getByLabelText("Account name")).toHaveFocus();
+});
+
+test("opens transaction entry from the transaction list and restores focus on Escape", async () => {
+  rows.budget_accounts = [{ id: "bank", name: "Bank" }];
+  render(<BudgetPage />);
+  await screen.findByRole("heading", { name: "Dashboard" });
+  fireEvent.click(screen.getByRole("button", { name: "transactions" }));
+  const trigger = screen.getByRole("button", { name: "Add transaction" });
+  fireEvent.click(trigger);
+  expect(screen.getByLabelText("Source account")).toHaveFocus();
+  fireEvent(screen.getByRole("dialog"), new Event("cancel", { bubbles: false, cancelable: true }));
+  expect(trigger).toHaveFocus();
 });
 
 test("shows selectable reports with accessible tables and transfer-free cashflow", async () => {
@@ -1210,9 +1278,8 @@ test("explains dashboard empty states", async () => {
   expect(screen.getByText("No income or expenses in these six months.")).toBeInTheDocument();
   expect(screen.getByText("No transactions yet. Add one to get started.")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Add transaction" }));
-  expect(screen.getByText(/Add your first account/)).toBeInTheDocument();
-  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "dashboard" }));
+  expect(screen.getByText("Add an account before recording a transaction.")).toBeInTheDocument();
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
   fireEvent.click(screen.getByRole("button", { name: "Add your first account" }));
   expect(screen.getByRole("dialog", { name: "Add an account" })).toBeVisible();
 });
