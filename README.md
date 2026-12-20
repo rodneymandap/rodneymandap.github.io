@@ -158,6 +158,48 @@ To configure the existing Supabase and Vercel GitHub integrations:
 The tracker requires a network connection. Its data is stored in Supabase, not
 in the browser; configure backups in Supabase as appropriate for your data.
 
+### Read-only MCP connections
+
+The MCP endpoint allows a connected AI application to read the signed-in
+owner's accounts, transactions, monthly budget and recurring entries. Amounts
+are integer minor units; converted budget figures use the current account
+exchange rates. Give access only to an application you trust: it may retain or
+share the financial information it receives.
+The OAuth token can also read other budget tables permitted by owner RLS, even
+when no MCP tool exposes them.
+
+Before enabling connections:
+
+1. Deploy and verify the `0014_nice_ken_ellis` database migration **before**
+   enabling Supabase OAuth. It prevents OAuth-client tokens from writing to the
+   budget tables, including through invoker-security RPCs, and prevents them
+   from administering invitations. This restriction applies to **all OAuth
+   clients in the project**, not only this MCP endpoint; ordinary user sessions
+   retain existing access.
+2. Set `MCP_RESOURCE_URL` in the application deployment to its canonical URL,
+   for example `https://example.com/api/mcp`, with no trailing slash. Set the
+   existing Supabase URL and public key variables, and use Node.js 22 or later.
+   The endpoint accepts asymmetric Supabase JWT signing keys (ES256/RS256);
+   legacy HS256 tokens cannot authenticate.
+3. In Supabase Authentication, set the Site URL to the application's origin,
+   enable OAuth Server, and set its authorization path to `/oauth/consent`.
+   Enable dynamic client registration if your AI client requires it. This
+   allows clients to register themselves, so check the client details on the
+   consent screen and approve only trusted applications.
+4. In your AI application's custom MCP connector settings, enter the
+   `MCP_RESOURCE_URL`, connect, sign in with the allowlisted budget account,
+   and approve access. Connector availability and setup vary by provider; the
+   end-to-end ChatGPT flow has not yet been verified.
+
+Open `/oauth/consent` while signed in to see and revoke connected applications.
+Revocation invalidates refresh tokens; issued access tokens can remain valid
+until they expire. OAuth identity scopes do not restrict access to this
+particular resource: Supabase's resource-audience binding remains an
+[open limitation](https://github.com/supabase/auth/issues/2610), so a token
+may also be accepted by other services in the same project. Review those
+services' permissions before enabling OAuth and do not treat these tokens as
+MCP-only credentials.
+
 ### Local budget development
 
 The local stack uses Docker and the checked-in Supabase migrations; it does not

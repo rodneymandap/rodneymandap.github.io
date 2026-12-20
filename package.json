@@ -20,6 +20,9 @@
   "dependencies": {
     "@material-ui/core": "^4.11.3",
     "@material-ui/icons": "^4.11.2",
+    "@modelcontextprotocol/server": "^2.6.0",
+    "@supabase/middleware": "^1.0.0",
+    "@supabase/server": "^1.10.0",
     "@supabase/supabase-js": "^2.120.0",
     "@testing-library/jest-dom": "^5.16.5",
     "@testing-library/react": "^14.0.0",

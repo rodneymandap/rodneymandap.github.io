@@ -109,16 +109,21 @@ test("does not expose malformed Supabase status output", async () => {
 test("only enables the local Supabase proxy for the development workflow", async () => {
   const config = require("../next.config");
   const originalEnv = process.env;
+  const discoveryRewrite = {
+    source: "/.well-known/oauth-protected-resource/api/mcp",
+    destination: "/api/mcp/oauth-protected-resource",
+  };
   try {
     process.env = { ...originalEnv, NODE_ENV: "development", COPILOT_LOCAL_BUDGET: "1" };
     expect(await config.rewrites()).toEqual([
+      discoveryRewrite,
       { source: "/__local_supabase/auth/v1/:path*", destination: "http://127.0.0.1:54321/auth/v1/:path*" },
       { source: "/__local_supabase/rest/v1/:path*", destination: "http://127.0.0.1:54321/rest/v1/:path*" },
     ]);
     process.env = { ...originalEnv, NODE_ENV: "production", COPILOT_LOCAL_BUDGET: "1" };
-    expect(await config.rewrites()).toEqual([]);
+    expect(await config.rewrites()).toEqual([discoveryRewrite]);
     process.env = { ...originalEnv, NODE_ENV: "development", COPILOT_LOCAL_BUDGET: "0" };
-    expect(await config.rewrites()).toEqual([]);
+    expect(await config.rewrites()).toEqual([discoveryRewrite]);
   } finally {
     process.env = originalEnv;
   }

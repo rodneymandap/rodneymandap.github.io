@@ -46,6 +46,15 @@ export async function requireInviteAdmin(
     res.status(401).json({ error: "Your session is invalid or expired." });
     return null;
   }
+  const { data: verified, error: claimsError } = await client.auth.getClaims(token);
+  if (claimsError || !verified || verified.claims.sub !== user.id) {
+    res.status(401).json({ error: "Your session is invalid or expired." });
+    return null;
+  }
+  if (verified.claims.client_id !== undefined) {
+    res.status(403).json({ error: "OAuth connections cannot manage invitations." });
+    return null;
+  }
   const { data: admin, error: adminError } = await client
     .from("invite_admins")
     .select("user_id")
