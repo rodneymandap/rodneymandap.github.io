@@ -5,11 +5,12 @@ const nextConfig = {
     unoptimized: true,
   },
   async rewrites() {
-    if (process.env.NODE_ENV !== "development" || process.env.COPILOT_LOCAL_BUDGET !== "1") return [];
-    return ["auth/v1", "rest/v1"].map(path => ({
+    const discovery = [{ source: "/.well-known/oauth-protected-resource/api/mcp", destination: "/api/mcp/oauth-protected-resource" }];
+    if (process.env.NODE_ENV !== "development" || process.env.COPILOT_LOCAL_BUDGET !== "1") return discovery;
+    return [...discovery, ...["auth/v1", "rest/v1"].map(path => ({
       source: `/__local_supabase/${path}/:path*`,
       destination: `http://127.0.0.1:54321/${path}/:path*`,
-    }));
+    }))];
   },
   webpack: (config) => {
     config.watchOptions = {

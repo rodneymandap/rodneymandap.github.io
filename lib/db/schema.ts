@@ -14,6 +14,12 @@ const ownerPolicy = (column: AnyPgColumn) => pgPolicy("budget_owner_only", {
   withCheck: sql`${column} = auth.uid() and public.is_budget_owner()`,
 });
 
+const oauthReadOnlyPolicies = () => [
+  pgPolicy("oauth_read_only_insert", { as: "restrictive", for: "insert", to: authenticatedRole, withCheck: sql`(auth.jwt() ->> 'client_id') is null` }),
+  pgPolicy("oauth_read_only_update", { as: "restrictive", for: "update", to: authenticatedRole, using: sql`(auth.jwt() ->> 'client_id') is null`, withCheck: sql`(auth.jwt() ->> 'client_id') is null` }),
+  pgPolicy("oauth_read_only_delete", { as: "restrictive", for: "delete", to: authenticatedRole, using: sql`(auth.jwt() ->> 'client_id') is null` }),
+];
+
 export const budgetOwners = pgTable("budget_owners", {
   userId: uuid("user_id").primaryKey().references(() => authUsers.id, { onDelete: "cascade" }),
 }).enableRLS();
@@ -57,6 +63,7 @@ export const budgetAccounts = pgTable("budget_accounts", {
   check("budget_accounts_icon_check", sql`${t.icon} in ('tag', 'home', 'cart', 'car', 'heart', 'leaf', 'star', 'wallet', 'bank')`),
   check("budget_accounts_color_check", sql`${t.color} in ('blue', 'emerald', 'amber', 'violet', 'rose', 'cyan', 'orange')`),
   ownerPolicy(t.userId),
+  ...oauthReadOnlyPolicies(),
 ]).enableRLS();
 
 export const budgetPreferences = pgTable("budget_preferences", {
@@ -69,6 +76,7 @@ export const budgetPreferences = pgTable("budget_preferences", {
   check("budget_preferences_locale_check", sql`${t.locale} in ('en-PH', 'en-US', 'en-GB', 'de-DE', 'fr-FR', 'ja-JP')`),
   check("budget_preferences_first_day_check", sql`${t.firstDayOfWeek} in (0, 1)`),
   ownerPolicy(t.userId),
+  ...oauthReadOnlyPolicies(),
 ]).enableRLS();
 
 export const budgetCategoryGroups = pgTable("budget_category_groups", {
@@ -80,6 +88,7 @@ export const budgetCategoryGroups = pgTable("budget_category_groups", {
   unique("budget_category_groups_user_id_name_key").on(t.userId, t.name),
   check("budget_category_groups_name_check", sql`length(trim(${t.name})) between 1 and 100`),
   ownerPolicy(t.userId),
+  ...oauthReadOnlyPolicies(),
 ]).enableRLS();
 
 export const budgetCategories = pgTable("budget_categories", {
@@ -104,6 +113,7 @@ export const budgetCategories = pgTable("budget_categories", {
   check("budget_categories_target_check", sql`(${t.targetAmount} is null and ${t.targetPeriod} is null) or (${t.targetAmount} is not null and ${t.targetPeriod} is not null and ${t.targetAmount} between 0 and 9007199254740991 and ${t.targetPeriod} in ('weekly', 'monthly', 'one-time'))`),
   check("budget_categories_warning_threshold_check", sql`${t.warningThreshold} between 1 and 100`),
   ownerPolicy(t.userId),
+  ...oauthReadOnlyPolicies(),
 ]).enableRLS();
 
 export const budgetTransactions = pgTable("budget_transactions", {
@@ -134,6 +144,7 @@ export const budgetTransactions = pgTable("budget_transactions", {
   check("budget_transactions_adjustment_check", sql`(${t.kind} = 'adjustment' and ${t.adjustmentDirection} is not null and ${t.adjustmentDirection} in ('increase', 'decrease')) or (${t.kind} <> 'adjustment' and ${t.adjustmentDirection} is null)`),
   check("budget_transactions_budget_effect_check", sql`(${t.kind} = 'transfer' and ${t.budgetEffect} in ('none', 'loan_disbursement', 'loan_repayment')) or (${t.kind} <> 'transfer' and ${t.budgetEffect} = 'none')`),
   ownerPolicy(t.userId),
+  ...oauthReadOnlyPolicies(),
 ]).enableRLS();
 
 export const budgetRecurringSeries = pgTable("budget_recurring_series", {
@@ -156,6 +167,7 @@ export const budgetRecurringSeries = pgTable("budget_recurring_series", {
   check("budget_recurring_details_check", sql`(${t.kind} = 'expense' and ${t.categoryId} is not null) or (${t.kind} = 'income' and ${t.categoryId} is null)`),
   check("budget_recurring_values_check", sql`${t.amount} between 1 and 9007199254740991 and length(trim(${t.description})) <= 200 and length(trim(${t.payee})) between 1 and 200 and ${t.frequency} in ('weekly', 'monthly', 'yearly') and (${t.endDate} is null or ${t.endDate} >= ${t.startDate}) and ${t.active} in (0, 1)`),
   ownerPolicy(t.userId),
+  ...oauthReadOnlyPolicies(),
 ]).enableRLS();
 
 export const budgetRecurringOccurrences = pgTable("budget_recurring_occurrences", {
@@ -170,6 +182,7 @@ export const budgetRecurringOccurrences = pgTable("budget_recurring_occurrences"
   foreignKey({ name: "budget_occurrence_series_fk", columns: [t.userId, t.seriesId], foreignColumns: [budgetRecurringSeries.userId, budgetRecurringSeries.id] }).onDelete("cascade"),
   check("budget_occurrence_values_check", sql`${t.status} in ('pending', 'skipped', 'confirmed') and (${t.amount} is null or ${t.amount} between 1 and 9007199254740991) and (${t.description} is null or length(trim(${t.description})) <= 200)`),
   ownerPolicy(t.userId),
+  ...oauthReadOnlyPolicies(),
 ]).enableRLS();
 
 export const budgetLoanSchedules = pgTable("budget_loan_schedules", {
@@ -185,6 +198,7 @@ export const budgetLoanSchedules = pgTable("budget_loan_schedules", {
   foreignKey({ name: "budget_loan_schedule_account_fk", columns: [t.userId, t.accountId], foreignColumns: [budgetAccounts.userId, budgetAccounts.id] }).onDelete("cascade"),
   check("budget_loan_schedule_terms_check", sql`${t.principal} between 1 and 9007199254740991 and ${t.annualRateBps} between 0 and 100000 and ${t.termMonths} between 1 and 600 and jsonb_typeof(${t.installments}) = 'array' and jsonb_array_length(${t.installments}) = ${t.termMonths}`),
   ownerPolicy(t.userId),
+  ...oauthReadOnlyPolicies(),
 ]).enableRLS();
 
 export const budgetAssignments = pgTable("budget_assignments", {
@@ -198,6 +212,7 @@ export const budgetAssignments = pgTable("budget_assignments", {
   check("budget_assignments_month_check", sql`extract(day from ${t.month}) = 1`),
   check("budget_assignments_amount_check", sql`${t.amount} between -9007199254740991 and 9007199254740991`),
   ownerPolicy(t.userId),
+  ...oauthReadOnlyPolicies(),
 ]).enableRLS();
 
 export const budgetSavingsGoals = pgTable("budget_savings_goals", {
@@ -218,4 +233,5 @@ export const budgetSavingsGoals = pgTable("budget_savings_goals", {
   check("budget_savings_goals_target_check", sql`${t.targetAmount} between 1 and 9007199254740991`),
   check("budget_savings_goals_source_check", sql`(${t.categoryId} is not null and ${t.accountId} is null) or (${t.categoryId} is null and ${t.accountId} is not null)`),
   ownerPolicy(t.userId),
+  ...oauthReadOnlyPolicies(),
 ]).enableRLS();

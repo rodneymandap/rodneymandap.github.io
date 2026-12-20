@@ -1,0 +1,30 @@
+CREATE POLICY "oauth_read_only_insert" ON "budget_accounts" AS RESTRICTIVE FOR INSERT TO "authenticated" WITH CHECK ((auth.jwt() ->> 'client_id') is null);--> statement-breakpoint
+CREATE POLICY "oauth_read_only_update" ON "budget_accounts" AS RESTRICTIVE FOR UPDATE TO "authenticated" USING ((auth.jwt() ->> 'client_id') is null) WITH CHECK ((auth.jwt() ->> 'client_id') is null);--> statement-breakpoint
+CREATE POLICY "oauth_read_only_delete" ON "budget_accounts" AS RESTRICTIVE FOR DELETE TO "authenticated" USING ((auth.jwt() ->> 'client_id') is null);--> statement-breakpoint
+CREATE POLICY "oauth_read_only_insert" ON "budget_assignments" AS RESTRICTIVE FOR INSERT TO "authenticated" WITH CHECK ((auth.jwt() ->> 'client_id') is null);--> statement-breakpoint
+CREATE POLICY "oauth_read_only_update" ON "budget_assignments" AS RESTRICTIVE FOR UPDATE TO "authenticated" USING ((auth.jwt() ->> 'client_id') is null) WITH CHECK ((auth.jwt() ->> 'client_id') is null);--> statement-breakpoint
+CREATE POLICY "oauth_read_only_delete" ON "budget_assignments" AS RESTRICTIVE FOR DELETE TO "authenticated" USING ((auth.jwt() ->> 'client_id') is null);--> statement-breakpoint
+CREATE POLICY "oauth_read_only_insert" ON "budget_categories" AS RESTRICTIVE FOR INSERT TO "authenticated" WITH CHECK ((auth.jwt() ->> 'client_id') is null);--> statement-breakpoint
+CREATE POLICY "oauth_read_only_update" ON "budget_categories" AS RESTRICTIVE FOR UPDATE TO "authenticated" USING ((auth.jwt() ->> 'client_id') is null) WITH CHECK ((auth.jwt() ->> 'client_id') is null);--> statement-breakpoint
+CREATE POLICY "oauth_read_only_delete" ON "budget_categories" AS RESTRICTIVE FOR DELETE TO "authenticated" USING ((auth.jwt() ->> 'client_id') is null);--> statement-breakpoint
+CREATE POLICY "oauth_read_only_insert" ON "budget_category_groups" AS RESTRICTIVE FOR INSERT TO "authenticated" WITH CHECK ((auth.jwt() ->> 'client_id') is null);--> statement-breakpoint
+CREATE POLICY "oauth_read_only_update" ON "budget_category_groups" AS RESTRICTIVE FOR UPDATE TO "authenticated" USING ((auth.jwt() ->> 'client_id') is null) WITH CHECK ((auth.jwt() ->> 'client_id') is null);--> statement-breakpoint
+CREATE POLICY "oauth_read_only_delete" ON "budget_category_groups" AS RESTRICTIVE FOR DELETE TO "authenticated" USING ((auth.jwt() ->> 'client_id') is null);--> statement-breakpoint
+CREATE POLICY "oauth_read_only_insert" ON "budget_loan_schedules" AS RESTRICTIVE FOR INSERT TO "authenticated" WITH CHECK ((auth.jwt() ->> 'client_id') is null);--> statement-breakpoint
+CREATE POLICY "oauth_read_only_update" ON "budget_loan_schedules" AS RESTRICTIVE FOR UPDATE TO "authenticated" USING ((auth.jwt() ->> 'client_id') is null) WITH CHECK ((auth.jwt() ->> 'client_id') is null);--> statement-breakpoint
+CREATE POLICY "oauth_read_only_delete" ON "budget_loan_schedules" AS RESTRICTIVE FOR DELETE TO "authenticated" USING ((auth.jwt() ->> 'client_id') is null);--> statement-breakpoint
+CREATE POLICY "oauth_read_only_insert" ON "budget_preferences" AS RESTRICTIVE FOR INSERT TO "authenticated" WITH CHECK ((auth.jwt() ->> 'client_id') is null);--> statement-breakpoint
+CREATE POLICY "oauth_read_only_update" ON "budget_preferences" AS RESTRICTIVE FOR UPDATE TO "authenticated" USING ((auth.jwt() ->> 'client_id') is null) WITH CHECK ((auth.jwt() ->> 'client_id') is null);--> statement-breakpoint
+CREATE POLICY "oauth_read_only_delete" ON "budget_preferences" AS RESTRICTIVE FOR DELETE TO "authenticated" USING ((auth.jwt() ->> 'client_id') is null);--> statement-breakpoint
+CREATE POLICY "oauth_read_only_insert" ON "budget_recurring_occurrences" AS RESTRICTIVE FOR INSERT TO "authenticated" WITH CHECK ((auth.jwt() ->> 'client_id') is null);--> statement-breakpoint
+CREATE POLICY "oauth_read_only_update" ON "budget_recurring_occurrences" AS RESTRICTIVE FOR UPDATE TO "authenticated" USING ((auth.jwt() ->> 'client_id') is null) WITH CHECK ((auth.jwt() ->> 'client_id') is null);--> statement-breakpoint
+CREATE POLICY "oauth_read_only_delete" ON "budget_recurring_occurrences" AS RESTRICTIVE FOR DELETE TO "authenticated" USING ((auth.jwt() ->> 'client_id') is null);--> statement-breakpoint
+CREATE POLICY "oauth_read_only_insert" ON "budget_recurring_series" AS RESTRICTIVE FOR INSERT TO "authenticated" WITH CHECK ((auth.jwt() ->> 'client_id') is null);--> statement-breakpoint
+CREATE POLICY "oauth_read_only_update" ON "budget_recurring_series" AS RESTRICTIVE FOR UPDATE TO "authenticated" USING ((auth.jwt() ->> 'client_id') is null) WITH CHECK ((auth.jwt() ->> 'client_id') is null);--> statement-breakpoint
+CREATE POLICY "oauth_read_only_delete" ON "budget_recurring_series" AS RESTRICTIVE FOR DELETE TO "authenticated" USING ((auth.jwt() ->> 'client_id') is null);--> statement-breakpoint
+CREATE POLICY "oauth_read_only_insert" ON "budget_savings_goals" AS RESTRICTIVE FOR INSERT TO "authenticated" WITH CHECK ((auth.jwt() ->> 'client_id') is null);--> statement-breakpoint
+CREATE POLICY "oauth_read_only_update" ON "budget_savings_goals" AS RESTRICTIVE FOR UPDATE TO "authenticated" USING ((auth.jwt() ->> 'client_id') is null) WITH CHECK ((auth.jwt() ->> 'client_id') is null);--> statement-breakpoint
+CREATE POLICY "oauth_read_only_delete" ON "budget_savings_goals" AS RESTRICTIVE FOR DELETE TO "authenticated" USING ((auth.jwt() ->> 'client_id') is null);--> statement-breakpoint
+CREATE POLICY "oauth_read_only_insert" ON "budget_transactions" AS RESTRICTIVE FOR INSERT TO "authenticated" WITH CHECK ((auth.jwt() ->> 'client_id') is null);--> statement-breakpoint
+CREATE POLICY "oauth_read_only_update" ON "budget_transactions" AS RESTRICTIVE FOR UPDATE TO "authenticated" USING ((auth.jwt() ->> 'client_id') is null) WITH CHECK ((auth.jwt() ->> 'client_id') is null);--> statement-breakpoint
+CREATE POLICY "oauth_read_only_delete" ON "budget_transactions" AS RESTRICTIVE FOR DELETE TO "authenticated" USING ((auth.jwt() ->> 'client_id') is null);
