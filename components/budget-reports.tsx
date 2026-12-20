@@ -8,6 +8,14 @@ const button = "inline-flex min-h-11 items-center justify-center rounded-lg bord
 const input = "min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline focus:outline-2 focus:outline-offset-2 focus:outline-blue-600 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100";
 const panel = "min-w-0 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-700 dark:bg-slate-800";
 const chartColors = ["#1d4ed8", "#047857", "#b45309", "#7e22ce", "#be123c", "#0e7490", "#c2410c", "#4f46e5", "#15803d", "#a21caf"];
+const chartAxis = { axisLine: false, tickLine: false, tick: { fill: "#64748b", fontSize: 12 } };
+const chartGrid = { stroke: "#cbd5e1", strokeOpacity: 0.65 };
+const tooltipStyle = {
+  borderRadius: 12,
+  border: "1px solid #cbd5e1",
+  boxShadow: "0 10px 24px rgba(15, 23, 42, 0.12)",
+  fontSize: 12,
+};
 const accountTypeLabel = (type: AccountType) => ACCOUNT_TYPES.find(item => item.value === type)?.label ?? "Other";
 const monthLabel = (month: string, locale: string) => new Intl.DateTimeFormat(locale, {
   month: "short", year: "numeric", timeZone: "UTC",
@@ -76,6 +84,17 @@ export default function BudgetReports({ accounts, categories, transactions, curr
         .budget-reports-no-print { display: none !important; }
         .budget-reports-print figure { break-inside: avoid; }
       }
+      .budget-reports-print .recharts-default-tooltip {
+        background: #ffffff !important;
+        color: #0f172a !important;
+      }
+      .dark .budget-reports-print .recharts-default-tooltip {
+        background: #1e293b !important;
+        border-color: #475569 !important;
+        color: #f1f5f9 !important;
+      }
+      .budget-reports-print .recharts-legend-item-text { color: #475569; }
+      .dark .budget-reports-print .recharts-legend-item-text { color: #cbd5e1; }
     `}</style>
     <div className="budget-reports-no-print flex flex-wrap items-end justify-between gap-4">
       <div><h2 id="reports-title" className="text-2xl font-semibold tracking-tight">Reports</h2><p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Explore spending and net worth over time. Transfers are excluded from spending and cashflow reports.</p></div>
@@ -107,13 +126,13 @@ export default function BudgetReports({ accounts, categories, transactions, curr
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Expenses grouped by category for each month.</p>
           <figure aria-label="Spending by category over time" className="mt-4">
             {expenseCategories.length === 0 ? <p className="py-8 text-sm text-slate-600 dark:text-slate-300">{emptyMessage}</p> : <ResponsiveContainer width="100%" height={280} minWidth={0}>
-              <BarChart data={report!.categoryTrend} margin={{ top: 8, right: 12, bottom: 0, left: 0 }} accessibilityLayer>
-                <CartesianGrid vertical={false} strokeDasharray="3 4" />
-                <XAxis dataKey="month" tickFormatter={value => monthLabel(value, locale)} />
-                <YAxis width={56} tickFormatter={compactMoney} />
-                <Tooltip labelFormatter={value => monthLabel(String(value), locale)} formatter={(value: number, name: string) => [money(value), categories.find(category => `category_${category.id}` === name)?.name ?? name]} />
-                <Legend formatter={value => categories.find(category => `category_${category.id}` === value)?.name ?? value} />
-                {expenseCategories.map((category, index) => <Bar key={category.id} dataKey={`category_${category.id}`} name={`category_${category.id}`} stackId="spending" fill={chartColors[index % chartColors.length]} />)}
+              <BarChart data={report!.categoryTrend} margin={{ top: 8, right: 12, bottom: 8, left: 0 }} barCategoryGap="24%" accessibilityLayer>
+                <CartesianGrid vertical={false} {...chartGrid} />
+                <XAxis dataKey="month" tickFormatter={value => monthLabel(value, locale)} {...chartAxis} dy={8} />
+                <YAxis width={64} tickFormatter={compactMoney} {...chartAxis} />
+                <Tooltip labelFormatter={value => monthLabel(String(value), locale)} formatter={(value: number, name: string) => [money(value), categories.find(category => `category_${category.id}` === name)?.name ?? name]} contentStyle={tooltipStyle} cursor={{ fill: "rgba(148, 163, 184, 0.12)" }} />
+                <Legend formatter={value => categories.find(category => `category_${category.id}` === value)?.name ?? value} iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 12, paddingTop: 12 }} />
+                {expenseCategories.map((category, index) => <Bar key={category.id} dataKey={`category_${category.id}`} name={`category_${category.id}`} stackId="spending" fill={chartColors[index % chartColors.length]} radius={[3, 3, 0, 0]} maxBarSize={48} />)}
               </BarChart>
             </ResponsiveContainer>}
             <ChartTable data={report!.categoryTrend} caption="Monthly spending by category" headers={["Month", ...expenseCategories.map(category => category.name)]} locale={locale}
@@ -125,12 +144,12 @@ export default function BudgetReports({ accounts, categories, transactions, curr
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Highest total expenses in this range.</p>
           <figure aria-label="Top payees by expense" className="mt-4">
             {topPayees.length === 0 ? <p className="py-8 text-sm text-slate-600 dark:text-slate-300">{emptyMessage}</p> : <ResponsiveContainer width="100%" height={Math.max(240, topPayees.length * 38)} minWidth={0}>
-              <BarChart data={topPayees} layout="vertical" margin={{ top: 8, right: 16, bottom: 0, left: 12 }} accessibilityLayer>
-                <CartesianGrid horizontal={false} strokeDasharray="3 4" />
-                <XAxis type="number" tickFormatter={compactMoney} />
-                <YAxis type="category" dataKey="payee" width={110} />
-                <Tooltip formatter={(value: number) => money(value)} />
-                <Bar dataKey="amount" name="Expenses" fill="#1d4ed8" maxBarSize={24} />
+              <BarChart data={topPayees} layout="vertical" margin={{ top: 8, right: 16, bottom: 8, left: 12 }} barCategoryGap="24%" accessibilityLayer>
+                <CartesianGrid horizontal={false} {...chartGrid} />
+                <XAxis type="number" tickFormatter={compactMoney} {...chartAxis} dy={8} />
+                <YAxis type="category" dataKey="payee" width={112} {...chartAxis} tick={{ fill: "#64748b", fontSize: 12 }} />
+                <Tooltip formatter={(value: number) => [money(value), "Expenses"]} contentStyle={tooltipStyle} cursor={{ fill: "rgba(148, 163, 184, 0.12)" }} />
+                <Bar dataKey="amount" name="Expenses" fill="#1d4ed8" radius={[0, 4, 4, 0]} maxBarSize={20} />
               </BarChart>
             </ResponsiveContainer>}
             <details className="mt-4 text-sm"><summary className="min-h-11 cursor-pointer py-3 font-semibold text-blue-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 dark:text-blue-300">View data table</summary><div className="overflow-x-auto"><table className="w-full text-left"><caption className="text-left font-semibold">Top payees by expense</caption><thead><tr><th scope="col">Payee</th><th scope="col">Expenses</th></tr></thead>
@@ -142,14 +161,14 @@ export default function BudgetReports({ accounts, categories, transactions, curr
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Monthly income, expenses, and net cashflow.</p>
           <figure aria-label="Income versus expenses" className="mt-4">
             {report!.cashflow.every(month => month.income === 0 && month.expenses === 0) ? <p className="py-8 text-sm text-slate-600 dark:text-slate-300">{emptyMessage}</p> : <ResponsiveContainer width="100%" height={280} minWidth={0}>
-              <BarChart data={report!.cashflow} margin={{ top: 8, right: 12, bottom: 0, left: 0 }} accessibilityLayer>
-                <CartesianGrid vertical={false} strokeDasharray="3 4" />
-                <XAxis dataKey="month" tickFormatter={value => monthLabel(value, locale)} />
-                <YAxis width={56} tickFormatter={compactMoney} />
-                <Tooltip labelFormatter={value => monthLabel(String(value), locale)} formatter={(value: number) => money(value)} />
-                <Legend />
-                <Bar dataKey="income" name="Income" fill="#047857" />
-                <Bar dataKey="expenses" name="Expenses" fill="#be123c" />
+              <BarChart data={report!.cashflow} margin={{ top: 8, right: 12, bottom: 8, left: 0 }} barCategoryGap="24%" barGap={4} accessibilityLayer>
+                <CartesianGrid vertical={false} {...chartGrid} />
+                <XAxis dataKey="month" tickFormatter={value => monthLabel(value, locale)} {...chartAxis} dy={8} />
+                <YAxis width={64} tickFormatter={compactMoney} {...chartAxis} />
+                <Tooltip labelFormatter={value => monthLabel(String(value), locale)} formatter={(value: number) => money(value)} contentStyle={tooltipStyle} cursor={{ fill: "rgba(148, 163, 184, 0.12)" }} />
+                <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 12, paddingTop: 12 }} />
+                <Bar dataKey="income" name="Income" fill="#047857" radius={[3, 3, 0, 0]} maxBarSize={32} />
+                <Bar dataKey="expenses" name="Expenses" fill="#be123c" radius={[3, 3, 0, 0]} maxBarSize={32} />
               </BarChart>
             </ResponsiveContainer>}
             <details className="mt-4 text-sm"><summary className="min-h-11 cursor-pointer py-3 font-semibold text-blue-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 dark:text-blue-300">View data table</summary><div className="overflow-x-auto"><table className="w-full text-left"><caption className="text-left font-semibold">Monthly income, expenses, and cashflow</caption><thead><tr><th scope="col">Month</th><th scope="col">Income</th><th scope="col">Expenses</th><th scope="col">Cashflow</th></tr></thead>
@@ -161,13 +180,13 @@ export default function BudgetReports({ accounts, categories, transactions, curr
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Month-end balances in {currency}; liability balances retain their negative sign.</p>
           <figure aria-label="Net worth history by account type" className="mt-4">
             {netWorthTypes.length === 0 ? <p className="py-8 text-sm text-slate-600 dark:text-slate-300">Add accounts to see net worth history.</p> : <ResponsiveContainer width="100%" height={280} minWidth={0}>
-              <LineChart data={report!.netWorthByType} margin={{ top: 8, right: 12, bottom: 0, left: 0 }} accessibilityLayer>
-                <CartesianGrid vertical={false} strokeDasharray="3 4" />
-                <XAxis dataKey="month" tickFormatter={value => monthLabel(value, locale)} />
-                <YAxis width={56} tickFormatter={compactMoney} />
-                <Tooltip labelFormatter={value => monthLabel(String(value), locale)} formatter={(value: number, name: string) => [money(value), accountTypeLabel(name as AccountType)]} />
-                <Legend formatter={value => accountTypeLabel(value as AccountType)} />
-                {netWorthTypes.map((type, index) => <Line key={type} type="monotone" dataKey={type} name={type} stroke={chartColors[index % chartColors.length]} isAnimationActive={false} />)}
+              <LineChart data={report!.netWorthByType} margin={{ top: 8, right: 12, bottom: 8, left: 0 }} accessibilityLayer>
+                <CartesianGrid vertical={false} {...chartGrid} />
+                <XAxis dataKey="month" tickFormatter={value => monthLabel(value, locale)} {...chartAxis} dy={8} />
+                <YAxis width={64} tickFormatter={compactMoney} {...chartAxis} />
+                <Tooltip labelFormatter={value => monthLabel(String(value), locale)} formatter={(value: number, name: string) => [money(value), accountTypeLabel(name as AccountType)]} contentStyle={tooltipStyle} cursor={{ stroke: "#94a3b8", strokeDasharray: "4 4" }} />
+                <Legend formatter={value => accountTypeLabel(value as AccountType)} iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 12, paddingTop: 12 }} />
+                {netWorthTypes.map((type, index) => <Line key={type} type="monotone" dataKey={type} name={type} stroke={chartColors[index % chartColors.length]} strokeWidth={2.5} dot={{ r: 3, strokeWidth: 1.5, fill: "#ffffff" }} activeDot={{ r: 5, strokeWidth: 2 }} isAnimationActive />)}
               </LineChart>
             </ResponsiveContainer>}
             <ChartTable data={report!.netWorthByType} caption="Month-end net worth by account type" headers={netWorthHeaders} locale={locale}
