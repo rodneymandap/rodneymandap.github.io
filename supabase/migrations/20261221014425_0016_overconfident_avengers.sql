@@ -73,6 +73,7 @@ AS $$
 DECLARE current_ids uuid[]; supplied_count bigint;
 BEGIN
   IF auth.uid() IS NULL OR NOT public.is_budget_owner() THEN RAISE EXCEPTION 'Not authorized'; END IF;
+  PERFORM pg_advisory_xact_lock(hashtextextended(auth.uid()::text, 0));
   SELECT COALESCE(array_agg(id ORDER BY sort_order, id), ARRAY[]::uuid[]) INTO current_ids
   FROM public.budget_category_groups WHERE user_id = auth.uid();
   IF current_ids IS DISTINCT FROM p_expected_group_ids THEN RAISE EXCEPTION 'Category groups changed elsewhere. Reload and try again.'; END IF;
@@ -97,6 +98,7 @@ AS $$
 DECLARE current_ids uuid[]; supplied_count bigint;
 BEGIN
   IF auth.uid() IS NULL OR NOT public.is_budget_owner() THEN RAISE EXCEPTION 'Not authorized'; END IF;
+  PERFORM pg_advisory_xact_lock(hashtextextended(auth.uid()::text, 0));
   SELECT COALESCE(array_agg(id ORDER BY sort_order, id), ARRAY[]::uuid[]) INTO current_ids
   FROM public.budget_categories WHERE user_id = auth.uid() AND group_id = p_group_id;
   IF current_ids IS DISTINCT FROM p_expected_category_ids THEN RAISE EXCEPTION 'Categories changed elsewhere. Reload and try again.'; END IF;
