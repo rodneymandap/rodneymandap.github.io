@@ -1,6 +1,7 @@
 import "@testing-library/jest-dom";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactElement } from "react";
+import { accountBalance, type Account, type Transaction } from "../lib/budget";
 
 type Row = Record<string, string | number | null | { due_date: string; payment: number }[]>;
 let rows: Record<string, Row[]>;
@@ -40,6 +41,27 @@ const mockClient = {
       });
       return { data: null, error: null };
     }
+    if (name === "update_budget_transaction" && args) {
+      if (nextError) {
+        const message = nextError;
+        nextError = null;
+        return { data: null, error: { message } };
+      }
+      const transaction = rows.budget_transactions.find(row => row.id === args.p_transaction_id);
+      if (!transaction) return { data: null, error: { message: "Transaction not found" } };
+      const occurrence = transaction.recurring_series_id
+        ? rows.budget_recurring_occurrences.find(row => row.series_id === transaction.recurring_series_id && row.scheduled_date === transaction.recurring_scheduled_date && row.status === "confirmed")
+        : null;
+      if (transaction.recurring_series_id && !occurrence) {
+        return { data: null, error: { message: "The recurring occurrence link is missing; the transaction was not changed" } };
+      }
+      Object.assign(transaction, {
+        amount: args.p_amount, date: args.p_date, description: args.p_description,
+        payee: args.p_payee, category_id: args.p_category_id,
+      });
+      if (occurrence) Object.assign(occurrence, { amount: args.p_amount, description: args.p_description });
+      return { data: null, error: null };
+    }
     if (name !== "create_budget_account" || !args) throw new Error(`Unexpected RPC: ${name}`);
     if (nextError) {
       const message = nextError;
@@ -58,7 +80,7 @@ const mockClient = {
       category_id: !liability && balance < 0 ? args.opening_category : null, destination_account_id: null,
       date: args.opening_date, kind: liability ? "adjustment" : balance < 0 ? "expense" : "income",
       adjustment_direction: liability ? balance < 0 ? "decrease" : "increase" : null,
-      description: "Opening balance", amount: Math.abs(balance),
+      description: "Opening balance", amount: Math.abs(balance), protected_reason: "opening_balance",
     });
     return { data: id, error: null };
   }),
@@ -290,6 +312,115 @@ test("recategorizes expenses and loan repayments, but not other transaction kind
   expect(screen.getByText("Lunch")).toBeInTheDocument();
   expect(screen.getByText("Repayment")).toBeInTheDocument();
   expect(screen.queryByText("Salary")).not.toBeInTheDocument();
+});
+
+test("edits an expense in place and leaves it unchanged when saving fails", async () => {
+  rows.budget_accounts = [{ id: "bank", name: "Bank" }];
+  rows.budget_categories = [
+    { id: "food", name: "Food", group_id: "general", description: "", notes: "", target_amount: null, target_period: null },
+    { id: "travel", name: "Travel", group_id: "general", description: "", notes: "", target_amount: null, target_period: null },
+  ];
+  rows.budget_transactions = [{ id: "expense", user_id: "owner", account_id: "bank", destination_account_id: null, category_id: "food", date: "2025-01-15", kind: "expense", description: "Lunch", payee: "Market", amount: 1250 }];
+  render(<BudgetPage />);
+  await screen.findByRole("heading", { name: "Dashboard" });
+  fireEvent.click(screen.getByRole("button", { name: "transactions" }));
+  fireEvent.click(screen.getByRole("button", { name: "Edit Lunch" }));
+  const dialog = screen.getByRole("dialog", { name: "Edit transaction" });
+  fireEvent.change(within(dialog).getByLabelText("Amount (PHP)"), { target: { value: "30.50" } });
+  fireEvent.change(within(dialog).getByLabelText("Date"), { target: { value: "2025-01-16" } });
+  fireEvent.change(within(dialog).getByLabelText("Description (optional)"), { target: { value: "Dinner" } });
+  fireEvent.change(within(dialog).getByLabelText("Payee"), { target: { value: "Cafe" } });
+  fireEvent.change(within(dialog).getByLabelText("Category"), { target: { value: "travel" } });
+
+  nextError = "Unable to update";
+  fireEvent.click(within(dialog).getByRole("button", { name: "Save changes" }));
+  expect(await within(dialog).findByRole("alert")).toHaveTextContent("Unable to update");
+  expect(rows.budget_transactions[0]).toMatchObject({ amount: 1250, date: "2025-01-15", description: "Lunch", payee: "Market", category_id: "food" });
+  expect(within(dialog).getByLabelText("Description (optional)")).toHaveValue("Dinner");
+
+  fireEvent.click(within(dialog).getByRole("button", { name: "Save changes" }));
+  await waitFor(() => expect(rows.budget_transactions[0]).toMatchObject({
+    amount: 3050, date: "2025-01-16", description: "Dinner", payee: "Cafe", category_id: "travel",
+  }));
+  expect(rows.budget_transactions[0].id).toBe("expense");
+  expect(mockClient.rpc).toHaveBeenCalledWith("update_budget_transaction", expect.objectContaining({
+    p_transaction_id: "expense", p_amount: 3050, p_date: "2025-01-16", p_category_id: "travel",
+  }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+});
+
+test("edits transfer amount without changing either account route", async () => {
+  rows.budget_accounts = [{ id: "bank", name: "Bank" }, { id: "reserve", name: "Reserve" }];
+  rows.budget_transactions = [{ id: "transfer", account_id: "bank", destination_account_id: "reserve", category_id: null, date: "2025-01-15", kind: "transfer", budget_effect: "none", description: "Move", payee: null, amount: 3000 }];
+  render(<BudgetPage />);
+  await screen.findByRole("heading", { name: "Dashboard" });
+  fireEvent.click(screen.getByRole("button", { name: "transactions" }));
+  fireEvent.click(screen.getByRole("button", { name: "Edit Move" }));
+  const dialog = screen.getByRole("dialog", { name: "Edit transaction" });
+  expect(within(dialog).getByLabelText("Source account")).toBeDisabled();
+  expect(within(dialog).getByLabelText("Destination account")).toBeDisabled();
+  expect(within(dialog).getByLabelText("Transfer purpose")).toBeDisabled();
+  fireEvent.change(within(dialog).getByLabelText("Amount (PHP)"), { target: { value: "75" } });
+  fireEvent.change(within(dialog).getByLabelText("Date"), { target: { value: "2025-01-16" } });
+  fireEvent.change(within(dialog).getByLabelText("Description (optional)"), { target: { value: "Moved savings" } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Save changes" }));
+  await waitFor(() => expect(rows.budget_transactions[0]).toMatchObject({
+    amount: 7500, date: "2025-01-16", description: "Moved savings", account_id: "bank", destination_account_id: "reserve",
+  }));
+  expect(accountBalance("bank", rows.budget_transactions as unknown as Transaction[], rows.budget_accounts as unknown as Account[])).toBe(-7500);
+  expect(accountBalance("reserve", rows.budget_transactions as unknown as Transaction[], rows.budget_accounts as unknown as Account[])).toBe(7500);
+});
+
+test("edits only the linked recurring occurrence and preserves its confirmation", async () => {
+  rows.budget_accounts = [{ id: "bank", name: "Bank" }];
+  rows.budget_categories = [{ id: "food", name: "Food", group_id: "general", description: "", notes: "", target_amount: null, target_period: null }];
+  rows.budget_recurring_series = [{ id: "series", account_id: "bank", category_id: "food", kind: "expense", description: "Coffee", payee: "Cafe", amount: 5000, start_date: "2025-01-01", end_date: null, frequency: "monthly", active: 1 }];
+  rows.budget_recurring_occurrences = [{ series_id: "series", scheduled_date: "2025-01-15", status: "confirmed", amount: 2500, description: "Coffee stop" }];
+  rows.budget_transactions = [{
+    id: "occurrence", account_id: "bank", destination_account_id: null, category_id: "food", date: "2025-01-15",
+    kind: "expense", description: "Coffee stop", payee: "Cafe", amount: 2500, recurring_series_id: "series",
+    recurring_scheduled_date: "2025-01-15",
+  }];
+  render(<BudgetPage />);
+  await screen.findByRole("heading", { name: "Dashboard" });
+  fireEvent.click(screen.getByRole("button", { name: "transactions" }));
+  fireEvent.click(screen.getByRole("button", { name: "Edit Coffee stop" }));
+  const dialog = screen.getByRole("dialog", { name: "Edit transaction" });
+  expect(within(dialog).getByText(/Only this confirmed occurrence will change/)).toBeInTheDocument();
+  expect(within(dialog).queryByLabelText("Repeat")).not.toBeInTheDocument();
+  fireEvent.change(within(dialog).getByLabelText("Amount (PHP)"), { target: { value: "35" } });
+  fireEvent.change(within(dialog).getByLabelText("Date"), { target: { value: "2025-01-16" } });
+  fireEvent.change(within(dialog).getByLabelText("Description (optional)"), { target: { value: "Coffee meeting" } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Save changes" }));
+  await waitFor(() => expect(rows.budget_transactions[0]).toMatchObject({
+    amount: 3500, date: "2025-01-16", description: "Coffee meeting", recurring_series_id: "series", recurring_scheduled_date: "2025-01-15",
+  }));
+  expect(rows.budget_recurring_occurrences[0]).toMatchObject({
+    status: "confirmed", amount: 3500, description: "Coffee meeting", scheduled_date: "2025-01-15",
+  });
+  expect(rows.budget_recurring_series[0]).toMatchObject({ amount: 5000, description: "Coffee" });
+});
+
+test("protects opening and reconciliation entries with guidance", async () => {
+  rows.budget_accounts = [{ id: "bank", name: "Bank" }];
+  rows.budget_transactions = [
+    { id: "opening", account_id: "bank", destination_account_id: null, category_id: null, date: "2025-01-01", kind: "income", description: "Opening balance", payee: null, amount: 10000, protected_reason: "opening_balance" },
+    { id: "reconcile", account_id: "bank", destination_account_id: null, category_id: null, date: "2025-01-02", kind: "adjustment", description: "Balance reconciliation", payee: null, amount: 1000, adjustment_direction: "increase", protected_reason: "reconciliation" },
+  ];
+  render(<BudgetPage />);
+  await screen.findByRole("heading", { name: "Dashboard" });
+  fireEvent.click(screen.getByRole("button", { name: "transactions" }));
+  expect(screen.queryByRole("button", { name: "Edit Opening balance" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Edit Balance reconciliation" })).not.toBeInTheDocument();
+  expect(screen.getAllByText(/Protected from edits/)).toHaveLength(2);
+  const confirm = jest.spyOn(window, "confirm").mockReturnValue(true);
+  fireEvent.click(screen.getByRole("button", { name: "accounts" }));
+  fireEvent.click(screen.getByRole("button", { name: "View Bank" }));
+  fireEvent.click(screen.getByRole("button", { name: "Delete Opening balance" }));
+  expect(confirm).toHaveBeenCalledWith(expect.stringContaining("Delete this protected balance entry"));
+  await waitFor(() => expect(rows.budget_transactions).toHaveLength(1));
+  expect(rows.budget_transactions[0].id).toBe("reconcile");
+  confirm.mockRestore();
 });
 
 test("switches themes and restores the preference on the next visit", async () => {
