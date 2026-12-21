@@ -65,9 +65,16 @@ function SectionIcon({ name }: { name: keyof typeof sectionPaths }) {
 }
 
 type ChartEntry = { id: string; label: string; amount: number; icon: BudgetIcon; color: BudgetColor };
+type BudgetDrag = { kind: "group"; id: string } | { kind: "category"; id: string; groupId: string };
 const iconEmoji = (icon: BudgetIcon | undefined) => BUDGET_ICONS.find(item => item.value === icon)?.emoji ?? BUDGET_ICONS[0].emoji;
 const colorValue = (color: string | undefined, fallback: BudgetColor = "blue"): BudgetColor =>
   BUDGET_COLORS.some(item => item.value === color) ? color as BudgetColor : fallback;
+const compareBudgetOrder = (a: Category | CategoryGroup, b: Category | CategoryGroup) => {
+  if (a.sort_order !== undefined || b.sort_order !== undefined) {
+    return (a.sort_order ?? 0) - (b.sort_order ?? 0) || a.id.localeCompare(b.id);
+  }
+  return a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
+};
 
 function VisualMark({ icon, color, className = "" }: { icon: BudgetIcon; color: BudgetColor; className?: string }) {
   return <span aria-hidden="true" className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-lg ${visualColorStyles[color].badge} ${className}`}>{iconEmoji(icon)}</span>;
@@ -225,6 +232,7 @@ async function readAll<T>(db: SupabaseClient, table: string, columns: string, or
   let total: number;
   do {
     let query = db.from(table).select(columns, { count: "exact" }).order(order);
+    if (table === "budget_categories" || table === "budget_category_groups") query = query.order("id");
     if (table === "budget_assignments") query = query.order("month");
     if (table === "budget_recurring_occurrences") query = query.order("series_id");
     const result = await query.range(rows.length, rows.length + 999);
@@ -249,6 +257,12 @@ export default function BudgetPage() {
   const [password, setPassword] = useState("");
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
+  const [inlineDrafts, setInlineDrafts] = useState<Record<string, string>>({});
+  const [inlineErrors, setInlineErrors] = useState<Record<string, string>>({});
+  const [reorderAnnouncement, setReorderAnnouncement] = useState("");
+  const [draggingItem, setDraggingItem] = useState("");
+  const inlineSaveLock = useRef(false);
+  const activeDrag = useRef<BudgetDrag | null>(null);
   const [goals, setGoals] = useState<SavingsGoal[]>([]);
   const [groups, setGroups] = useState<CategoryGroup[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
@@ -430,8 +444,8 @@ export default function BudgetPage() {
     try {
       [loadedAccounts, loadedCategories, loadedGroups, loadedTransactions, loadedAssignments, loadedSchedules, loadedGoals, loadedPreferences, loadedRecurring, loadedOccurrences] = await Promise.all([
         readAll<Account>(client, "budget_accounts", "id,name,type,icon,color,currency_code,exchange_rate", "id"),
-        readAll<Category>(client, "budget_categories", "id,name,icon,color,group_id,description,notes,target_amount,target_period,warning_threshold", "id"),
-        readAll<CategoryGroup>(client, "budget_category_groups", "id,name", "id"),
+        readAll<Category>(client, "budget_categories", "id,name,icon,color,group_id,description,notes,target_amount,target_period,warning_threshold,sort_order", "sort_order"),
+        readAll<CategoryGroup>(client, "budget_category_groups", "id,name,sort_order", "sort_order"),
         readAll<Transaction>(client, "budget_transactions", "id,account_id,destination_account_id,category_id,date,description,payee,amount,kind,adjustment_direction,budget_effect,recurring_series_id,recurring_scheduled_date,protected_reason", "id"),
         readAll<Assignment>(client, "budget_assignments", "category_id,month,amount", "category_id"),
         readAll<LoanSchedule>(client, "budget_loan_schedules", "account_id,principal,annual_rate_bps,term_months,first_due_date,installments", "account_id"),
@@ -447,14 +461,14 @@ export default function BudgetPage() {
     }
     if (loadedCategories.length === 0) {
       const { error: seedError } = await client.from("budget_categories").upsert(
-        DEFAULT_CATEGORIES.map(name => ({ user_id: session.user.id, name })),
+        DEFAULT_CATEGORIES.map((name, sort_order) => ({ user_id: session.user.id, name, sort_order })),
         { onConflict: "user_id,name", ignoreDuplicates: true },
       );
       if (seedError) { setError(seedError.message); return; }
       try {
         [loadedCategories, loadedGroups] = await Promise.all([
-          readAll<Category>(client, "budget_categories", "id,name,icon,color,group_id,description,notes,target_amount,target_period,warning_threshold", "id"),
-          readAll<CategoryGroup>(client, "budget_category_groups", "id,name", "id"),
+          readAll<Category>(client, "budget_categories", "id,name,icon,color,group_id,description,notes,target_amount,target_period,warning_threshold,sort_order", "sort_order"),
+          readAll<CategoryGroup>(client, "budget_category_groups", "id,name,sort_order", "sort_order"),
         ]);
       } catch (loadError) {
         setError(loadError instanceof Error ? loadError.message : "Could not load the budget.");
@@ -472,9 +486,9 @@ export default function BudgetPage() {
       currency_code: account.currency_code ?? "PHP",
       exchange_rate: Number(account.exchange_rate ?? 1),
     })).sort((a, b) => a.name.localeCompare(b.name)));
-    setCategories(loadedCategories.sort((a, b) => a.name.localeCompare(b.name)));
+    setCategories(loadedCategories.sort(compareBudgetOrder));
     setGoals(loadedGoals.sort((a, b) => a.deadline.localeCompare(b.deadline) || a.name.localeCompare(b.name)));
-    setGroups(loadedGroups.sort((a, b) => a.name.localeCompare(b.name)));
+    setGroups(loadedGroups.sort(compareBudgetOrder));
     setTransactions(loadedTransactions.sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id)));
     setRecurringSeries(loadedRecurring);
     setRecurringOccurrences(loadedOccurrences);
@@ -489,6 +503,7 @@ export default function BudgetPage() {
     setPreferences(DEFAULT_BUDGET_PREFERENCES); setNewAccountCurrency(DEFAULT_BUDGET_PREFERENCES.default_currency); setNewAccountRate("1");
     setEditingCurrency(false);
     setSelectedCategory(""); setNewCategoryGroup(""); setCreateCategoryForm(null);
+    setInlineDrafts({}); setInlineErrors({}); setReorderAnnouncement(""); setDraggingItem(""); activeDrag.current = null;
     setGoalFormOpen(false); setEditingGoalId(""); setGoalName(""); setGoalTarget(""); setGoalDeadline(""); setGoalCategoryId(""); setGoalAccountId(""); setGoalNotice("");
     const requested = new URLSearchParams(window.location.search).get("view");
     setView(requested === "transactions" || requested === "reports" ? requested : "dashboard");
@@ -690,14 +705,219 @@ export default function BudgetPage() {
     if (!client || !session) return;
     const cents = parseCurrencyBalance(assignAmount, preferences.default_currency, preferences.locale);
     if (cents === null || !selectedCategory) { setError("Select a category and enter a valid amount."); return; }
-    await perform(() => client!.from("budget_assignments").upsert({
-      user_id: session.user.id, category_id: selectedCategory, month: `${month}-01`, amount: cents,
-    }, { onConflict: "user_id,category_id,month" }), () => setAssignAmount(formatCurrencyInput(cents, preferences.default_currency, preferences.locale)));
+    const current = assignments.find(item => item.category_id === selectedCategory && item.month === `${month}-01`);
+    await perform(() => client!.rpc("set_budget_assignment", {
+      p_category_id: selectedCategory, p_month: `${month}-01`, p_amount: cents,
+      p_expected_amount: current?.amount ?? null,
+    }), () => setAssignAmount(formatCurrencyInput(cents, preferences.default_currency, preferences.locale)));
   }
   function assignmentValue(categoryId: string, budgetMonth: string) {
     const assigned = assignments.find(a => a.category_id === categoryId && a.month === `${budgetMonth}-01`);
     return assigned ? formatCurrencyInput(assigned.amount, preferences.default_currency, preferences.locale) : "";
   }
+  function nextCategoryOrder(groupId: string) {
+    return Math.max(-1, ...categories.filter(item => item.group_id === groupId).map(item => item.sort_order ?? -1)) + 1;
+  }
+  function nextGroupOrder() {
+    return Math.max(-1, ...groups.map(item => item.sort_order ?? -1)) + 1;
+  }
+  function updateInlineDraft(key: string, value: string) {
+    setInlineDrafts(current => ({ ...current, [key]: value }));
+    setInlineErrors(current => {
+      const next = { ...current };
+      delete next[key];
+      return next;
+    });
+  }
+  function cancelInlineDraft(key: string) {
+    setInlineDrafts(current => {
+      const next = { ...current };
+      delete next[key];
+      return next;
+    });
+    setInlineErrors(current => {
+      const next = { ...current };
+      delete next[key];
+      return next;
+    });
+  }
+  async function saveInlineName(categoryId: string, draft: string) {
+    const key = `name:${categoryId}`;
+    const current = categories.find(item => item.id === categoryId);
+    if (!client || !session || !current) return;
+    const name = draft.trim();
+    if (!name || name.length > 100) {
+      setInlineErrors(errors => ({ ...errors, [key]: "Enter a category name of up to 100 characters." }));
+      return;
+    }
+    if (selectedCategory === categoryId && detailName.trim() !== current.name) {
+      setInlineErrors(errors => ({ ...errors, [key]: "Save or discard the unsaved category-details name first." }));
+      return;
+    }
+    if (categories.some(item => item.id !== categoryId && item.name.trim().toLocaleLowerCase() === name.toLocaleLowerCase())) {
+      setInlineErrors(errors => ({ ...errors, [key]: "A category with this name already exists." }));
+      return;
+    }
+    if (name === current.name) { cancelInlineDraft(key); return; }
+    if (busy || inlineSaveLock.current) {
+      setInlineErrors(errors => ({ ...errors, [key]: "Another budget change is being saved. Try again." }));
+      return;
+    }
+    inlineSaveLock.current = true;
+    setBusy(true);
+    setInlineErrors(errors => { const next = { ...errors }; delete next[key]; return next; });
+    try {
+      const result = await client.rpc("rename_budget_category", {
+        p_category_id: categoryId, p_expected_name: current.name, p_name: name,
+      });
+      if (result.error) throw new Error(result.error.message);
+      if (selectedCategory === categoryId) setDetailName(name);
+      cancelInlineDraft(key);
+      await load();
+    } catch (saveError) {
+      setInlineErrors(errors => ({
+        ...errors,
+        [key]: saveError instanceof Error ? saveError.message : "The category name could not be saved.",
+      }));
+    } finally {
+      inlineSaveLock.current = false;
+      setBusy(false);
+    }
+  }
+  async function saveInlineAssignment(categoryId: string, selectedMonth: string, draft: string) {
+    const key = `assignment:${categoryId}:${selectedMonth}`;
+    if (!client || !session) return;
+    const current = assignments.find(item => item.category_id === categoryId && item.month === `${selectedMonth}-01`);
+    const amount = parseCurrencyBalance(draft.trim(), preferences.default_currency, preferences.locale);
+    if (amount === null) {
+      setInlineErrors(errors => ({ ...errors, [key]: "Enter a valid assignment amount." }));
+      return;
+    }
+    if (selectedCategory === categoryId && month === selectedMonth && assignAmount !== assignmentValue(categoryId, selectedMonth)) {
+      setInlineErrors(errors => ({ ...errors, [key]: "Save or discard the unsaved assignment in category details first." }));
+      return;
+    }
+    if (amount === (current?.amount ?? null)) { cancelInlineDraft(key); return; }
+    if (busy || inlineSaveLock.current) {
+      setInlineErrors(errors => ({ ...errors, [key]: "Another budget change is being saved. Try again." }));
+      return;
+    }
+    inlineSaveLock.current = true;
+    setBusy(true);
+    setInlineErrors(errors => { const next = { ...errors }; delete next[key]; return next; });
+    try {
+      const result = await client.rpc("set_budget_assignment", {
+        p_category_id: categoryId, p_month: `${selectedMonth}-01`, p_amount: amount,
+        p_expected_amount: current?.amount ?? null,
+      });
+      if (result.error) throw new Error(result.error.message);
+      if (selectedCategory === categoryId && month === selectedMonth) {
+        setAssignAmount(formatCurrencyInput(amount, preferences.default_currency, preferences.locale));
+      }
+      cancelInlineDraft(key);
+      await load();
+    } catch (saveError) {
+      setInlineErrors(errors => ({
+        ...errors,
+        [key]: saveError instanceof Error ? saveError.message : "The assignment could not be saved.",
+      }));
+    } finally {
+      inlineSaveLock.current = false;
+      setBusy(false);
+    }
+  }
+  function beginBudgetDrag(event: React.PointerEvent<HTMLButtonElement>, drag: BudgetDrag) {
+    if ((event.button !== 0 && event.button !== undefined) || busy) return;
+    event.preventDefault();
+    activeDrag.current = drag;
+    setDraggingItem(drag.id);
+    setReorderAnnouncement(`Moving ${drag.kind === "group" ? "group" : "category"}. Drag to a new position, then release.`);
+  }
+  const saveReorder = useCallback(async (action: string, args: Record<string, unknown>, announcement: string) => {
+    if (!client || busy || inlineSaveLock.current) return;
+    setBusy(true);
+    setError("");
+    try {
+      const result = await client.rpc(action, args);
+      if (result.error) throw new Error(result.error.message);
+      await load();
+      setReorderAnnouncement(announcement);
+    } catch (reorderError) {
+      setError(reorderError instanceof Error ? reorderError.message : "The order could not be saved.");
+      setReorderAnnouncement("The order was not changed.");
+    } finally {
+      setBusy(false);
+    }
+  }, [busy, load]);
+  const moveGroup = useCallback((id: string, targetIndex: number) => {
+    const current = [...groups].sort(compareBudgetOrder);
+    const sourceIndex = current.findIndex(item => item.id === id);
+    if (sourceIndex < 0 || targetIndex < 0 || targetIndex >= current.length || targetIndex === sourceIndex) return;
+    const [item] = current.splice(sourceIndex, 1);
+    current.splice(targetIndex, 0, item);
+    void saveReorder("reorder_budget_category_groups", {
+      p_group_ids: current.map(group => group.id),
+      p_expected_group_ids: groups.map(group => group.id),
+    }, `${item.name} moved to position ${targetIndex + 1} of ${current.length}.`);
+  }, [groups, saveReorder]);
+  const moveCategory = useCallback((groupId: string, id: string, targetIndex: number) => {
+    const current = categories.filter(item => item.group_id === groupId).sort(compareBudgetOrder);
+    const sourceIndex = current.findIndex(item => item.id === id);
+    if (sourceIndex < 0 || targetIndex < 0 || targetIndex >= current.length || targetIndex === sourceIndex) return;
+    const [item] = current.splice(sourceIndex, 1);
+    current.splice(targetIndex, 0, item);
+    void saveReorder("reorder_budget_categories", {
+      p_group_id: groupId,
+      p_category_ids: current.map(category => category.id),
+      p_expected_category_ids: categories.filter(category => category.group_id === groupId).sort(compareBudgetOrder).map(category => category.id),
+    }, `${item.name} moved to position ${targetIndex + 1} of ${current.length}.`);
+  }, [categories, saveReorder]);
+  useEffect(() => {
+    const finishDrag = (event: PointerEvent) => {
+      const drag = activeDrag.current;
+      if (!drag) return;
+      activeDrag.current = null;
+      setDraggingItem("");
+      const target = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>("[data-budget-group], [data-budget-category]");
+      if (!target) { setReorderAnnouncement("The order was not changed."); return; }
+      if (drag.kind === "group") {
+        const groupTarget = target.closest<HTMLElement>("[data-budget-group]");
+        if (!groupTarget) { setReorderAnnouncement("The order was not changed."); return; }
+        const index = groups.findIndex(group => group.id === groupTarget.dataset.budgetGroup);
+        if (index === groups.findIndex(group => group.id === drag.id)) {
+          setReorderAnnouncement("The group remains in its current position.");
+          return;
+        }
+        moveGroup(drag.id, index);
+      } else {
+        const categoryTarget = target.closest<HTMLElement>("[data-budget-category]");
+        if (!categoryTarget) { setReorderAnnouncement("The order was not changed."); return; }
+        if (categoryTarget.dataset.budgetGroupId !== drag.groupId) {
+          setReorderAnnouncement("Categories can only be reordered within their current group.");
+          return;
+        }
+        const index = categories.filter(category => category.group_id === drag.groupId)
+          .sort(compareBudgetOrder).findIndex(category => category.id === categoryTarget.dataset.budgetCategory);
+        if (index === categories.filter(category => category.group_id === drag.groupId).findIndex(category => category.id === drag.id)) {
+          setReorderAnnouncement("The category remains in its current position.");
+          return;
+        }
+        moveCategory(drag.groupId, drag.id, index);
+      }
+    };
+    const cancelDrag = () => {
+      if (!activeDrag.current) return;
+      activeDrag.current = null;
+      setDraggingItem("");
+      setReorderAnnouncement("The order was not changed.");
+    };
+    window.addEventListener("pointerup", finishDrag);
+    window.addEventListener("pointercancel", cancelDrag);
+    return () => {
+      window.removeEventListener("pointerup", finishDrag);
+      window.removeEventListener("pointercancel", cancelDrag);
+    };
+  }, [categories, groups, moveCategory, moveGroup]);
   function changeMonth(next: string) {
     setMonth(next);
     setAssignAmount(assignmentValue(selectedCategory, next));
@@ -763,20 +983,22 @@ export default function BudgetPage() {
     if (hasStarterTemplate) return;
     setBusy(true); setError("");
     try {
+      let groupOrder = nextGroupOrder();
       for (const { group } of STARTER_CATEGORY_TEMPLATE) {
         if (groups.some(item => item.name === group)) continue;
-        const result = await client.from("budget_category_groups").insert({ user_id: session.user.id, name: group });
+        const result = await client.from("budget_category_groups").insert({ user_id: session.user.id, name: group, sort_order: groupOrder++ });
         if (result.error) throw new Error(result.error.message);
       }
       const currentGroups = await readAll<CategoryGroup>(client, "budget_category_groups", "id,name", "id");
       for (const templateGroup of STARTER_CATEGORY_TEMPLATE) {
         const group = currentGroups.find(item => item.name === templateGroup.group);
         if (!group) throw new Error(`Could not load the ${templateGroup.group} category group.`);
+        let categoryOrder = Math.max(-1, ...categories.filter(item => item.group_id === group.id).map(item => item.sort_order ?? -1)) + 1;
         for (const name of templateGroup.categories) {
           const current = categories.find(item => item.name.toLocaleLowerCase() === name.toLocaleLowerCase());
           const result = current
-            ? current.group_id === group.id ? null : await client.from("budget_categories").update({ group_id: group.id }).eq("id", current.id)
-            : await client.from("budget_categories").insert({ user_id: session.user.id, name, group_id: group.id });
+            ? current.group_id === group.id ? null : await client.from("budget_categories").update({ group_id: group.id, sort_order: categoryOrder++ }).eq("id", current.id)
+            : await client.from("budget_categories").insert({ user_id: session.user.id, name, group_id: group.id, sort_order: categoryOrder++ });
           if (result?.error) throw new Error(result.error.message);
         }
       }
@@ -1240,39 +1462,58 @@ export default function BudgetPage() {
                   </button>
                 </div>
                 <div className="mt-1 flex flex-wrap items-center justify-between gap-3"><p className="text-sm text-slate-600 dark:text-slate-300">Available balances include spending and carry over from previous months.</p><button type="button" className={secondaryButton} disabled={busy || hasStarterTemplate} onClick={() => void applyStarterTemplate()}>{hasStarterTemplate ? "Starter template applied" : "Apply Needs / Wants / Savings template"}</button></div>
+                <p className="mt-3 text-sm text-slate-600 dark:text-slate-300">Edit names and this month’s assignments in their rows. Press Enter or leave a field to save; press Escape to cancel. Drag the move handle to reorder, or focus it and use the arrow keys. Categories stay in their current group.</p>
+                <p role="status" aria-live="polite" className="sr-only">{reorderAnnouncement}</p>
                 <dialog ref={createDialogRef} id="create-category-dialog" aria-modal="true" aria-labelledby="create-dialog-title" onCancel={e => { e.preventDefault(); if (!busy) { setCreateCategoryForm(null); setError(""); } }} className="fixed inset-0 m-auto max-h-[calc(100vh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-y-auto rounded-2xl border border-slate-200 bg-white p-5 text-slate-900 shadow-xl dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 sm:p-6 [&::backdrop]:bg-slate-900/60">
                   <div className="flex items-start justify-between gap-4">
                     <h4 id="create-dialog-title" className="text-xl font-bold">{createCategoryForm === "group" ? "Add a category group" : "Add a category"}</h4>
                     <button type="button" aria-label="Close dialog" disabled={busy} onClick={() => { setCreateCategoryForm(null); setError(""); }} className={`${secondaryButton} h-11 w-11 shrink-0 text-xl`}>×</button>
                   </div>
                   {error && <p role="alert" className="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-900 dark:border-red-800 dark:bg-red-900/30 dark:text-red-200">{error}</p>}
-                  {createCategoryForm === "category" && <form className="mt-5 grid gap-4" onSubmit={e => { e.preventDefault(); if (!categoryName.trim() || !(newCategoryGroup || groups[0]?.id)) return; void perform(() => client.from("budget_categories").insert({ user_id: session.user.id, name: categoryName.trim(), group_id: newCategoryGroup || groups[0].id }), () => { setCategoryName(""); setCreateCategoryForm(null); }); }}>
+                  {createCategoryForm === "category" && <form className="mt-5 grid gap-4" onSubmit={e => { e.preventDefault(); const groupId = newCategoryGroup || groups[0]?.id; if (!categoryName.trim() || !groupId) return; void perform(() => client.from("budget_categories").insert({ user_id: session.user.id, name: categoryName.trim(), group_id: groupId, sort_order: nextCategoryOrder(groupId) }), () => { setCategoryName(""); setCreateCategoryForm(null); }); }}>
                     {field("New category name", <input className={input} placeholder="New category name" value={categoryName} onChange={e => setCategoryName(e.target.value)} required maxLength={100} />)}
                     {field("New category group", <select className={input} value={newCategoryGroup || groups[0]?.id || ""} onChange={e => setNewCategoryGroup(e.target.value)} required>{groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select>)}
                     <div className="flex flex-wrap gap-3"><button className={button} disabled={busy || groups.length === 0}>Add category</button><button type="button" disabled={busy} onClick={() => { setCreateCategoryForm(null); setError(""); }} className={secondaryButton}>Cancel</button></div>
                   </form>}
-                  {createCategoryForm === "group" && <form className="mt-5 grid gap-4" onSubmit={e => { e.preventDefault(); if (!groupName.trim()) return; void perform(() => client.from("budget_category_groups").insert({ user_id: session.user.id, name: groupName.trim() }), () => { setGroupName(""); setCreateCategoryForm(null); }); }}>
+                  {createCategoryForm === "group" && <form className="mt-5 grid gap-4" onSubmit={e => { e.preventDefault(); if (!groupName.trim()) return; void perform(() => client.from("budget_category_groups").insert({ user_id: session.user.id, name: groupName.trim(), sort_order: nextGroupOrder() }), () => { setGroupName(""); setCreateCategoryForm(null); }); }}>
                     {field("Group name", <input className={input} value={groupName} onChange={e => setGroupName(e.target.value)} required maxLength={100} />)}
                     <div className="flex flex-wrap gap-3"><button className={button} disabled={busy}>Add group</button><button type="button" disabled={busy} onClick={() => { setCreateCategoryForm(null); setError(""); }} className={secondaryButton}>Cancel</button></div>
                   </form>}
                 </dialog>
                 <div className="mt-4 grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_20rem]">
                 <div className={`${panel} min-w-0 overflow-hidden`}>
-                <div className="hidden grid-cols-[minmax(0,1fr)_7rem_7rem] gap-3 border-b border-slate-200 px-4 py-4 text-right text-xs font-medium text-slate-600 dark:border-slate-700 dark:text-slate-400 sm:grid"><span className="text-left">Category</span><span>Assigned</span><span>Available</span></div>
-                <div className="divide-y divide-slate-200 dark:divide-slate-700">{groups.map(group => {
-                  const groupCategories = categories.filter(c => c.group_id === group.id);
+                <div className="hidden grid-cols-[minmax(0,1fr)_7rem_7rem] gap-3 border-b border-slate-200 px-4 py-4 text-right text-xs font-medium text-slate-600 dark:border-slate-700 dark:text-slate-400 sm:grid"><span className="text-left">Category</span><span>Assigned ({preferences.default_currency})</span><span>Available</span></div>
+                <div className="divide-y divide-slate-200 dark:divide-slate-700">{[...groups].sort(compareBudgetOrder).map((group, groupIndex) => {
+                  const groupCategories = categories.filter(c => c.group_id === group.id).sort(compareBudgetOrder);
                   const groupAvailable = groupCategories.reduce((sum, c) => sum + categoryAvailable(c.id, month, assignments, transactions, accounts, preferences.default_currency), 0);
-                  return <details key={group.id} open>
-                    <summary className="cursor-pointer bg-slate-50 px-4 py-4 text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-blue-600 dark:bg-slate-800/60 dark:focus-visible:outline-blue-400"><span className="inline-flex w-[calc(100%-1.5rem)] items-center justify-between gap-2"><span className="min-w-0 break-words font-semibold">{group.name}</span><span className="shrink-0 text-sm font-semibold tabular-nums">{money(groupAvailable)}</span></span></summary>
+                  return <details key={group.id} data-budget-group={group.id} className={draggingItem === group.id ? "opacity-50" : ""} open>
+                    <summary className="cursor-pointer bg-slate-50 px-4 py-4 text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-blue-600 dark:bg-slate-800/60 dark:focus-visible:outline-blue-400"><span className="inline-flex w-full items-center gap-2"><button type="button" aria-label={`Move group ${group.name}`} aria-keyshortcuts="ArrowUp ArrowDown" disabled={busy} onPointerDown={event => beginBudgetDrag(event, { kind: "group", id: group.id })} onClick={event => { event.preventDefault(); event.stopPropagation(); }} onKeyDown={event => {
+                      if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+                      event.preventDefault(); event.stopPropagation();
+                      moveGroup(group.id, groupIndex + (event.key === "ArrowUp" ? -1 : 1));
+                    }} className={`${secondaryButton} h-11 w-11 shrink-0 touch-none px-0 text-lg`} title="Drag to reorder, or use the arrow keys">↕</button><span className="min-w-0 flex-1 break-words font-semibold">{group.name}</span><span className="shrink-0 text-sm font-semibold tabular-nums">{money(groupAvailable)}</span></span></summary>
                     {groupCategories.length === 0 && <p className="px-3 py-3 text-sm text-slate-600 dark:text-slate-300">No categories in this group yet.</p>}
-                    <div className="divide-y divide-slate-100 dark:divide-slate-800">{groupCategories.map(c => {
+                    <div className="divide-y divide-slate-100 dark:divide-slate-800">{groupCategories.map((c, categoryIndex) => {
                       const { available, spent, budget, percent, state } = categorySpendingStatus(c, month, assignments, transactions, accounts, preferences.default_currency);
                       const assigned = assignments.find(a => a.category_id === c.id && a.month === `${month}-01`)?.amount || 0;
-                      return <div key={c.id} className={`grid w-full grid-cols-2 gap-x-3 gap-y-2 px-4 py-4 text-left sm:grid-cols-[minmax(0,1fr)_7rem_7rem] ${selectedCategory === c.id ? "bg-blue-50 dark:bg-blue-900/30" : "hover:bg-slate-50 dark:hover:bg-slate-700"}`}>
-                        <span className="col-span-2 flex min-w-0 items-center gap-3 sm:col-span-1"><VisualMark icon={c.icon ?? "tag"} color={colorValue(c.color)} className="h-9 w-9 rounded-lg text-base" /><span className="min-w-0 flex-1"><button type="button" disabled={busy} aria-pressed={selectedCategory === c.id} aria-controls="category-details" onClick={() => selectCategory(c)} className="min-h-11 min-w-[2.75rem] text-left text-blue-800 underline focus:outline focus:outline-2 focus:outline-offset-2 focus:outline-blue-800 disabled:opacity-50 dark:text-blue-300 dark:focus:outline-blue-300"><strong className="break-words">{c.name}</strong></button>
+                      const nameKey = `name:${c.id}`;
+                      const assignmentKey = `assignment:${c.id}:${month}`;
+                      return <div key={c.id} data-budget-category={c.id} data-budget-group-id={group.id} className={`grid w-full grid-cols-2 gap-x-3 gap-y-2 px-4 py-4 text-left ${draggingItem === c.id ? "opacity-50" : ""} ${selectedCategory === c.id ? "bg-blue-50 dark:bg-blue-900/30" : "hover:bg-slate-50 dark:hover:bg-slate-700"} sm:grid-cols-[minmax(0,1fr)_7rem_7rem]`}>
+                        <span className="col-span-2 flex min-w-0 items-center gap-3 sm:col-span-1"><VisualMark icon={c.icon ?? "tag"} color={colorValue(c.color)} className="h-9 w-9 rounded-lg text-base" /><button type="button" aria-label={`Move category ${c.name}`} aria-keyshortcuts="ArrowUp ArrowDown" disabled={busy} onPointerDown={event => beginBudgetDrag(event, { kind: "category", id: c.id, groupId: group.id })} onClick={event => { event.preventDefault(); event.stopPropagation(); }} onKeyDown={event => {
+                            if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+                            event.preventDefault(); event.stopPropagation();
+                            moveCategory(group.id, c.id, categoryIndex + (event.key === "ArrowUp" ? -1 : 1));
+                          }} className={`${secondaryButton} h-11 w-11 shrink-0 touch-none px-0 text-lg`} title="Drag to reorder, or use the arrow keys">↕</button><span className="min-w-0 flex-1"><span className="flex min-w-0 items-center gap-2"><input aria-label={`Category name for ${c.name}`} aria-invalid={Boolean(inlineErrors[nameKey])} aria-describedby={inlineErrors[nameKey] ? `inline-error-${c.id}-name` : undefined} disabled={busy} maxLength={100} value={inlineDrafts[nameKey] ?? c.name} onChange={event => updateInlineDraft(nameKey, event.target.value)} onBlur={event => void saveInlineName(c.id, event.currentTarget.value)} onKeyDown={event => {
+                              if (event.key === "Enter") { event.preventDefault(); void saveInlineName(c.id, event.currentTarget.value); }
+                              if (event.key === "Escape") { event.preventDefault(); cancelInlineDraft(nameKey); }
+                            }} className={`${input} min-h-11 min-w-0 flex-1 px-2 text-left font-semibold`} /><button type="button" disabled={busy} aria-pressed={selectedCategory === c.id} aria-controls="category-details" aria-label={`Category details: ${c.name}`} onClick={() => selectCategory(c)} className={`${secondaryButton} min-h-11 shrink-0 px-2 text-xs`}>Details</button></span>
+                          {inlineErrors[nameKey] && <span id={`inline-error-${c.id}-name`} role="alert" className="mt-1 block text-xs text-red-800 dark:text-red-300">{inlineErrors[nameKey]}</span>}
                           {(budget > 0 || state === "overspent") && <span className="mt-2 block"><progress className={`block h-2 w-full ${state === "overspent" ? "accent-red-700 dark:accent-red-400" : state === "warning" ? "accent-amber-700 dark:accent-amber-400" : "accent-emerald-700 dark:accent-emerald-400"}`} aria-label={`${c.name} spending progress`} aria-valuetext={budget > 0 ? `${Math.round(percent)}% spent` : "Overspent with no budget"} value={budget > 0 ? Math.min(spent, budget) : 1} max={budget || 1} /><span className="mt-1 block text-xs"><span aria-hidden="true">{state === "overspent" ? "✕" : state === "warning" ? "⚠" : "✓"}</span> {state === "overspent" ? "Overspent" : state === "warning" ? "Nearing budget" : "Within budget"} · {money(spent)} spent{budget > 0 ? ` of ${money(budget)}` : " · no budget"}</span></span>}
                           {c.target_amount !== null && c.target_amount > 0 && <span className="mt-2 block"><progress className="block h-2 w-full accent-emerald-700 dark:accent-emerald-400" aria-label={`${c.name} target progress`} value={Math.max(0, Math.min(available, c.target_amount))} max={c.target_amount} /><span className="mt-1 block text-xs text-slate-600 dark:text-slate-300">{money(available)} available of {money(c.target_amount)} {c.target_period} target</span></span>}</span></span>
-                        <span className="text-sm tabular-nums sm:text-right"><span className="text-slate-600 dark:text-slate-300 sm:sr-only">Assigned </span>{money(assigned)}</span>
+                        <label className="text-sm tabular-nums sm:text-right"><span className="sr-only">Assigned ({preferences.default_currency}) </span><input aria-label={`Assignment (${preferences.default_currency}) for ${c.name} in ${monthLabel(month, preferences.locale)}`} aria-invalid={Boolean(inlineErrors[assignmentKey])} aria-describedby={inlineErrors[assignmentKey] ? `inline-error-${c.id}-assignment` : undefined} disabled={busy} inputMode="decimal" value={inlineDrafts[assignmentKey] ?? (assigned === 0 && !assignments.some(a => a.category_id === c.id && a.month === `${month}-01`) ? "" : formatCurrencyInput(assigned, preferences.default_currency, preferences.locale))} placeholder="0.00" onChange={event => updateInlineDraft(assignmentKey, event.target.value)} onBlur={event => void saveInlineAssignment(c.id, month, event.currentTarget.value)} onKeyDown={event => {
+                            if (event.key === "Enter") { event.preventDefault(); void saveInlineAssignment(c.id, month, event.currentTarget.value); }
+                            if (event.key === "Escape") { event.preventDefault(); cancelInlineDraft(assignmentKey); }
+                          }} className={`${input} min-h-11 px-2 text-right tabular-nums`} />{inlineErrors[assignmentKey] && <span id={`inline-error-${c.id}-assignment`} role="alert" className="mt-1 block text-xs text-red-800 dark:text-red-300">{inlineErrors[assignmentKey]}</span>}<span className="sr-only">This sets the total assignment for the selected month.</span></label>
                         <span className={`text-right text-sm tabular-nums ${available < 0 ? "font-bold text-red-800 dark:text-red-300" : "font-semibold"}`}><span className="text-slate-600 dark:text-slate-300 sm:sr-only">Available </span>{money(available)}{available < 0 && <span className="block text-xs">Overspent <button type="button" aria-label={`Cover ${c.name} overspending`} className="min-h-11 min-w-[2.75rem] underline" disabled={busy} onClick={() => { if (selectedCategory !== c.id) selectCategory(c); }}>Cover</button></span>}</span>
                       </div>;
                     })}</div>

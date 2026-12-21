@@ -22,7 +22,7 @@ export const ACCOUNT_TYPES: { value: AccountType; label: string }[] = [
   { value: "credit_card", label: "Credit card" }, { value: "loan", label: "Loan" }, { value: "other", label: "Other" },
 ];
 export const isLiability = (type: AccountType) => type === "loan" || type === "credit_card";
-export type CategoryGroup = { id: string; name: string };
+export type CategoryGroup = { id: string; name: string; sort_order?: number };
 export type TargetPeriod = "weekly" | "monthly" | "one-time";
 export type Category = {
   id: string;
@@ -35,6 +35,7 @@ export type Category = {
   target_amount: number | null;
   target_period: TargetPeriod | null;
   warning_threshold?: number;
+  sort_order?: number;
 };
 export type Transaction = {
   id: string;

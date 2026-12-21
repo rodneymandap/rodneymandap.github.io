@@ -83,6 +83,7 @@ export const budgetCategoryGroups = pgTable("budget_category_groups", {
   id: uuid("id").defaultRandom().primaryKey(),
   userId: userId(),
   name: text("name").notNull(),
+  sortOrder: integer("sort_order").notNull().default(0),
 }, t => [
   unique("budget_category_groups_user_id_id_key").on(t.userId, t.id),
   unique("budget_category_groups_user_id_name_key").on(t.userId, t.name),
@@ -103,6 +104,7 @@ export const budgetCategories = pgTable("budget_categories", {
   targetAmount: bigint("target_amount", { mode: "number" }),
   targetPeriod: text("target_period"),
   warningThreshold: integer("warning_threshold").notNull().default(75),
+  sortOrder: integer("sort_order").notNull().default(0),
 }, t => [
   unique("budget_categories_user_id_name_key").on(t.userId, t.name),
   unique("budget_categories_user_id_id_key").on(t.userId, t.id),
