@@ -11,7 +11,7 @@ function readFilters(): Filters {
   return Object.fromEntries(filterKeys.map(key => [key, params.get(key) || ""])) as Filters;
 }
 
-export default function TransactionList({ transactions, accounts, categories, busy, locale, defaultCurrency, firstDayOfWeek, onCategoryChange }: {
+export default function TransactionList({ transactions, accounts, categories, busy, locale, defaultCurrency, firstDayOfWeek, onCategoryChange, onEdit }: {
   transactions: Transaction[];
   accounts: Account[];
   categories: Category[];
@@ -20,6 +20,7 @@ export default function TransactionList({ transactions, accounts, categories, bu
   defaultCurrency: string;
   firstDayOfWeek: 0 | 1;
   onCategoryChange: (transaction: Transaction, categoryId: string) => void;
+  onEdit: (transaction: Transaction, trigger: HTMLButtonElement) => void;
 }) {
   const [filters, setFilters] = useState<Filters>(emptyFilters);
 
@@ -74,11 +75,17 @@ export default function TransactionList({ transactions, accounts, categories, bu
       {matches.length === 0 ? <div className="py-4 text-sm"><p>No transactions match your filters.</p></div> :
         <ul className="mt-2 divide-y divide-slate-100 dark:divide-slate-700">{matches.map(t => {
           const title = t.description.trim() || (t.kind === "adjustment" ? "Balance adjustment" : t.kind[0].toUpperCase() + t.kind.slice(1));
-          const editable = t.kind === "expense" || (t.kind === "transfer" && t.budget_effect === "loan_repayment");
+          const protectedEntry = Boolean(t.protected_reason) || t.kind === "adjustment";
+          const canEdit = !protectedEntry;
+          const editable = !protectedEntry && (t.kind === "expense" || (t.kind === "transfer" && t.budget_effect === "loan_repayment"));
           return <li key={t.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
             <div className="min-w-0"><strong className="break-words text-sm">{title}</strong><p className="mt-1 break-words text-xs text-slate-600 dark:text-slate-400">{formatDate(t.date, locale)} · {t.kind} · {accounts.find(a => a.id === t.account_id)?.name}{t.kind === "transfer" ? ` → ${accounts.find(a => a.id === t.destination_account_id)?.name}` : ""}{t.payee ? ` · ${t.payee}` : ""}</p>
-              {editable ? <select aria-label={`Category for ${title} on ${t.date}`} className="mt-2 min-h-11 max-w-full rounded-full border border-blue-200 bg-blue-50 px-3 text-sm text-blue-900 focus:outline focus:outline-2 focus:outline-offset-2 focus:outline-blue-600 disabled:opacity-50 dark:border-blue-700 dark:bg-blue-900 dark:text-blue-100" value={t.category_id || ""} disabled={busy} onChange={e => onCategoryChange(t, e.target.value)}>{!t.category_id && <option value="">Uncategorized</option>}{categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select> : <span className="mt-2 inline-block rounded-full bg-slate-100 px-3 py-1 text-xs text-slate-700 dark:bg-slate-700 dark:text-slate-200">Uncategorized</span>}
-            </div><span className="text-sm font-semibold tabular-nums">{money(t)}</span>
+              {editable ? <select aria-label={`Category for ${title} on ${t.date}`} className="mt-2 min-h-11 max-w-full rounded-full border border-blue-200 bg-blue-50 px-3 text-sm text-blue-900 focus:outline focus:outline-2 focus:outline-offset-2 focus:outline-blue-600 disabled:opacity-50 dark:border-blue-700 dark:bg-blue-900 dark:text-blue-100" value={t.category_id || ""} disabled={busy} onChange={e => onCategoryChange(t, e.target.value)}>{!t.category_id && <option value="">Uncategorized</option>}{categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
+                : protectedEntry ? <p className="mt-2 text-xs text-amber-800 dark:text-amber-300">Protected from edits. Reconcile to correct the balance, or delete it from account details if removing it.</p>
+                  : <span className="mt-2 inline-block rounded-full bg-slate-100 px-3 py-1 text-xs text-slate-700 dark:bg-slate-700 dark:text-slate-200">Uncategorized</span>}
+            </div><div className="flex items-center gap-2"><span className="text-sm font-semibold tabular-nums">{money(t)}</span>
+              {canEdit && <button type="button" aria-label={`Edit ${title}`} aria-haspopup="dialog" aria-controls="add-transaction-dialog" className="min-h-11 rounded-lg px-3 text-sm font-semibold text-blue-800 underline hover:bg-blue-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-50 dark:text-blue-300 dark:hover:bg-blue-900/30" disabled={busy} onClick={event => onEdit(t, event.currentTarget)}>Edit</button>}
+            </div>
           </li>;
         })}</ul>}
     </div>

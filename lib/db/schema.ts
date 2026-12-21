@@ -129,6 +129,9 @@ export const budgetTransactions = pgTable("budget_transactions", {
   kind: text("kind").notNull(),
   adjustmentDirection: text("adjustment_direction"),
   budgetEffect: text("budget_effect").notNull().default("none"),
+  recurringSeriesId: uuid("recurring_series_id"),
+  recurringScheduledDate: date("recurring_scheduled_date"),
+  protectedReason: text("protected_reason"),
 }, t => [
   foreignKey({ name: "budget_tx_account_fk", columns: [t.userId, t.accountId], foreignColumns: [budgetAccounts.userId, budgetAccounts.id] }),
   foreignKey({ name: "budget_tx_destination_fk", columns: [t.userId, t.destinationAccountId], foreignColumns: [budgetAccounts.userId, budgetAccounts.id] }),
@@ -143,6 +146,8 @@ export const budgetTransactions = pgTable("budget_transactions", {
     or (${t.kind} = 'adjustment' and ${t.categoryId} is null and ${t.destinationAccountId} is null)`),
   check("budget_transactions_adjustment_check", sql`(${t.kind} = 'adjustment' and ${t.adjustmentDirection} is not null and ${t.adjustmentDirection} in ('increase', 'decrease')) or (${t.kind} <> 'adjustment' and ${t.adjustmentDirection} is null)`),
   check("budget_transactions_budget_effect_check", sql`(${t.kind} = 'transfer' and ${t.budgetEffect} in ('none', 'loan_disbursement', 'loan_repayment')) or (${t.kind} <> 'transfer' and ${t.budgetEffect} = 'none')`),
+  check("budget_transactions_recurring_link_check", sql`(${t.recurringSeriesId} is null and ${t.recurringScheduledDate} is null) or (${t.recurringSeriesId} is not null and ${t.recurringScheduledDate} is not null)`),
+  check("budget_transactions_protected_reason_check", sql`${t.protectedReason} is null or ${t.protectedReason} in ('opening_balance', 'reconciliation')`),
   ownerPolicy(t.userId),
   ...oauthReadOnlyPolicies(),
 ]).enableRLS();

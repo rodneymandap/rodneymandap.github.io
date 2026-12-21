@@ -314,6 +314,7 @@ export default function BudgetPage() {
   const [recurringEnd, setRecurringEnd] = useState("");
   const [transactionOpen, setTransactionOpen] = useState(false);
   const [transactionAccountId, setTransactionAccountId] = useState("");
+  const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
   const transactionDialogRef = useRef<HTMLDialogElement>(null);
   const transactionTriggerRef = useRef<HTMLButtonElement>(null);
   const transactionDialogWasOpen = useRef(false);
@@ -431,7 +432,7 @@ export default function BudgetPage() {
         readAll<Account>(client, "budget_accounts", "id,name,type,icon,color,currency_code,exchange_rate", "id"),
         readAll<Category>(client, "budget_categories", "id,name,icon,color,group_id,description,notes,target_amount,target_period,warning_threshold", "id"),
         readAll<CategoryGroup>(client, "budget_category_groups", "id,name", "id"),
-        readAll<Transaction>(client, "budget_transactions", "id,account_id,destination_account_id,category_id,date,description,payee,amount,kind,adjustment_direction,budget_effect", "id"),
+        readAll<Transaction>(client, "budget_transactions", "id,account_id,destination_account_id,category_id,date,description,payee,amount,kind,adjustment_direction,budget_effect,recurring_series_id,recurring_scheduled_date,protected_reason", "id"),
         readAll<Assignment>(client, "budget_assignments", "category_id,month,amount", "category_id"),
         readAll<LoanSchedule>(client, "budget_loan_schedules", "account_id,principal,annual_rate_bps,term_months,first_due_date,installments", "account_id"),
         readAll<SavingsGoal>(client, "budget_savings_goals", "id,name,target_amount,deadline,category_id,account_id,archived_at,created_at", "deadline"),
@@ -615,6 +616,16 @@ export default function BudgetPage() {
     if (kind !== "transfer" && !payee.trim()) {
       setError(kind === "income" ? "Enter who the money was received from." : "Enter a payee."); return;
     }
+    if (editingTransaction) {
+      await perform(() => client!.rpc("update_budget_transaction", {
+        p_transaction_id: editingTransaction.id, p_amount: cents, p_date: date, p_description: description.trim(),
+        p_payee: kind === "transfer" ? null : payee.trim(),
+        p_category_id: kind === "expense" || (kind === "transfer" && budgetEffect === "loan_repayment") ? category : null,
+      }), () => {
+        resetTransactionDraft(); setTransactionOpen(false); setReconcileNotice("Transaction updated.");
+      });
+      return;
+    }
     if (frequency && kind !== "transfer") {
       if (recurringEnd && recurringEnd < date) { setError("The recurring end date must not be before the transaction date."); return; }
       await perform(() => client!.rpc("create_recurring_transaction", {
@@ -633,14 +644,26 @@ export default function BudgetPage() {
   }
   function resetTransactionDraft() {
     setAmount(""); setDescription(""); setPayee(""); setDate(today()); setKind("expense"); setDestination(""); setBudgetEffect("none"); setCategory(""); setFrequency(""); setRecurringEnd("");
+    setEditingTransaction(null);
   }
   function closeTransactionDialog() {
     if (busy) return;
     setTransactionOpen(false); resetTransactionDraft(); setError("");
   }
-  function openTransactionDialog(trigger: HTMLButtonElement, accountId = "") {
+  function openTransactionDialog(trigger: HTMLButtonElement, accountId = "", transaction?: Transaction) {
     transactionTriggerRef.current = trigger;
-    setTransactionAccountId(accountId || accounts[0]?.id || "");
+    setEditingTransaction(transaction ?? null);
+    setTransactionAccountId(transaction?.account_id ?? (accountId || accounts[0]?.id || ""));
+    setKind(transaction?.kind === "income" || transaction?.kind === "transfer" ? transaction.kind : "expense");
+    setAmount(transaction ? formatCurrencyInput(transaction.amount, accounts.find(item => item.id === transaction.account_id)?.currency_code ?? "PHP", preferences.locale) : "");
+    setDescription(transaction?.description ?? "");
+    setPayee(transaction?.payee ?? "");
+    setDate(transaction?.date ?? today());
+    setDestination(transaction?.destination_account_id ?? "");
+    setBudgetEffect(transaction?.budget_effect ?? "none");
+    setCategory(transaction?.category_id ?? "");
+    setFrequency("");
+    setRecurringEnd("");
     setError(""); setReconcileNotice(""); setTransactionOpen(true);
   }
   function showAccountsForTransactions() {
@@ -650,12 +673,15 @@ export default function BudgetPage() {
   }
   async function deleteTransaction(transaction: Transaction) {
     if (!client) return;
-    const message = transaction.kind === "transfer" ? "Delete this transfer from both accounts?" : "Delete this transaction?";
+    const protectedEntry = Boolean(transaction.protected_reason) || transaction.kind === "adjustment";
+    const message = protectedEntry
+      ? "Delete this protected balance entry? This changes the account's recorded balance; reconcile instead if you meant to correct it."
+      : transaction.kind === "transfer" ? "Delete this transfer from both accounts?" : "Delete this transaction?";
     if (!window.confirm(message)) return;
     await perform(() => client!.from("budget_transactions").delete().eq("id", transaction.id), () => setReconcileNotice("Transaction deleted."));
   }
   async function recategorize(transaction: Transaction, categoryId: string) {
-    if (!client || !categories.some(item => item.id === categoryId)
+    if (!client || transaction.protected_reason || transaction.kind === "adjustment" || !categories.some(item => item.id === categoryId)
       || !(transaction.kind === "expense" || (transaction.kind === "transfer" && transaction.budget_effect === "loan_repayment"))) return;
     await perform(() => client!.from("budget_transactions").update({ category_id: categoryId }).eq("id", transaction.id));
   }
@@ -833,6 +859,7 @@ export default function BudgetPage() {
         user_id: session.user.id, account_id: selectedAccount.id, category_id: !isLiability(selectedAccount.type) && difference < 0 ? reconcileCategory : null,
         destination_account_id: null, date: today(), kind: isLiability(selectedAccount.type) ? "adjustment" : difference < 0 ? "expense" : "income",
         adjustment_direction: isLiability(selectedAccount.type) ? difference < 0 ? "decrease" : "increase" : null,
+        protected_reason: "reconciliation",
         description: "Balance reconciliation", amount: Math.abs(difference),
       });
     }, () => {
@@ -1063,7 +1090,7 @@ export default function BudgetPage() {
           </details>}
           </aside>
           <div className="min-w-0">
-          {view === "transactions" && <><div className="mb-4 flex justify-end"><button type="button" className={button} disabled={busy} aria-haspopup="dialog" aria-controls="add-transaction-dialog" onClick={startFirstTransaction}>Add transaction</button></div><TransactionList transactions={transactions} accounts={accounts} categories={categories} busy={busy} locale={preferences.locale} defaultCurrency={preferences.default_currency} firstDayOfWeek={preferences.first_day_of_week} onCategoryChange={(transaction, categoryId) => void recategorize(transaction, categoryId)} /></>}
+          {view === "transactions" && <><div className="mb-4 flex justify-end"><button type="button" className={button} disabled={busy} aria-haspopup="dialog" aria-controls="add-transaction-dialog" onClick={startFirstTransaction}>Add transaction</button></div><TransactionList transactions={transactions} accounts={accounts} categories={categories} busy={busy} locale={preferences.locale} defaultCurrency={preferences.default_currency} firstDayOfWeek={preferences.first_day_of_week} onCategoryChange={(transaction, categoryId) => void recategorize(transaction, categoryId)} onEdit={(transaction, trigger) => openTransactionDialog(trigger, "", transaction)} /></>}
           {view === "reports" && <BudgetReports accounts={accounts} categories={categories} transactions={transactions} currency={preferences.default_currency} locale={preferences.locale} money={money} compactMoney={compactMoney} />}
           {view === "settings" && <section className="space-y-5">
             <div><h2 className="text-2xl font-semibold tracking-tight">Settings</h2><p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Choose how amounts and dates are displayed.</p></div>
@@ -1339,7 +1366,13 @@ export default function BudgetPage() {
                     const shownAmount = incoming && t.kind === "transfer" && sourceAccount
                       ? convertCurrencyAmount(t.amount, sourceAccount.currency_code ?? "PHP", shownCurrency, (sourceAccount.exchange_rate ?? 1) / (activeAccount.exchange_rate ?? 1))
                       : t.amount;
-                    return <li key={t.id} className="flex flex-wrap items-start justify-between gap-3 py-3"><div className="min-w-0"><p className="break-words text-sm font-semibold">{transactionTitle(t)}</p><p className="mt-1 break-words text-xs text-slate-600 dark:text-slate-300">{dateLabel(t.date)} · {t.kind === "transfer" ? `${incoming ? "Transfer from" : "Transfer to"} ${counterpart ?? "unknown account"}${t.budget_effect === "loan_repayment" ? ` · Principal payment · ${categories.find(c => c.id === t.category_id)?.name ?? "Unknown category"}` : t.budget_effect === "loan_disbursement" ? " · Loan funding" : ""}` : t.kind === "expense" ? `Expense · ${categories.find(c => c.id === t.category_id)?.name ?? "Unknown category"}` : t.kind === "adjustment" ? "Balance adjustment" : "Income"}{t.payee ? ` · ${t.kind === "income" ? "From" : "To"} ${t.payee}` : ""}</p></div><div className="flex items-center gap-2"><span className={`text-sm font-semibold tabular-nums ${incoming ? "text-emerald-700 dark:text-emerald-400" : ""}`}>{incoming ? "+" : "−"}{money(shownAmount, shownCurrency)}</span><button type="button" className="min-h-11 rounded-lg px-3 text-xs font-medium text-red-800 underline decoration-red-300 underline-offset-4 hover:bg-red-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-600 disabled:opacity-50 dark:text-red-300 dark:hover:bg-red-900/30" disabled={busy} onClick={() => void deleteTransaction(t)}>Delete<span className="sr-only"> {transactionTitle(t)}</span></button></div></li>;
+                    const protectedEntry = Boolean(t.protected_reason) || t.kind === "adjustment";
+                    return <li key={t.id} className="flex flex-wrap items-start justify-between gap-3 py-3"><div className="min-w-0"><p className="break-words text-sm font-semibold">{transactionTitle(t)}</p><p className="mt-1 break-words text-xs text-slate-600 dark:text-slate-300">{dateLabel(t.date)} · {t.kind === "transfer" ? `${incoming ? "Transfer from" : "Transfer to"} ${counterpart ?? "unknown account"}${t.budget_effect === "loan_repayment" ? ` · Principal payment · ${categories.find(c => c.id === t.category_id)?.name ?? "Unknown category"}` : t.budget_effect === "loan_disbursement" ? " · Loan funding" : ""}` : t.kind === "expense" ? `Expense · ${categories.find(c => c.id === t.category_id)?.name ?? "Unknown category"}` : t.kind === "adjustment" ? "Balance adjustment" : "Income"}{t.payee ? ` · ${t.kind === "income" ? "From" : "To"} ${t.payee}` : ""}</p>
+                      {protectedEntry && <p className="mt-2 text-xs text-amber-800 dark:text-amber-300">Balance entries cannot be edited. Reconcile to correct one; delete only if intentionally removing the balance entry.</p>}</div>
+                      <div className="flex flex-wrap items-center gap-2"><span className={`text-sm font-semibold tabular-nums ${incoming ? "text-emerald-700 dark:text-emerald-400" : ""}`}>{incoming ? "+" : "−"}{money(shownAmount, shownCurrency)}</span>
+                        {!protectedEntry && <button type="button" aria-label={`Edit ${transactionTitle(t)}`} aria-haspopup="dialog" aria-controls="add-transaction-dialog" className="min-h-11 rounded-lg px-3 text-sm font-semibold text-blue-800 underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-50 dark:text-blue-300" disabled={busy} onClick={event => openTransactionDialog(event.currentTarget, "", t)}>Edit</button>}
+                        <button type="button" aria-label={`Delete ${transactionTitle(t)}`} className="min-h-11 rounded-lg px-3 text-xs font-medium text-red-800 underline decoration-red-300 underline-offset-4 hover:bg-red-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-600 disabled:opacity-50 dark:text-red-300 dark:hover:bg-red-900/30" disabled={busy} onClick={() => void deleteTransaction(t)}>Delete</button>
+                      </div></li>;
                   })}</ul>}
                 </div>
                 </>}
@@ -1363,14 +1396,15 @@ export default function BudgetPage() {
             </section>}
           </div>
           <dialog ref={transactionDialogRef} id="add-transaction-dialog" aria-modal="true" aria-labelledby="add-transaction-title" onCancel={e => { e.preventDefault(); closeTransactionDialog(); }} className="fixed inset-0 m-auto max-h-[calc(100vh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-y-auto rounded-2xl border border-slate-200 bg-white p-5 text-slate-900 shadow-xl dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 sm:p-6 [&::backdrop]:bg-slate-900/60">
-            <div className="flex items-start justify-between gap-4"><h4 id="add-transaction-title" className="text-xl font-bold">Add transaction</h4><button type="button" aria-label="Close dialog" disabled={busy} onClick={closeTransactionDialog} className={`${secondaryButton} h-11 w-11 shrink-0 text-xl`}>×</button></div>
+            <div className="flex items-start justify-between gap-4"><h4 id="add-transaction-title" className="text-xl font-bold">{editingTransaction ? "Edit transaction" : "Add transaction"}</h4><button type="button" aria-label="Close dialog" disabled={busy} onClick={closeTransactionDialog} className={`${secondaryButton} h-11 w-11 shrink-0 text-xl`}>×</button></div>
             {error && <p role="alert" className="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-900 dark:border-red-800 dark:bg-red-900/30 dark:text-red-200">{error}</p>}
             {transactionOpen && (!accounts.length ? <div className="mt-5 grid justify-items-start gap-4"><p className="text-sm text-slate-600 dark:text-slate-300">Add an account before recording a transaction.</p><button type="button" className={button} onClick={() => { closeTransactionDialog(); openAccountDialog(); }}>Add account</button><button type="button" className={secondaryButton} onClick={closeTransactionDialog}>Cancel</button></div> : <form onSubmit={addTransaction} className="mt-5 grid gap-4">
-              {field("Source account", <select className={input} value={transactionAccountId} disabled={busy} onChange={e => { setTransactionAccountId(e.target.value); setDestination(""); setBudgetEffect("none"); setError(""); }} required><option value="">Select account</option>{accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select>)}
-              {field("Type", <select className={input} value={kind} disabled={busy} onChange={e => { setKind(e.target.value as typeof kind); setBudgetEffect("none"); setError(""); }}><option value="expense">Expense</option><option value="income">Income</option><option value="transfer">Transfer</option></select>)}
+              {editingTransaction && <p className="text-sm text-slate-600 dark:text-slate-300">{editingTransaction.recurring_series_id ? "Only this confirmed occurrence will change; its recurring link and future occurrences are preserved." : kind === "transfer" ? "The amount, date, and description can be changed. Source, destination, and transfer purpose stay unchanged." : "Changes recalculate account balances, budget availability, goals, and reports."}</p>}
+              {field("Source account", <select className={input} value={transactionAccountId} disabled={busy || Boolean(editingTransaction)} onChange={e => { setTransactionAccountId(e.target.value); setDestination(""); setBudgetEffect("none"); setError(""); }} required><option value="">Select account</option>{accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select>)}
+              {field("Type", <select className={input} value={kind} disabled={busy || Boolean(editingTransaction)} onChange={e => { setKind(e.target.value as typeof kind); setBudgetEffect("none"); setError(""); }}><option value="expense">Expense</option><option value="income">Income</option><option value="transfer">Transfer</option></select>)}
               {kind === "expense" && field("Category", <select className={input} value={category} disabled={busy} onChange={e => setCategory(e.target.value)} required><option value="">Select category</option>{categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select>)}
-              {kind === "transfer" && <>{field("Destination account", <select className={input} value={destination} disabled={busy || accounts.length < 2} onChange={e => { setDestination(e.target.value); setBudgetEffect("none"); }} required><option value="">Select account</option>{accounts.filter(a => a.id !== transactionAccountId).map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select>)}{accounts.length < 2 && <p className="text-sm text-slate-600 dark:text-slate-300">Add another account before making a transfer.</p>}
-              {destination && transactionAccount && <>{field("Transfer purpose", <select className={input} value={budgetEffect} disabled={busy} onChange={e => setBudgetEffect(e.target.value as typeof budgetEffect)}><option value="none">Ordinary transfer</option>{transactionAccount.type === "loan" && !isLiability(accounts.find(a => a.id === destination)?.type ?? "other") && <option value="loan_disbursement">Loan funding to budget</option>}{!isLiability(transactionAccount.type) && accounts.find(a => a.id === destination)?.type === "loan" && <option value="loan_repayment">Loan principal payment</option>}</select>)}
+              {kind === "transfer" && <>{field("Destination account", <select className={input} value={destination} disabled={busy || accounts.length < 2 || Boolean(editingTransaction)} onChange={e => { setDestination(e.target.value); setBudgetEffect("none"); }} required><option value="">Select account</option>{accounts.filter(a => a.id !== transactionAccountId).map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select>)}{accounts.length < 2 && <p className="text-sm text-slate-600 dark:text-slate-300">Add another account before making a transfer.</p>}
+              {destination && transactionAccount && <>{field("Transfer purpose", <select className={input} value={budgetEffect} disabled={busy || Boolean(editingTransaction)} onChange={e => setBudgetEffect(e.target.value as typeof budgetEffect)}><option value="none">Ordinary transfer</option>{transactionAccount.type === "loan" && !isLiability(accounts.find(a => a.id === destination)?.type ?? "other") && <option value="loan_disbursement">Loan funding to budget</option>}{!isLiability(transactionAccount.type) && accounts.find(a => a.id === destination)?.type === "loan" && <option value="loan_repayment">Loan principal payment</option>}</select>)}
               {budgetEffect === "loan_disbursement" && <p className="text-sm text-slate-600 dark:text-slate-300">This adds funds to Ready to assign without counting as income.</p>}
               {budgetEffect === "loan_repayment" && <>{field("Principal payment category", <select className={input} value={category} disabled={busy} onChange={e => setCategory(e.target.value)} required><option value="">Select category</option>{categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select>)}<p className="text-sm text-slate-600 dark:text-slate-300">The principal reduces this category’s available balance but is not a cashflow expense. Enter interest separately as an expense on the loan.</p></>}</>}
               </>}
@@ -1378,9 +1412,9 @@ export default function BudgetPage() {
               {field(currencyInputLabel(transactionAccount?.currency_code ?? "PHP"), <input className={input} inputMode="decimal" value={amount} disabled={busy} onChange={e => setAmount(e.target.value)} required />)}
               {field("Date", <input className={input} type="date" max={today()} value={date} disabled={busy} onChange={e => setDate(e.target.value)} required />)}
               {field("Description (optional)", <input className={input} value={description} disabled={busy} onChange={e => setDescription(e.target.value)} maxLength={200} />)}
-              {kind !== "transfer" && <>{field("Repeat", <select className={input} value={frequency} disabled={busy} onChange={e => setFrequency(e.target.value as typeof frequency)}><option value="">Does not repeat</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option><option value="yearly">Yearly</option></select>)}
+              {!editingTransaction && kind !== "transfer" && <>{field("Repeat", <select className={input} value={frequency} disabled={busy} onChange={e => setFrequency(e.target.value as typeof frequency)}><option value="">Does not repeat</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option><option value="yearly">Yearly</option></select>)}
                 {frequency && field("Repeat until (optional)", <input className={input} type="date" min={date} value={recurringEnd} disabled={busy} onChange={e => setRecurringEnd(e.target.value)} />)}</>}
-              <div className="flex flex-wrap gap-3"><button className={button} disabled={busy || (kind === "transfer" && accounts.length < 2)}>{busy ? "Adding…" : "Add transaction"}</button><button type="button" className={secondaryButton} disabled={busy} onClick={closeTransactionDialog}>Cancel</button></div>
+              <div className="flex flex-wrap gap-3"><button className={button} disabled={busy || (kind === "transfer" && accounts.length < 2)}>{busy ? editingTransaction ? "Saving…" : "Adding…" : editingTransaction ? "Save changes" : "Add transaction"}</button><button type="button" className={secondaryButton} disabled={busy} onClick={closeTransactionDialog}>Cancel</button></div>
             </form>)}
           </dialog>
         </div>}

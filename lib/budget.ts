@@ -48,6 +48,9 @@ export type Transaction = {
   kind: "income" | "expense" | "transfer" | "adjustment";
   adjustment_direction?: "increase" | "decrease" | null;
   budget_effect?: "none" | "loan_disbursement" | "loan_repayment";
+  recurring_series_id?: string | null;
+  recurring_scheduled_date?: string | null;
+  protected_reason?: "opening_balance" | "reconciliation" | null;
 };
 export type Assignment = { category_id: string; month: string; amount: number };
 export type SavingsGoal = {
