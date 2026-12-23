@@ -281,7 +281,45 @@ schema model. Use custom Drizzle migrations for future changes to them.
 Vercel and Supabase deploy independently, so a failed or slower database
 deployment does not stop Vercel. Use backward-compatible migrations and review
 both deployment statuses. Configure the repository's CI and Supabase checks as
-required branch checks to prevent merging unverified changes.
+required branch checks to prevent merging unverified changes. Branch checks do
+not order production deployments; release database changes first and verify
+them before deploying application code that requires them.
+
+### Recovering a missing budget column
+
+If the tracker reports that `budget_accounts.exchange_rate_updated_at` is
+missing, do not add the column manually: migration 0017 also backfills data and
+creates triggers, and 0018 depends on it.
+
+1. Compare Vercel's production `NEXT_PUBLIC_SUPABASE_URL` project reference with
+   the intended Supabase project and the project selected in its GitHub
+   integration. Review that project's production deployment logs and confirm
+   the integration uses the production branch, working directory `.`, and
+   **Deploy to production**. Do not expose keys while checking configuration.
+2. Back up the database, then authenticate the Supabase CLI and link this
+   repository to the confirmed project. Run `yarn db:check` and
+   `yarn supabase migration list`. Check the remote history for
+   `20261223162700` (0017) and `20261223164836` (0018), as well as any
+   earlier pending migrations. If local and remote history disagree unexpectedly
+   or the schema has been modified manually, stop and investigate before
+   proceeding; do not repair migration history merely to bypass the discrepancy.
+3. If migrations are pending, run `yarn supabase db push --dry-run` and review
+   the ordered changes and any deployment errors. With the correct project
+   confirmed, run `yarn supabase db push` to apply the pending migrations in
+   order. Do not run a database reset against production.
+4. Rerun `yarn supabase migration list` and confirm both versions are present
+   remotely. In the project's SQL editor, verify the column exists:
+
+   ```sql
+   select column_name, data_type, is_nullable
+   from information_schema.columns
+   where table_schema = 'public' and table_name = 'budget_accounts'
+     and column_name = 'exchange_rate_updated_at';
+   ```
+
+   Then load the deployed budget tracker and check the application and
+   Supabase logs for errors. A matching migration history alone does not prove
+   the application is connected to that database.
 
 ## Getting Started
 
