@@ -97,7 +97,7 @@ export default function BudgetReports({ accounts, categories, transactions, curr
       .dark .budget-reports-print .recharts-legend-item-text { color: #cbd5e1; }
     `}</style>
     <div className="budget-reports-no-print flex flex-wrap items-end justify-between gap-4">
-      <div><h2 id="reports-title" className="text-2xl font-semibold tracking-tight">Reports</h2><p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Explore spending and net worth over time. Transfers are excluded from spending and cashflow reports.</p></div>
+      <div><h2 id="reports-title" className="text-2xl font-semibold tracking-tight">Reports</h2><p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Spending, cashflow, and historical net worth use each transaction side’s recorded conversion; changing today’s manual rates does not restate them. Existing entries without known historical rates use an estimate based on rates available when snapshots were added, not actual historical rates. Current account balances use today’s rates. Transfers are excluded from spending and cashflow reports.</p></div>
       <button type="button" className={button} onClick={() => window.print()}>Print or save report as PDF</button>
     </div>
     <div className={`${panel} budget-reports-no-print flex flex-wrap items-end gap-3`}>
@@ -177,7 +177,7 @@ export default function BudgetReports({ accounts, categories, transactions, curr
         </section>
         <section className={panel} aria-labelledby="net-worth-report-title">
           <h3 id="net-worth-report-title" className="text-lg font-semibold">Net worth by account type</h3>
-          <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Month-end balances in {currency}; liability balances retain their negative sign.</p>
+          <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Month-end net worth in {currency}, using recorded transaction-date conversions rather than today’s account rates; liability balances retain their negative sign.</p>
           <figure aria-label="Net worth history by account type" className="mt-4">
             {netWorthTypes.length === 0 ? <p className="py-8 text-sm text-slate-600 dark:text-slate-300">Add accounts to see net worth history.</p> : <ResponsiveContainer width="100%" height={280} minWidth={0}>
               <LineChart data={report!.netWorthByType} margin={{ top: 8, right: 12, bottom: 8, left: 0 }} accessibilityLayer>

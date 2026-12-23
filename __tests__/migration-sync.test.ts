@@ -64,3 +64,27 @@ test("adds PHP currency defaults without rewriting existing account or transacti
   expect(migration).toContain("budget_accounts_currency_immutable");
   expect(migration).not.toMatch(/UPDATE\s+public\.budget_(accounts|transactions|assignments|savings_goals)/i);
 });
+
+test("backfills explicitly estimated conversions and snapshots future transaction rates", () => {
+  const migration = readFileSync(join(process.cwd(), "drizzle/0017_historical_exchange_rates.sql"), "utf8");
+  expect(migration).toContain("conversion_source = 'legacy_estimate'");
+  expect(migration).toContain("exchange_rate_date = account.exchange_rate_updated_at");
+  expect(migration).toContain("CREATE TRIGGER budget_transaction_conversion_snapshot");
+  expect(migration).toContain("destination_amount\" between 0");
+  expect(migration).not.toContain("GREATEST(1");
+  expect(migration).toContain("NEW.destination_amount := destination_value::bigint");
+  expect(migration).toContain("budget_transactions_destination_amount_check");
+  expect(migration).toContain("NEW.kind IS NOT DISTINCT FROM OLD.kind");
+  expect(migration).toContain("destination_account_id, kind ON public.budget_transactions");
+  expect(migration).toContain("budget_account_exchange_rate_date");
+});
+
+test("backfills destination-side transfer conversions and refreshes them on transaction edits", () => {
+  const migration = readFileSync(join(process.cwd(), "drizzle/0018_sharp_galactus.sql"), "utf8");
+  expect(migration).toContain('"destination_base_amount" bigint');
+  expect(migration).toContain('"destination_exchange_rate_snapshot" numeric(20, 10)');
+  expect(migration).toContain("destination_exchange_rate_date = destination.exchange_rate_updated_at");
+  expect(migration).toContain("CREATE OR REPLACE FUNCTION public.snapshot_budget_transaction_conversion()");
+  expect(migration).toContain("NEW.destination_base_amount := destination_base_value::bigint");
+  expect(migration).toContain("NEW.destination_exchange_rate_date := target_rate_date");
+});

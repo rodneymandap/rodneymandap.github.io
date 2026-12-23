@@ -8,8 +8,8 @@ import {
 
 const pageSize = 500;
 const maxRows = 100000;
-const accountColumns = "id,name,type,currency_code,exchange_rate";
-const transactionColumns = "id,account_id,destination_account_id,category_id,date,description,payee,amount,kind,adjustment_direction,budget_effect";
+const accountColumns = "id,name,type,currency_code,exchange_rate,exchange_rate_updated_at";
+const transactionColumns = "id,account_id,destination_account_id,category_id,date,description,payee,amount,kind,adjustment_direction,budget_effect,base_amount,exchange_rate_snapshot,exchange_rate_date,conversion_source,destination_amount,destination_base_amount,destination_exchange_rate_snapshot,destination_exchange_rate_date";
 
 async function readAll<T>(client: SupabaseClient, table: string, columns: string, ordering: string[]): Promise<T[]> {
   const rows: T[] = [];

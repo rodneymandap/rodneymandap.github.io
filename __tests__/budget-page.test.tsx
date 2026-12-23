@@ -1798,8 +1798,55 @@ test("prevents changing an account currency after transactions exist", async () 
   fireEvent.click(screen.getByRole("button", { name: "accounts" }));
   fireEvent.click(screen.getByRole("button", { name: "View Bank" }));
   fireEvent.click(screen.getByRole("button", { name: "Currency and rate" }));
-  const currencyForm = screen.getByText("Currency cannot be changed after transactions exist. The exchange rate can still be updated.").closest("form");
+  const currencyForm = screen.getByText(/Currency cannot be changed after transactions exist\. The manual rate is used for current account valuations/).closest("form");
   expect(within(currencyForm!).getByLabelText("Account currency")).toBeDisabled();
+});
+
+test("keeps the recorded transfer receipt unchanged after the current rate changes", async () => {
+  rows.budget_accounts = [
+    { id: "usd", name: "Dollar account", type: "checking", currency_code: "USD", exchange_rate: 55.5 },
+    { id: "php", name: "Peso account", type: "cash", currency_code: "PHP", exchange_rate: 1 },
+  ];
+  rows.budget_transactions = [{
+    id: "transfer", account_id: "usd", destination_account_id: "php", category_id: null, date: "2026-01-15",
+    kind: "transfer", description: "Move", payee: null, amount: 10000, base_amount: 555000,
+    exchange_rate_snapshot: 55.5, exchange_rate_date: "2026-01-01T00:00:00Z", conversion_source: "recorded",
+    destination_amount: 555000, destination_base_amount: 555000, destination_exchange_rate_snapshot: 1,
+    destination_exchange_rate_date: "2026-01-01T00:00:00Z",
+  }];
+  render(<BudgetPage />);
+  await screen.findByRole("heading", { name: "Dashboard" });
+  fireEvent.click(screen.getByRole("button", { name: "accounts" }));
+  fireEvent.click(screen.getByRole("button", { name: "View Peso account" }));
+  expect(screen.getByText("+₱5,550.00")).toBeInTheDocument();
+  expect(screen.getByText(/received at 1 PHP =/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "View Dollar account" }));
+  fireEvent.click(screen.getByRole("button", { name: "Currency and rate" }));
+  fireEvent.change(screen.getByLabelText("Exchange rate (1 USD = PHP)"), { target: { value: "60" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save currency" }));
+  await screen.findByText("Current exchange rate updated. Recorded historical conversions are unchanged.");
+  expect(rows.budget_accounts.find(account => account.id === "usd")?.exchange_rate).toBe(60);
+  fireEvent.click(screen.getByRole("button", { name: "View Peso account" }));
+  expect(screen.getByText("+₱5,550.00")).toBeInTheDocument();
+});
+
+test("rejects a transfer that rounds to zero in the destination currency", async () => {
+  rows.budget_accounts = [
+    { id: "usd", name: "Dollar account", type: "checking", currency_code: "USD", exchange_rate: 0.01 },
+    { id: "php", name: "Peso account", type: "cash", currency_code: "PHP", exchange_rate: 1 },
+  ];
+  render(<BudgetPage />);
+  await screen.findByRole("heading", { name: "Dashboard" });
+  fireEvent.click(screen.getByRole("button", { name: "accounts" }));
+  fireEvent.click(screen.getByRole("button", { name: "View Dollar account" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add transaction" }));
+  fireEvent.change(screen.getByLabelText("Type"), { target: { value: "transfer" } });
+  fireEvent.change(screen.getByLabelText("Destination account"), { target: { value: "php" } });
+  fireEvent.change(screen.getByLabelText("Amount (USD)"), { target: { value: "0.01" } });
+  expect(screen.getByText(/This amount rounds to zero in the destination currency/)).toBeInTheDocument();
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Add transaction" }));
+  expect(screen.getByRole("alert")).toHaveTextContent("This transfer rounds to less than one unit");
+  expect(rows.budget_transactions).toHaveLength(0);
 });
 
 test("creates a foreign-currency account without changing its stored opening amount", async () => {

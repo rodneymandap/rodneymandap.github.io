@@ -16,6 +16,9 @@ test("formats and parses minor units for currencies with different precision", (
   expect(formatCurrency(123, "JPY", "ja-JP")).toContain("123");
   expect(parseCurrencyAmount("123", "JPY")).toBe(123);
   expect(parseCurrencyAmount("123.0", "JPY")).toBeNull();
+  expect(parseCurrencyAmount("123", "IDR")).toBe(123);
+  expect(parseCurrencyAmount("123", "HUF")).toBe(123);
+  expect(parseCurrencyAmount("123.0", "HUF")).toBeNull();
   expect(parseCurrencyAmount("1.234", "KWD")).toBe(1234);
   expect(parseCurrencyBalance("-1.25", "USD")).toBe(-125);
   expect(parseCurrencyAmount("1.234,56", "EUR", "de-DE")).toBe(123456);
@@ -27,6 +30,8 @@ test("formats and parses minor units for currencies with different precision", (
 test("converts amounts using default-currency units per account-currency unit", () => {
   expect(convertCurrencyAmount(10000, "USD", "USD", 55.5)).toBe(10000);
   expect(convertCurrencyAmount(10000, "USD", "PHP", 55.5)).toBe(555000);
+  expect(convertCurrencyAmount(100, "USD", "JPY", 150)).toBe(150);
+  expect(convertCurrencyAmount(10000, "USD", "KWD", 0.307)).toBe(30700);
   expect(parseExchangeRate("55.5000000000")).toBe(55.5);
   expect(parseExchangeRate("55,5", "de-DE")).toBe(55.5);
   expect(formatExchangeRate(55.5, "de-DE")).toBe("55,5");

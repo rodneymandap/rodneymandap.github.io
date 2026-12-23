@@ -88,6 +88,62 @@ test("converts account balances and budget activity into the default currency", 
   expect(categoryAvailable("food", "2026-01", assignments, ledger, accounts, "PHP")).toBe(-267500);
 });
 
+test("keeps historical reports, category availability, and transfer balances stable after a rate change", () => {
+  const accounts = [
+    { id: "usd", name: "Dollar account", type: "checking" as const, currency_code: "USD", exchange_rate: 55.5 },
+    { id: "php", name: "Peso account", type: "cash" as const, currency_code: "PHP", exchange_rate: 1 },
+  ];
+  const ledger: Transaction[] = [
+    { ...transactions[0], id: "income", account_id: "usd", amount: 10000, base_amount: 555000, exchange_rate_snapshot: 55.5, conversion_source: "recorded" },
+    { ...transactions[1], id: "expense", account_id: "usd", amount: 2000, base_amount: 111000, exchange_rate_snapshot: 55.5, conversion_source: "recorded" },
+    { ...transactions[2], id: "transfer", account_id: "usd", destination_account_id: "php", amount: 5000, base_amount: 277500, destination_amount: 277500, destination_base_amount: 277500, destination_exchange_rate_snapshot: 1, exchange_rate_snapshot: 55.5, conversion_source: "recorded" },
+  ];
+  const before = budgetReportData(accounts, [], ledger, "2026-01-01", "2026-01-31");
+  const changedRates = accounts.map(account => account.id === "usd" ? { ...account, exchange_rate: 60 } : account);
+  const after = budgetReportData(changedRates, [], ledger, "2026-01-01", "2026-01-31");
+  expect(after.cashflow).toEqual(before.cashflow);
+  expect(after.netWorthByType).toEqual(before.netWorthByType);
+  expect(after.cashflow).toEqual([{ month: "2026-01", income: 555000, expenses: 111000, cashflow: 444000 }]);
+  expect(categoryAvailable("food", "2026-01", assignments, ledger, changedRates, "PHP")).toBe(-91000);
+  expect(readyToAssign("2026-01", [], ledger, changedRates, "PHP")).toBe(555000);
+  expect(accountBalance("php", ledger, changedRates)).toBe(277500);
+  expect(monthlyNetWorth(changedRates, ledger, "2026-01", "PHP").at(-1)?.balance).toBe(444000);
+  expect(dashboardSummary(changedRates, ledger, "2026-01", "PHP").balance).toBe(457500);
+});
+
+test("historical net worth and account-goal pace use the destination transfer conversion", () => {
+  const accounts = [
+    { id: "usd", name: "Dollar account", type: "checking" as const, currency_code: "USD", exchange_rate: 55.5 },
+    { id: "jpy", name: "Yen account", type: "savings" as const, currency_code: "JPY", exchange_rate: 0.37 },
+  ];
+  const transfer: Transaction = {
+    ...transactions[2],
+    id: "cross-currency-transfer",
+    account_id: "usd",
+    destination_account_id: "jpy",
+    amount: 101,
+    date: "2026-01-10",
+    base_amount: 5606,
+    destination_amount: 152,
+    destination_base_amount: 5624,
+    exchange_rate_snapshot: 55.5,
+    destination_exchange_rate_snapshot: 0.37,
+    conversion_source: "recorded",
+  };
+  const changedRates = accounts.map(account => ({
+    ...account,
+    exchange_rate: account.id === "usd" ? 80 : 0.5,
+  }));
+  const report = budgetReportData(accounts, [], [transfer], "2026-01-01", "2026-01-31");
+  expect(report.netWorthByType).toEqual([{ month: "2026-01", checking: -5606, savings: 5624 }]);
+  expect(budgetReportData(changedRates, [], [transfer], "2026-01-01", "2026-01-31").netWorthByType).toEqual(report.netWorthByType);
+  expect(monthlyNetWorth(changedRates, [transfer], "2026-01", "PHP").at(-1)?.balance).toBe(18);
+  expect(savingsGoalMetrics({
+    id: "emergency", name: "Emergency fund", target_amount: 100000, deadline: "2026-12-31",
+    category_id: null, account_id: "jpy", archived_at: null, created_at: "2025-01-01T00:00:00Z",
+  }, [], [transfer], "2026-01-15", accounts, "PHP").monthlyPace).toBe(1874);
+});
+
 test("groups six cashflow months across years, fills gaps, and excludes transfers and out-of-range transactions", () => {
   const series = monthlyCashflow([
     ...transactions,
