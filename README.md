@@ -16,9 +16,22 @@ This is a [Next.js](https://nextjs.org/) project bootstrapped with [`create-next
 The `/budget` route supports cash, checking, savings, e-wallet, credit card,
 loan, and other accounts, each with a currency and manually maintained rate to
 the default currency. Existing accounts default to PHP; new accounts default to
-the configured currency. Transactions stay stored in their account currency,
-while budgets and totals convert at the account's current rate. User settings
-control the default currency, number/date locale, and first day of the week.
+the configured currency. Transaction amounts remain in their account currency;
+at entry, the tracker also records their converted default-currency amount,
+manual rate, and rate date. Budgets, cashflow, and historical net-worth reports
+use those recorded conversions, while current account balances use the current
+manual rates. Cross-currency transfers store the exact rounded amount credited
+to the destination account and both sides' default-currency conversions, so
+later rate changes do not change historical balances or reports. Currency-
+specific minor-unit precision is used when converting amounts.
+
+Migration `0017_historical_exchange_rates` backfills existing transactions
+using each account's current manual rate when the migration runs. These values
+are marked as estimated legacy conversions because the original historical
+rates are unknown; they are not represented as actual historical rates.
+Transaction details show the recorded or estimated conversion and rate date.
+User settings control the default currency, number/date locale, and first day
+of the week.
 The tracker also supports manual income, expenses and transfers, monthly category
 assignments, rollover, and overspending warnings. For non-liability accounts,
 positive opening balances are recorded as income; negative opening balances are
@@ -53,8 +66,10 @@ screen-reader table. A donut chart shows the selected month's spending by catego
 with exact default-currency amounts and localized percentages in its legend. Transfers are
 excluded from cashflow. Existing opening balances and reconciliation adjustments
 remain included according to their original transaction type. A line chart shows
-month-end net worth over the same six-month window, starting with the first recorded
-balance activity. KPI trends compare with the previous month; savings-rate changes
+historical month-end net worth using recorded transaction-date conversions over
+the same six-month window, starting with the first recorded balance activity;
+the current net-worth total uses today's manual rates. KPI trends compare with
+the previous month; savings-rate changes
 are in percentage points, and net-worth changes are in pesos. Category insights
 appear only when both months have spending in that category. Recent transactions
 are independent of the selected month.

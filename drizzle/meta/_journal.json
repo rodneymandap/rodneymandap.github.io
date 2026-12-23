@@ -120,6 +120,20 @@
       "when": 1797817465082,
       "tag": "0016_overconfident_avengers",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1798043220054,
+      "tag": "0017_historical_exchange_rates",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1798044516570,
+      "tag": "0018_sharp_galactus",
+      "breakpoints": true
     }
   ]
 }

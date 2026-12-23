@@ -3,7 +3,7 @@ import { convertCurrencyAmount } from "./budget-format";
 export type AccountType = "cash" | "checking" | "savings" | "e_wallet" | "credit_card" | "loan" | "other";
 export type BudgetColor = "blue" | "emerald" | "amber" | "violet" | "rose" | "cyan" | "orange";
 export type BudgetIcon = "tag" | "home" | "cart" | "car" | "heart" | "leaf" | "star" | "wallet" | "bank";
-export type Account = { id: string; name: string; type: AccountType; icon?: BudgetIcon; color?: BudgetColor; currency_code?: string; exchange_rate?: number };
+export type Account = { id: string; name: string; type: AccountType; icon?: BudgetIcon; color?: BudgetColor; currency_code?: string; exchange_rate?: number; exchange_rate_updated_at?: string };
 export const BUDGET_COLORS: { value: BudgetColor; label: string }[] = [
   { value: "blue", label: "Blue" }, { value: "emerald", label: "Green" }, { value: "amber", label: "Gold" },
   { value: "violet", label: "Violet" }, { value: "rose", label: "Rose" }, { value: "cyan", label: "Cyan" },
@@ -49,6 +49,14 @@ export type Transaction = {
   kind: "income" | "expense" | "transfer" | "adjustment";
   adjustment_direction?: "increase" | "decrease" | null;
   budget_effect?: "none" | "loan_disbursement" | "loan_repayment";
+  base_amount?: number | null;
+  exchange_rate_snapshot?: number | string | null;
+  exchange_rate_date?: string | null;
+  conversion_source?: "recorded" | "legacy_estimate";
+  destination_amount?: number | null;
+  destination_base_amount?: number | null;
+  destination_exchange_rate_snapshot?: number | string | null;
+  destination_exchange_rate_date?: string | null;
   recurring_series_id?: string | null;
   recurring_scheduled_date?: string | null;
   protected_reason?: "opening_balance" | "reconciliation" | null;
@@ -101,6 +109,20 @@ function defaultAmount(amount: number, account: Account, defaultCurrency: string
   return convertCurrencyAmount(amount, account.currency_code ?? "PHP", defaultCurrency, account.exchange_rate ?? 1);
 }
 
+function transactionDefaultAmount(transaction: Transaction, accounts: Account[] | undefined, defaultCurrency: string): number {
+  if (transaction.base_amount !== null && transaction.base_amount !== undefined) return transaction.base_amount;
+  const account = accounts?.find(item => item.id === transaction.account_id);
+  return account ? defaultAmount(transaction.amount, account, defaultCurrency) : transaction.amount;
+}
+
+function transactionDestinationDefaultAmount(transaction: Transaction, accounts: Account[] | undefined, defaultCurrency: string): number {
+  if (transaction.destination_base_amount !== null && transaction.destination_base_amount !== undefined) return transaction.destination_base_amount;
+  const account = accounts?.find(item => item.id === transaction.destination_account_id);
+  return account && transaction.destination_amount !== null && transaction.destination_amount !== undefined
+    ? defaultAmount(transaction.destination_amount, account, defaultCurrency)
+    : transactionDefaultAmount(transaction, accounts, defaultCurrency);
+}
+
 function transferAmount(amount: number, source: Account, destination: Account): number {
   return convertCurrencyAmount(amount, source.currency_code ?? "PHP", destination.currency_code ?? "PHP", (source.exchange_rate ?? 1) / (destination.exchange_rate ?? 1));
 }
@@ -112,6 +134,7 @@ export function accountBalance(id: string, transactions: Transaction[], accounts
     if (tx.kind === "income" && tx.account_id === id) return sum + tx.amount;
     if (tx.kind !== "income" && tx.account_id === id) return sum - tx.amount;
     if (tx.kind === "transfer" && tx.destination_account_id === id) {
+      if (tx.destination_amount !== null && tx.destination_amount !== undefined) return sum + tx.destination_amount;
       const source = accounts?.find(item => item.id === tx.account_id);
       return sum + (account && source ? transferAmount(tx.amount, source, account) : tx.amount);
     }
@@ -125,8 +148,7 @@ export function dashboardSummary(accounts: Account[], transactions: Transaction[
   let expenses = 0;
   for (const transaction of transactions) {
     if (!transaction.date.startsWith(`${month}-`)) continue;
-    const source = accounts.find(account => account.id === transaction.account_id);
-    const amount = source ? defaultAmount(transaction.amount, source, defaultCurrency) : transaction.amount;
+    const amount = transactionDefaultAmount(transaction, accounts, defaultCurrency);
     if (transaction.kind === "income") income += amount;
     if (transaction.kind === "expense") {
       expenses += amount;
@@ -158,8 +180,7 @@ export function monthlyCashflow(transactions: Transaction[], endMonth: string, a
   for (const transaction of transactions) {
     const month = byMonth.get(transaction.date.slice(0, 7));
     if (!month || transaction.kind === "transfer" || transaction.kind === "adjustment") continue;
-    const source = accounts?.find(account => account.id === transaction.account_id);
-    const amount = source ? defaultAmount(transaction.amount, source, defaultCurrency) : transaction.amount;
+    const amount = transactionDefaultAmount(transaction, accounts, defaultCurrency);
     if (transaction.kind === "income") month.income += amount;
     else month.expenses += amount;
     month.cashflow = month.income - month.expenses;
@@ -177,10 +198,26 @@ export function monthlyNetWorth(accounts: Account[], transactions: Transaction[]
   if (!firstMonth) return [];
   return monthlyCashflow([], endMonth)
     .filter(({ month }) => month >= firstMonth)
-    .map(({ month }) => ({
-      month,
-      balance: accounts.reduce((sum, account) => sum + defaultAmount(accountBalance(account.id, relevant.filter(transaction => transaction.date.slice(0, 7) <= month), accounts), account, defaultCurrency), 0),
-    }));
+    .map(({ month }) => {
+      const asOf = `${month}-31`;
+      const balance = relevant.reduce((sum, transaction) => {
+        if (transaction.date > asOf) return sum;
+        const amount = transactionDefaultAmount(transaction, accounts, defaultCurrency);
+        if (transaction.kind === "adjustment") {
+          return transaction.account_id && accountIds.has(transaction.account_id)
+            ? sum + (transaction.adjustment_direction === "increase" ? amount : -amount) : sum;
+        }
+        if (transaction.kind === "income" && accountIds.has(transaction.account_id)) return sum + amount;
+        if (transaction.kind === "expense" && accountIds.has(transaction.account_id)) return sum - amount;
+        if (transaction.kind === "transfer") {
+          return sum + (accountIds.has(transaction.destination_account_id ?? "")
+            ? transactionDestinationDefaultAmount(transaction, accounts, defaultCurrency) : 0)
+            - (accountIds.has(transaction.account_id) ? amount : 0);
+        }
+        return sum;
+      }, 0);
+      return { month, balance };
+    });
 }
 
 export type BudgetReportData = {
@@ -232,8 +269,7 @@ export function budgetReportData(
       && (transaction.kind === "income" || transaction.kind === "expense"),
   );
   const amountInDefaultCurrency = (transaction: Transaction) => {
-    const account = accounts.find(item => item.id === transaction.account_id);
-    return account ? defaultAmount(transaction.amount, account, defaultCurrency) : transaction.amount;
+    return transactionDefaultAmount(transaction, accounts, defaultCurrency);
   };
   const categoryTrend = months.map(month => {
     const row: { month: string; [category: string]: string | number } = { month };
@@ -275,9 +311,21 @@ export function budgetReportData(
     const transactionsAsOf = transactions.filter(transaction => transaction.date <= asOf);
     const row: { month: string; [accountType: string]: string | number } = { month };
     for (const type of accountTypes) row[type] = 0;
-    for (const account of accounts) {
-      const balance = defaultAmount(accountBalance(account.id, transactionsAsOf, accounts), account, defaultCurrency);
-      row[account.type] = Number(row[account.type]) + balance;
+    for (const transaction of transactionsAsOf) {
+      const amount = amountInDefaultCurrency(transaction);
+      const source = accounts.find(account => account.id === transaction.account_id);
+      const destination = accounts.find(account => account.id === transaction.destination_account_id);
+      if (transaction.kind === "adjustment" && source) {
+        row[source.type] = Number(row[source.type]) + (transaction.adjustment_direction === "increase" ? amount : -amount);
+      } else if (transaction.kind === "income" && source) {
+        row[source.type] = Number(row[source.type]) + amount;
+      } else if (transaction.kind === "expense" && source) {
+        row[source.type] = Number(row[source.type]) - amount;
+      } else if (transaction.kind === "transfer") {
+        if (source) row[source.type] = Number(row[source.type]) - amount;
+        if (destination) row[destination.type] = Number(row[destination.type])
+          + transactionDestinationDefaultAmount(transaction, accounts, defaultCurrency);
+      }
     }
     return row;
   });
@@ -313,8 +361,7 @@ export function categoryAvailable(id: string, month: string, assignments: Assign
   const assigned = assignments.filter(a => a.category_id === id && a.month <= end).reduce((s, a) => s + a.amount, 0);
   const spent = transactions.filter(t => (t.kind === "expense" || t.budget_effect === "loan_repayment") && t.category_id === id && t.date <= end)
     .reduce((sum, transaction) => {
-      const source = accounts?.find(account => account.id === transaction.account_id);
-      return sum + (source ? defaultAmount(transaction.amount, source, defaultCurrency) : transaction.amount);
+      return sum + transactionDefaultAmount(transaction, accounts, defaultCurrency);
     }, 0);
   return assigned - spent;
 }
@@ -323,8 +370,7 @@ export function categorySpendingStatus(category: Category, month: string, assign
   const available = categoryAvailable(category.id, month, assignments, transactions, accounts, defaultCurrency);
   const spent = transactions.filter(t => (t.kind === "expense" || t.budget_effect === "loan_repayment") && t.category_id === category.id && t.date.slice(0, 7) === month)
     .reduce((sum, transaction) => {
-      const source = accounts.find(account => account.id === transaction.account_id);
-      return sum + (source ? defaultAmount(transaction.amount, source, defaultCurrency) : transaction.amount);
+      return sum + transactionDefaultAmount(transaction, accounts, defaultCurrency);
     }, 0);
   const budget = Math.max(0, available + spent) || category.target_amount || 0;
   const percent = budget > 0 ? spent / budget * 100 : 0;
@@ -336,8 +382,7 @@ export function readyToAssign(month: string, assignments: Assignment[], transact
   const end = `${month}-31`;
   const income = transactions.filter(t => (t.kind === "income" || t.budget_effect === "loan_disbursement") && t.date <= end)
     .reduce((sum, transaction) => {
-      const source = accounts?.find(account => account.id === transaction.account_id);
-      return sum + (source ? defaultAmount(transaction.amount, source, defaultCurrency) : transaction.amount);
+      return sum + transactionDefaultAmount(transaction, accounts, defaultCurrency);
     }, 0);
   const assigned = assignments.filter(a => a.month <= end).reduce((s, a) => s + a.amount, 0);
   return income - assigned;
@@ -379,21 +424,18 @@ export function savingsGoalMetrics(
           && transaction.date.slice(0, 7) === contributionMonth
           && (transaction.kind === "expense" || transaction.budget_effect === "loan_repayment"))
         .reduce((sum, transaction) => {
-          const account = accounts?.find(item => item.id === transaction.account_id);
-          return sum + (account ? defaultAmount(transaction.amount, account, defaultCurrency) : transaction.amount);
+          return sum + transactionDefaultAmount(transaction, accounts, defaultCurrency);
         }, 0);
     } else if (goal.account_id) {
       netContribution += transactions
         .filter(transaction => transaction.date.slice(0, 7) === contributionMonth && transaction.kind !== "adjustment")
         .reduce((sum, transaction) => {
           if (transaction.account_id === goal.account_id) {
-            const account = accounts?.find(item => item.id === transaction.account_id);
-            const amount = account ? defaultAmount(transaction.amount, account, defaultCurrency) : transaction.amount;
+            const amount = transactionDefaultAmount(transaction, accounts, defaultCurrency);
             return sum + (transaction.kind === "income" ? amount : -amount);
           }
           if (transaction.kind === "transfer" && transaction.destination_account_id === goal.account_id) {
-            const source = accounts?.find(item => item.id === transaction.account_id);
-            return sum + (source ? defaultAmount(transaction.amount, source, defaultCurrency) : transaction.amount);
+            return sum + transactionDestinationDefaultAmount(transaction, accounts, defaultCurrency);
           }
           return sum;
         }, 0);
