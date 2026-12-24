@@ -173,7 +173,7 @@ To configure the existing Supabase and Vercel GitHub integrations:
 The tracker requires a network connection. Its data is stored in Supabase, not
 in the browser; configure backups in Supabase as appropriate for your data.
 
-### Read-only MCP connections
+### MCP connections
 
 The MCP endpoint allows a connected AI application to read the signed-in
 owner's accounts, transactions, monthly budget and recurring entries. The
@@ -210,14 +210,27 @@ the owner through the database; the app does not yet have a statement editor.
 Null means unknown, not zero. The tool lists missing fields and flags snapshots
 older than 45 days or past their due date as stale. It cannot reconstruct prior
 snapshots; a snapshot dated after the requested as-of date is withheld.
+
+`get_cashflow_forecast` projects daily liquid-account balances for 30 days by
+default; set `days` from 1 to 366 for a custom horizon (including 60 or 90 days).
+It includes recorded future transactions, recurring items and loan installments,
+identifies shortfalls and high-impact obligations, and reports assumptions and
+data quality. Credit limits are excluded, transfers remain transfers, and
+balances in other currencies use current account rates. Loan installments
+without an identifiable cash repayment account are returned as unallocated
+obligations rather than applied to an arbitrary account.
+`simulate_cashflow` compares the same baseline with additive hypothetical
+income, expense or repayment entries. Both forecast tools are read-only and do
+not change budget records.
+
 The OAuth token can also read other budget tables permitted by owner RLS, even
 when no MCP tool exposes them.
 
 Before enabling connections:
 
 1. Deploy and verify the `0014_nice_ken_ellis` database migration **before**
-   enabling Supabase OAuth. It prevents OAuth-client tokens from writing to the
-   budget tables, including through invoker-security RPCs, and prevents them
+   enabling Supabase OAuth. It prevents OAuth-client tokens from writing directly
+   to budget tables, including through invoker-security RPCs, and prevents them
    from administering invitations. This restriction applies to **all OAuth
    clients in the project**, not only this MCP endpoint; ordinary user sessions
    retain existing access.
@@ -244,6 +257,59 @@ particular resource: Supabase's resource-audience binding remains an
 may also be accepted by other services in the same project. Review those
 services' permissions before enabling OAuth and do not treat these tokens as
 MCP-only credentials.
+
+#### MCP contracts and safe smoke testing
+
+The canonical endpoint is `/api/mcp` (no trailing slash); discovery is at
+`/.well-known/oauth-protected-resource/api/mcp`. OAuth identity scopes do not
+grant resource-specific permissions: the endpoint requires an authenticated
+Supabase OAuth client token and an allowlisted budget owner. Reads are limited
+by owner RLS. Direct OAuth writes are blocked, but the
+`preview_create_transaction` and `confirm_create_transaction` tools can write
+through security-definer RPCs when a separate, unexpired, unrevoked
+`create_transaction` grant exists for the client and budget or account.
+Preview returns a five-minute confirmation token; confirmation requires that
+token, the unchanged payload, and an idempotency key (8–200 characters).
+Retry an uncertain result with the same key and payload. The preview creates
+confirmation/audit records but does not create a transaction.
+
+| Example request | Tool |
+| --- | --- |
+| List my balances | `list_accounts` |
+| Show December's category budget | `get_budget` (`month`: `YYYY-MM`) |
+| Summarize my finances or alerts | `get_financial_summary`, `get_budget_alerts` |
+| Show upcoming bills | `get_upcoming_bills` |
+| Find transactions by date, account, category or payee | `list_transactions` (`limit`, `offset`) |
+| Show recurring rules and occurrences | `list_recurring` |
+| Record a transaction after explicit confirmation | `preview_create_transaction`, then `confirm_create_transaction` |
+
+Amounts are integer minor units, not decimal currency amounts. Transaction
+pagination returns `next_offset`, or `null` at the end. Tool validation failures
+are MCP error results; write RPC results use `ok: false` with error codes
+`authentication`, `validation`, `conflict`, `retryable`, or `server`.
+Requests without valid authentication receive HTTP 401; a non-OAuth token or
+non-owner receives 403, and configuration or owner-check failures return 503.
+
+For a repeatable **local-only** Inspector smoke test:
+
+1. Start the isolated local stack as described below, enable its OAuth server
+   and dynamic client registration, and set `MCP_RESOURCE_URL` to
+   `http://localhost:3000/api/mcp` before starting `yarn dev`. Configure the
+   local OAuth consent path as described above. Use only the local test user;
+   never copy production credentials or data.
+2. Launch [MCP Inspector](https://github.com/modelcontextprotocol/inspector)
+   using its documented installation instructions. Select Streamable HTTP,
+   enter the canonical endpoint and complete OAuth consent.
+3. Initialize and list tools, then call `list_accounts`, `list_transactions`
+   and `list_recurring` with test data. Check empty results and pagination.
+   Do not call write tools during a read-only smoke test. To test writes, use
+   only disposable local data, create an explicit local write grant, preview,
+   confirm, and retry with the same idempotency key.
+
+CI runs the HTTP protocol tests using an in-memory data fixture, and applies the
+checked-in migrations to a separate disposable PostgreSQL database for RLS and
+write RPC checks. It does not use production credentials. The SQL test emulates
+Supabase JWT claims; it does not replace an end-to-end OAuth login test.
 
 ### Local budget development
 

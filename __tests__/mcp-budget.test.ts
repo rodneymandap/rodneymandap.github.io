@@ -593,4 +593,115 @@ describe("budget MCP tools", () => {
       data.budget_preferences = original.preferences;
     }
   });
+
+  it("projects liquid cashflow and compares hypothetical changes without counting recorded occurrences twice", async () => {
+    const original = {
+      accounts: data.budget_accounts,
+      recurring: data.budget_recurring_series,
+      occurrences: data.budget_recurring_occurrences,
+      transactions: data.budget_transactions,
+      schedules: data.budget_loan_schedules,
+      preferences: data.budget_preferences,
+    };
+    const bank = "00000000-0000-4000-8000-000000000001";
+    const dollar = "00000000-0000-4000-8000-000000000002";
+    const loan = "00000000-0000-4000-8000-000000000003";
+    const card = "00000000-0000-4000-8000-000000000004";
+    data.budget_accounts = [
+      { id: bank, name: "Bank", type: "checking", currency_code: "PHP", exchange_rate: 1 },
+      { id: dollar, name: "Dollar savings", type: "savings", currency_code: "USD", exchange_rate: 60 },
+      { id: loan, name: "Loan", type: "loan", currency_code: "PHP", exchange_rate: 1 },
+      { id: card, name: "Card", type: "credit_card", currency_code: "PHP", exchange_rate: 1 },
+    ];
+    data.budget_recurring_series = [
+      {
+        id: "rent", account_id: bank, category_id: null, kind: "expense", description: "Rent",
+        payee: "Landlord", amount: 3000, start_date: "2026-01-01", end_date: null,
+        frequency: "weekly", active: 1,
+      },
+      {
+        id: "salary", account_id: bank, category_id: null, kind: "income", description: "Salary",
+        payee: "Employer", amount: 5000, start_date: "2026-01-01", end_date: null,
+        frequency: "monthly", active: 1,
+      },
+    ];
+    data.budget_recurring_occurrences = [
+      { series_id: "rent", scheduled_date: "2026-01-08", status: "pending", amount: 3500, description: "Overdue rent" },
+      { series_id: "rent", scheduled_date: "2026-01-15", status: "skipped", amount: null, description: null },
+      { series_id: "rent", scheduled_date: "2026-01-22", status: "pending", amount: 3000, description: null },
+    ];
+    data.budget_transactions = [
+      {
+        id: "opening", account_id: bank, destination_account_id: null, category_id: null,
+        date: "2026-01-01", amount: 20000, kind: "income",
+      },
+      {
+        id: "loan-payment", account_id: bank, destination_account_id: loan, category_id: null,
+        date: "2026-01-10", amount: 2000, destination_amount: 2000, kind: "transfer", budget_effect: "loan_repayment",
+      },
+      {
+        id: "recorded-rent", account_id: bank, destination_account_id: null, category_id: null,
+        date: "2026-01-22", amount: 2500, kind: "expense", recurring_series_id: "rent", recurring_scheduled_date: "2026-01-22",
+      },
+      {
+        id: "transfer", account_id: bank, destination_account_id: dollar, category_id: null,
+        date: "2026-01-22", amount: 1000, destination_amount: 17, kind: "transfer",
+      },
+      {
+        id: "card-purchase", account_id: card, destination_account_id: null, category_id: null,
+        date: "2026-01-23", amount: 10000, kind: "expense",
+      },
+    ];
+    data.budget_loan_schedules = [{
+      account_id: loan, principal: 4000, annual_rate_bps: 0, term_months: 1,
+      first_due_date: "2026-01-25", installments: [{ due_date: "2026-01-25", payment: 4000 }],
+    }];
+    data.budget_preferences = [{ default_currency: "PHP" }];
+
+    try {
+      createBudgetMcpServer(clientWith());
+      const forecastArgs = { days: 30, timezone: "UTC", as_of: "2026-01-20T00:00:00Z" };
+      expect(mockToolConfigs.get_cashflow_forecast.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false });
+      expect(mockToolConfigs.simulate_cashflow.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false });
+      expect(mockToolConfigs.get_cashflow_forecast.inputSchema.safeParse({ days: 90 }).success).toBe(true);
+      expect(mockToolConfigs.get_cashflow_forecast.inputSchema.safeParse({ days: 367 }).success).toBe(false);
+
+      const forecast = JSON.parse((await mockTools.get_cashflow_forecast(forecastArgs as never)).content[0].text);
+      expect(forecast.period).toMatchObject({ from: "2026-01-20", to: "2026-02-18", days: 30 });
+      expect(forecast.starting_balances).toEqual({ [bank]: 18000, [dollar]: 0 });
+      expect(forecast.items).toEqual(expect.arrayContaining([
+        expect.objectContaining({ source: "recurring", scheduled_date: "2026-01-08", date: "2026-01-20", overdue: true, amount: 3500 }),
+        expect.objectContaining({ source: "transaction", scheduled_date: "2026-01-22", amount: 2500 }),
+        expect.objectContaining({ source: "loan_schedule", date: "2026-01-25", amount: 4000 }),
+        expect.objectContaining({ source: "recurring", scheduled_date: "2026-01-29", status: "estimated" }),
+        expect.objectContaining({ source: "recurring", scheduled_date: "2026-02-01", kind: "income" }),
+      ]));
+      expect(forecast.items.filter((item: { source: string; scheduled_date: string }) =>
+        item.source === "recurring" && item.scheduled_date === "2026-01-22",
+      )).toHaveLength(0);
+      expect(forecast.daily.find((day: { date: string }) => day.date === "2026-01-22").account_balances)
+        .toEqual({ [bank]: 11000, [dollar]: 17 });
+      expect(forecast.assumptions).toEqual(expect.arrayContaining([
+        expect.stringContaining("Credit limits are excluded"),
+        expect.stringContaining("current account exchange rates"),
+      ]));
+
+      const simulated = JSON.parse((await mockTools.simulate_cashflow({
+        ...forecastArgs,
+        changes: [{
+          date: "2026-02-01", kind: "income", account_id: bank, amount: 4000, description: "Bonus",
+        }],
+      } as never)).content[0].text);
+      expect(simulated.impact.ending_balance_change).toBe(4000);
+      expect(simulated.impact.daily_balance_changes.find((day: { date: string }) => day.date === "2026-02-01"))
+        .toEqual({ date: "2026-02-01", balance_change: 4000 });
+    } finally {
+      data.budget_accounts = original.accounts;
+      data.budget_recurring_series = original.recurring;
+      data.budget_recurring_occurrences = original.occurrences;
+      data.budget_transactions = original.transactions;
+      data.budget_loan_schedules = original.schedules;
+      data.budget_preferences = original.preferences;
+    }
+  });
 });
