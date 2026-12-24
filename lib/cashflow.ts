@@ -60,9 +60,14 @@ export function projectCashflow(
     0,
   );
   const daily: Record<string, unknown>[] = [];
-  let lowest = { date: from, balance: totalBalance() };
-  let firstShortfall: { date: string; balance: number } | null = null;
+  const initialBalance = totalBalance();
+  let lowest = { date: from, balance: initialBalance };
+  let firstShortfall: { date: string; balance: number } | null =
+    initialBalance < 0 ? { date: from, balance: initialBalance } : null;
   const accountShortfalls = new Map<string, string>();
+  for (const account of liquidAccounts) {
+    if ((balances.get(account.id) ?? 0) < 0) accountShortfalls.set(account.id, from);
+  }
 
   for (let offset = 0, date = from; date <= to; offset += 1, date = addDays(from, offset + 1)) {
     const dayItems = (itemsByDate.get(date) ?? []).sort((a, b) =>
