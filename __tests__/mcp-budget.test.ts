@@ -99,6 +99,48 @@ describe("budget MCP tools", () => {
     expect(budget.categories[0]).toEqual(expect.objectContaining({ assigned: 5000, spent: 2000, available: 3000 }));
   });
 
+  it("returns card reserves and distinct unfunded-debt alerts from shared budget calculations", async () => {
+    const original = {
+      accounts: data.budget_accounts,
+      categories: data.budget_categories,
+      assignments: data.budget_assignments,
+      transactions: data.budget_transactions,
+    };
+    data.budget_accounts = [
+      { id: "bank", name: "Bank", type: "checking", currency_code: "PHP", exchange_rate: "1" },
+      { id: "card", name: "Travel Card", type: "credit_card", currency_code: "PHP", exchange_rate: "1" },
+    ];
+    data.budget_categories = [
+      { id: "food", name: "Groceries", group_id: "needs", description: "", notes: "", target_amount: null, target_period: null, warning_threshold: 75 },
+      { id: "payment", name: "Travel Card internal", group_id: "cards", description: "", notes: "", target_amount: null, target_period: null, warning_threshold: 75, credit_card_account_id: "card" },
+    ];
+    data.budget_assignments = [{ category_id: "food", month: "2026-12-01", amount: 50000 }];
+    data.budget_transactions = [
+      { id: "income", account_id: "bank", kind: "income", date: "2026-12-01", amount: 100000 },
+      { id: "purchase", account_id: "card", category_id: "food", kind: "expense", date: "2026-12-02", amount: 100000, credit_card_reserve_eligible: true },
+    ];
+    try {
+      createBudgetMcpServer(clientWith());
+      const budget = JSON.parse((await mockTools.get_budget({ month: "2026-12" } as never)).content[0].text);
+      expect(budget.credit_card_payments).toEqual([expect.objectContaining({
+        account_id: "card", category_id: "payment", reserved: 50000, owed: 100000, unfunded: 50000,
+      })]);
+      expect(budget.categories.find((category: { id: string }) => category.id === "payment")).toEqual(expect.objectContaining({
+        name: "Travel Card Payment", reserved: 50000, owed: 100000, unfunded: 50000, available: 50000,
+      }));
+      const alerts = JSON.parse((await mockTools.get_budget_alerts({ month: "2026-12", as_of: "2026-12-31T12:00:00Z" } as never)).content[0].text);
+      expect(alerts.alerts).toContainEqual(expect.objectContaining({
+        type: "credit_card_reserve_shortfall", account: "Travel Card", unfunded_remainder: 50000,
+      }));
+      expect(alerts.alerts).not.toContainEqual(expect.objectContaining({ type: "potential_cash_shortage" }));
+    } finally {
+      data.budget_accounts = original.accounts;
+      data.budget_categories = original.categories;
+      data.budget_assignments = original.assignments;
+      data.budget_transactions = original.transactions;
+    }
+  });
+
   it("uses recorded conversions in budget tools after a manual rate change", async () => {
     const original = {
       accounts: data.budget_accounts,

@@ -5,7 +5,7 @@ import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Cell, Line, LineChart, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import {
   Account, AccountType, ACCOUNT_TYPES, Assignment, BUDGET_COLORS, BUDGET_ICONS, BudgetColor, BudgetIcon, Category, CategoryGroup, DEFAULT_CATEGORIES, SavingsGoal, STARTER_CATEGORY_TEMPLATE, TargetPeriod, Transaction,
-  accountBalance, categoryAvailable, categorySpendingStatus, dashboardSummary, isLiability, monthlyCashflow, monthlyNetWorth, readyToAssign, savingsGoalMetrics, spendingInsights,
+  accountBalance, categoryAvailable, categorySpendingStatus, creditCardPaymentMetrics, dashboardSummary, isLiability, monthlyCashflow, monthlyNetWorth, readyToAssign, savingsGoalMetrics, spendingInsights,
 } from "../lib/budget";
 import LoanScheduleEditor from "../components/loan-schedule-editor";
 import DebtPayoffPlanner from "../components/debt-payoff-planner";
@@ -13,6 +13,7 @@ import TransactionList from "../components/transaction-list";
 import UpcomingBills from "../components/upcoming-bills";
 import { RecurringOccurrence, RecurringSeries, UpcomingOccurrence } from "../lib/recurring";
 import { LoanSchedule } from "../lib/loan-schedule";
+import { LIQUID_ACCOUNT_TYPES } from "../lib/cashflow";
 import BudgetReports from "../components/budget-reports";
 import {
   BudgetPreferences, CURRENCIES, DEFAULT_BUDGET_PREFERENCES, LOCALES, convertCurrencyAmount, formatCompactCurrency,
@@ -330,7 +331,7 @@ export default function BudgetPage() {
   const [date, setDate] = useState(today());
   const [kind, setKind] = useState<"income" | "expense" | "transfer">("expense");
   const [destination, setDestination] = useState("");
-  const [budgetEffect, setBudgetEffect] = useState<"none" | "loan_disbursement" | "loan_repayment">("none");
+  const [budgetEffect, setBudgetEffect] = useState<"none" | "loan_disbursement" | "loan_repayment" | "credit_card_payment">("none");
   const [category, setCategory] = useState("");
   const [frequency, setFrequency] = useState<"" | RecurringSeries["frequency"]>("");
   const [recurringEnd, setRecurringEnd] = useState("");
@@ -457,9 +458,9 @@ export default function BudgetPage() {
     try {
       [loadedAccounts, loadedCategories, loadedGroups, loadedTransactions, loadedAssignments, loadedSchedules, loadedGoals, loadedPreferences, loadedRecurring, loadedOccurrences] = await Promise.all([
         readAll<Account>(client, "budget_accounts", "id,name,type,icon,color,currency_code,exchange_rate,exchange_rate_updated_at", "id"),
-        readAll<Category>(client, "budget_categories", "id,name,icon,color,group_id,description,notes,target_amount,target_period,warning_threshold,sort_order", "sort_order"),
-        readAll<CategoryGroup>(client, "budget_category_groups", "id,name,sort_order", "sort_order"),
-        readAll<Transaction>(client, "budget_transactions", "id,account_id,destination_account_id,category_id,date,description,payee,amount,kind,adjustment_direction,budget_effect,base_amount,exchange_rate_snapshot,exchange_rate_date,conversion_source,destination_amount,destination_base_amount,destination_exchange_rate_snapshot,destination_exchange_rate_date,recurring_series_id,recurring_scheduled_date,protected_reason", "id"),
+        readAll<Category>(client, "budget_categories", "id,name,icon,color,group_id,description,notes,target_amount,target_period,warning_threshold,sort_order,credit_card_account_id", "sort_order"),
+        readAll<CategoryGroup>(client, "budget_category_groups", "id,name,sort_order,system_key", "sort_order"),
+        readAll<Transaction>(client, "budget_transactions", "id,account_id,destination_account_id,category_id,date,description,payee,amount,kind,adjustment_direction,budget_effect,base_amount,exchange_rate_snapshot,exchange_rate_date,conversion_source,destination_amount,destination_base_amount,destination_exchange_rate_snapshot,destination_exchange_rate_date,recurring_series_id,recurring_scheduled_date,protected_reason,credit_card_reserve_eligible", "id"),
         readAll<Assignment>(client, "budget_assignments", "category_id,month,amount", "category_id"),
         readAll<LoanSchedule>(client, "budget_loan_schedules", "account_id,principal,annual_rate_bps,term_months,first_due_date,installments", "account_id"),
         readAll<SavingsGoal>(client, "budget_savings_goals", "id,name,target_amount,deadline,category_id,account_id,archived_at,created_at", "deadline"),
@@ -480,8 +481,8 @@ export default function BudgetPage() {
       if (seedError) { setError(seedError.message); return; }
       try {
         [loadedCategories, loadedGroups] = await Promise.all([
-          readAll<Category>(client, "budget_categories", "id,name,icon,color,group_id,description,notes,target_amount,target_period,warning_threshold,sort_order", "sort_order"),
-          readAll<CategoryGroup>(client, "budget_category_groups", "id,name,sort_order", "sort_order"),
+          readAll<Category>(client, "budget_categories", "id,name,icon,color,group_id,description,notes,target_amount,target_period,warning_threshold,sort_order,credit_card_account_id", "sort_order"),
+          readAll<CategoryGroup>(client, "budget_category_groups", "id,name,sort_order,system_key", "sort_order"),
         ]);
       } catch (loadError) {
         setError(loadError instanceof Error ? loadError.message : "Could not load the budget.");
@@ -626,7 +627,7 @@ export default function BudgetPage() {
     const source = accounts.find(item => item.id === transactionAccountId);
     const targetAccount = accounts.find(item => item.id === destination);
     const cents = source ? parseCurrencyAmount(amount, source.currency_code ?? "PHP", preferences.locale) : null;
-    if (!cents || !source || (kind === "expense" && !categories.some(item => item.id === category))
+    if (!cents || !source || (kind === "expense" && !categories.some(item => item.id === category && !item.credit_card_account_id))
       || (kind === "transfer" && (!accounts.some(item => item.id === destination) || destination === source.id))) {
       setError("Enter a positive amount and choose a valid category or destination account."); return;
     }
@@ -643,7 +644,11 @@ export default function BudgetPage() {
         || (budgetEffect === "loan_repayment" && !(targetAccount?.type === "loan" && sourceSpending))) {
         setError("Choose a loan and a spending account for this transfer."); return;
       }
-      if (budgetEffect === "loan_repayment" && !categories.some(item => item.id === category)) {
+      if (budgetEffect === "credit_card_payment"
+        && (!LIQUID_ACCOUNT_TYPES.has(source.type) || targetAccount?.type !== "credit_card")) {
+        setError("Choose a cash account and a credit card for this payment."); return;
+      }
+      if (budgetEffect === "loan_repayment" && !categories.some(item => item.id === category && !item.credit_card_account_id)) {
         setError("Choose a category for the loan principal payment."); return;
       }
     }
@@ -764,6 +769,10 @@ export default function BudgetPage() {
     const key = `name:${categoryId}`;
     const current = categories.find(item => item.id === categoryId);
     if (!client || !session || !current) return;
+    if (current.credit_card_account_id) {
+      setInlineErrors(errors => ({ ...errors, [key]: "Payment category names follow their credit card account." }));
+      return;
+    }
     const name = draft.trim();
     if (!name || name.length > 100) {
       setInlineErrors(errors => ({ ...errors, [key]: "Enter a category name of up to 100 characters." }));
@@ -847,6 +856,7 @@ export default function BudgetPage() {
   }
   function beginBudgetDrag(event: React.PointerEvent<HTMLElement>, item: BudgetDrag) {
     if ((event.button !== 0 && event.button !== undefined) || busy || activeDrag.current) return;
+    if (item.kind === "category" && categories.some(category => category.id === item.id && category.credit_card_account_id)) return;
     const control = (event.target as HTMLElement).closest("button, input, select, textarea, a, [contenteditable=true]");
     if (control && !control.hasAttribute("data-budget-drag-source")) return;
     activeDrag.current = { item, pointerId: event.pointerId, x: event.clientX, y: event.clientY, currentX: event.clientX, currentY: event.clientY, started: false };
@@ -907,7 +917,7 @@ export default function BudgetPage() {
     const target = categories.filter(item => item.group_id === targetGroupId).sort(compareBudgetOrder);
     const item = source.find(category => category.id === id);
     const targetGroup = groups.find(group => group.id === targetGroupId);
-    if (!item || !targetGroup || sourceGroupId === targetGroupId || targetIndex < 0 || targetIndex > target.length) return;
+    if (!item || item.credit_card_account_id || !targetGroup || targetGroup.system_key || sourceGroupId === targetGroupId || targetIndex < 0 || targetIndex > target.length) return;
     void saveReorder("move_budget_category", {
       p_category_id: id,
       p_source_group_id: sourceGroupId,
@@ -1030,9 +1040,13 @@ export default function BudgetPage() {
   async function saveCategory(event: FormEvent) {
     event.preventDefault();
     if (!client || !selectedCategory) return;
+    if (categories.some(category => category.id === selectedCategory && category.credit_card_account_id)) {
+      setError("Credit card payment categories are managed automatically.");
+      return;
+    }
     const target = detailTarget.trim() === "" ? null : parseCurrencyAmount(detailTarget.trim(), preferences.default_currency, preferences.locale);
     const threshold = Number(detailThreshold);
-    if (!detailName.trim() || (detailTarget.trim() !== "" && target === null) || !groups.some(g => g.id === detailGroup) || !/^\d+$/.test(detailThreshold) || threshold < 1 || threshold > 100) {
+    if (!detailName.trim() || (detailTarget.trim() !== "" && target === null) || !groups.some(g => g.id === detailGroup && !g.system_key) || !/^\d+$/.test(detailThreshold) || threshold < 1 || threshold > 100) {
       setError("Enter a category name, choose a group, a valid target amount, and a warning threshold between 1 and 100."); return;
     }
     await perform(() => client!.from("budget_categories").update({
@@ -1043,6 +1057,8 @@ export default function BudgetPage() {
   }
   async function coverOverspending() {
     if (!client || !session || !selectedCategory || coverSource === selectedCategory || !categories.some(c => c.id === coverSource)) return;
+    if (categories.some(c => c.id === selectedCategory && c.credit_card_account_id)
+      || categories.some(c => c.id === coverSource && c.credit_card_account_id)) return;
     const needed = -categoryAvailable(selectedCategory, month, assignments, transactions, accounts, preferences.default_currency);
     const sourceAvailable = categoryAvailable(coverSource, month, assignments, transactions, accounts, preferences.default_currency);
     const sourceAssigned = assignments.find(a => a.category_id === coverSource && a.month === `${month}-01`)?.amount ?? 0;
@@ -1069,7 +1085,7 @@ export default function BudgetPage() {
         const result = await client.from("budget_category_groups").insert({ user_id: session.user.id, name: group, sort_order: groupOrder++ });
         if (result.error) throw new Error(result.error.message);
       }
-      const currentGroups = await readAll<CategoryGroup>(client, "budget_category_groups", "id,name", "id");
+      const currentGroups = await readAll<CategoryGroup>(client, "budget_category_groups", "id,name,system_key", "id");
       for (const templateGroup of STARTER_CATEGORY_TEMPLATE) {
         const group = currentGroups.find(item => item.name === templateGroup.group);
         if (!group) throw new Error(`Could not load the ${templateGroup.group} category group.`);
@@ -1113,7 +1129,7 @@ export default function BudgetPage() {
       && Number.isFinite(Date.parse(`${goalDeadline}T00:00:00Z`))
       && new Date(`${goalDeadline}T00:00:00Z`).toISOString().slice(0, 10) === goalDeadline;
     if (!goalName.trim() || goalName.trim().length > 100 || target === null || target <= 0 || !validDeadline
-      || (goalSourceType === "category" && !categories.some(category => category.id === goalCategoryId))
+      || (goalSourceType === "category" && !categories.some(category => category.id === goalCategoryId && !category.credit_card_account_id))
       || (goalSourceType === "account" && !selectedAccount)) {
       setError("Enter a name, positive target, valid deadline, and a valid category or account source."); return;
     }
@@ -1148,11 +1164,11 @@ export default function BudgetPage() {
       setError("Enter a valid balance for the selected currency."); return;
     }
     if (difference === 0) { setError("The balances already match; no adjustment is needed."); return; }
-    if (!isLiability(selectedAccount.type) && difference < 0 && !categories.some(c => c.id === reconcileCategory)) {
+    if (!isLiability(selectedAccount.type) && difference < 0 && !categories.some(c => c.id === reconcileCategory && !c.credit_card_account_id)) {
       setError("Choose a category for the expense adjustment."); return;
     }
     await perform(async () => {
-      const latest = await readAll<Transaction>(client!, "budget_transactions", "id,account_id,destination_account_id,category_id,date,description,payee,amount,kind,adjustment_direction,budget_effect,base_amount,exchange_rate_snapshot,exchange_rate_date,conversion_source,destination_amount,destination_base_amount,destination_exchange_rate_snapshot,destination_exchange_rate_date", "id");
+      const latest = await readAll<Transaction>(client!, "budget_transactions", "id,account_id,destination_account_id,category_id,date,description,payee,amount,kind,adjustment_direction,budget_effect,base_amount,exchange_rate_snapshot,exchange_rate_date,conversion_source,destination_amount,destination_base_amount,destination_exchange_rate_snapshot,destination_exchange_rate_date,credit_card_reserve_eligible", "id");
       if (accountBalance(selectedAccount.id, latest, accounts) !== current) {
         setTransactions(latest.sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id)));
         return { error: { message: "The account balance changed. Review the updated difference before saving." } };
@@ -1282,6 +1298,10 @@ export default function BudgetPage() {
   }
   async function deleteAccount(selectedAccount: Account) {
     if (!client) return;
+    if (selectedAccount.type === "credit_card") {
+      setError("Credit card accounts and their payment categories are kept to preserve payment history.");
+      return;
+    }
     if (transactions.some(t => t.account_id === selectedAccount.id || t.destination_account_id === selectedAccount.id)) {
       setError("This account has transactions. Delete them from account details before deleting the account."); return;
     }
@@ -1302,6 +1322,12 @@ export default function BudgetPage() {
   const field = (label: string, child: React.ReactNode) => <label className="grid min-w-0 gap-2 text-sm font-medium">{label}{child}</label>;
   const accountBalanceFor = (id: string) => accountBalance(id, transactions, accounts);
   const ready = readyToAssign(month, assignments, transactions, accounts, preferences.default_currency);
+  const cardPayments = creditCardPaymentMetrics(month, accounts, categories, assignments, transactions, preferences.default_currency);
+  const cardPaymentsByCategory = new Map(cardPayments.map(metrics => [metrics.category_id, metrics]));
+  const displayCategoryName = (category: Category) => {
+    const account = accounts.find(item => item.id === category.credit_card_account_id);
+    return category.credit_card_account_id ? `${account?.name ?? "Credit card"} Payment` : category.name;
+  };
   const selected = categories.find(c => c.id === selectedCategory);
   const hasStarterTemplate = STARTER_CATEGORY_TEMPLATE.every(templateGroup => groups.some(group => group.name === templateGroup.group));
   const onboardingSteps = [
@@ -1342,6 +1368,14 @@ export default function BudgetPage() {
   const transferDestinationPreview = transactionAccount && transactionDestination && transactionAmountPreview !== null
     ? convertCurrencyAmount(transactionAmountPreview, transactionAccount.currency_code ?? "PHP", transactionDestination.currency_code ?? "PHP", (transactionAccount.exchange_rate ?? 1) / (transactionDestination.exchange_rate ?? 1))
     : null;
+  const paymentCategory = categories.find(item => item.credit_card_account_id === transactionDestination?.id);
+  const paymentReserve = paymentCategory ? cardPaymentsByCategory.get(paymentCategory.id)?.reserved ?? 0 : 0;
+  const paymentAmountInDefault = transactionAccount && transactionAmountPreview !== null
+    ? convertCurrencyAmount(transactionAmountPreview, transactionAccount.currency_code ?? "PHP", preferences.default_currency, transactionAccount.exchange_rate ?? 1)
+    : null;
+  const paymentOverage = budgetEffect === "credit_card_payment" && paymentAmountInDefault !== null
+    ? Math.max(0, paymentAmountInDefault - paymentReserve)
+    : 0;
   const activeTransactions = activeAccount ? transactions.filter(t => t.account_id === activeAccount.id || t.destination_account_id === activeAccount.id) : [];
   const defaultCurrencyLocked = accounts.length > 0 || transactions.length > 0 || assignments.length > 0
     || categories.some(category => category.target_amount !== null) || goals.length > 0 || loanSchedules.length > 0;
@@ -1507,7 +1541,7 @@ export default function BudgetPage() {
                 <option value="category">Budget category</option><option value="account">Account</option>
               </select>)}
               {goalSourceType === "category"
-                ? field("Category", <select className={input} value={goalCategoryId} onChange={event => setGoalCategoryId(event.target.value)} required><option value="">Select category</option>{categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}</select>)
+                ? field("Category", <select className={input} value={goalCategoryId} onChange={event => setGoalCategoryId(event.target.value)} required><option value="">Select category</option>{categories.filter(category => !category.credit_card_account_id).map(category => <option key={category.id} value={category.id}>{displayCategoryName(category)}</option>)}</select>)
                 : field("Account", <select className={input} value={goalAccountId} onChange={event => setGoalAccountId(event.target.value)} required><option value="">Select account</option>{accounts.filter(account => !isLiability(account.type)).map(account => <option key={account.id} value={account.id}>{account.name}</option>)}</select>)}
               <div className="flex flex-wrap gap-3"><button className={button} disabled={busy}>{editingGoalId ? "Save goal" : "Create goal"}</button><button type="button" className={secondaryButton} disabled={busy} onClick={resetGoalForm}>Cancel</button></div>
             </form>}
@@ -1566,9 +1600,9 @@ export default function BudgetPage() {
                     <button type="button" aria-label="Close dialog" disabled={busy} onClick={() => { setCreateCategoryForm(null); setError(""); }} className={`${secondaryButton} h-11 w-11 shrink-0 text-xl`}>×</button>
                   </div>
                   {error && <p role="alert" className="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-900 dark:border-red-800 dark:bg-red-900/30 dark:text-red-200">{error}</p>}
-                  {createCategoryForm === "category" && <form className="mt-5 grid gap-4" onSubmit={e => { e.preventDefault(); const groupId = newCategoryGroup || groups[0]?.id; if (!categoryName.trim() || !groupId) return; void perform(() => client.from("budget_categories").insert({ user_id: session.user.id, name: categoryName.trim(), group_id: groupId, sort_order: nextCategoryOrder(groupId) }), () => { setCategoryName(""); setCreateCategoryForm(null); }); }}>
+                  {createCategoryForm === "category" && <form className="mt-5 grid gap-4" onSubmit={e => { e.preventDefault(); const groupId = newCategoryGroup || groups.find(group => !group.system_key)?.id; if (!categoryName.trim() || !groupId) return; void perform(() => client.from("budget_categories").insert({ user_id: session.user.id, name: categoryName.trim(), group_id: groupId, sort_order: nextCategoryOrder(groupId) }), () => { setCategoryName(""); setCreateCategoryForm(null); }); }}>
                     {field("New category name", <input className={input} placeholder="New category name" value={categoryName} onChange={e => setCategoryName(e.target.value)} required maxLength={100} />)}
-                    {field("New category group", <select className={input} value={newCategoryGroup || groups[0]?.id || ""} onChange={e => setNewCategoryGroup(e.target.value)} required>{groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select>)}
+                    {field("New category group", <select className={input} value={newCategoryGroup || groups.find(group => !group.system_key)?.id || ""} onChange={e => setNewCategoryGroup(e.target.value)} required>{groups.filter(group => !group.system_key).map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select>)}
                     <div className="flex flex-wrap gap-3"><button className={button} disabled={busy || groups.length === 0}>Add category</button><button type="button" disabled={busy} onClick={() => { setCreateCategoryForm(null); setError(""); }} className={secondaryButton}>Cancel</button></div>
                   </form>}
                   {createCategoryForm === "group" && <form className="mt-5 grid gap-4" onSubmit={e => { e.preventDefault(); if (!groupName.trim()) return; void perform(() => client.from("budget_category_groups").insert({ user_id: session.user.id, name: groupName.trim(), sort_order: nextGroupOrder() }), () => { setGroupName(""); setCreateCategoryForm(null); }); }}>
@@ -1581,7 +1615,7 @@ export default function BudgetPage() {
                 <div className="hidden grid-cols-[minmax(0,1fr)_7rem_7rem] gap-3 border-b border-slate-200 px-4 py-4 text-right text-xs font-medium text-slate-600 dark:border-slate-700 dark:text-slate-400 sm:grid"><span className="text-left">Category</span><span>Assigned ({preferences.default_currency})</span><span>Available</span></div>
                 <div className="divide-y divide-slate-200 dark:divide-slate-700">{[...groups].sort(compareBudgetOrder).map((group, groupIndex) => {
                   const groupCategories = categories.filter(c => c.group_id === group.id).sort(compareBudgetOrder);
-                  const groupAvailable = groupCategories.reduce((sum, c) => sum + categoryAvailable(c.id, month, assignments, transactions, accounts, preferences.default_currency), 0);
+                  const groupAvailable = groupCategories.reduce((sum, c) => sum + categoryAvailable(c.id, month, assignments, transactions, accounts, preferences.default_currency, categories), 0);
                   return <details key={group.id} ref={element => { if (element) groupDetails.current.set(group.id, element); else groupDetails.current.delete(group.id); }} data-budget-group={group.id} className={`${draggingItem === group.id ? "opacity-50" : ""} ${dragTarget === group.id && draggingItem !== group.id ? "ring-2 ring-inset ring-[#75a7ff]" : ""}`} open>
                     <summary aria-keyshortcuts="ArrowUp ArrowDown" aria-describedby="budget-reorder-help" onPointerDown={event => beginBudgetDrag(event, { kind: "group", id: group.id })} onClickCapture={event => preventDragClick(event, group.id)} onKeyDown={event => {
                       if (busy || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
@@ -1590,12 +1624,13 @@ export default function BudgetPage() {
                     }} className="cursor-grab select-none bg-slate-50 px-4 py-4 text-sm active:cursor-grabbing focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-blue-600 dark:bg-slate-800/60 dark:focus-visible:outline-blue-400"><span className="inline-flex w-full items-center gap-2"><span aria-hidden="true" className="flex h-11 w-11 shrink-0 touch-none items-center justify-center text-lg text-[#9baac2]">⠿</span><span className="min-w-0 flex-1 break-words font-semibold">{group.name}</span><span className="shrink-0 text-sm font-semibold tabular-nums">{money(groupAvailable)}</span></span></summary>
                     {groupCategories.length === 0 && <p className="px-3 py-3 text-sm text-slate-600 dark:text-slate-300">No categories in this group yet.</p>}
                     <div className="divide-y divide-slate-100 dark:divide-slate-800">{groupCategories.map((c, categoryIndex) => {
-                      const { available, spent, budget, percent, state } = categorySpendingStatus(c, month, assignments, transactions, accounts, preferences.default_currency);
+                      const { available, spent, budget, percent, state } = categorySpendingStatus(c, month, assignments, transactions, accounts, preferences.default_currency, categories);
                       const assigned = assignments.find(a => a.category_id === c.id && a.month === `${month}-01`)?.amount || 0;
+                      const cardMetrics = cardPaymentsByCategory.get(c.id);
                       const nameKey = `name:${c.id}`;
                       const assignmentKey = `assignment:${c.id}:${month}`;
                       return <div key={c.id} ref={element => { if (element) categoryRows.current.set(c.id, element); else categoryRows.current.delete(c.id); }} data-budget-category={c.id} data-budget-group-id={group.id} role="group" tabIndex={0} aria-label={`Category ${c.name}`} aria-describedby="budget-reorder-help" aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight" onPointerDown={event => beginBudgetDrag(event, { kind: "category", id: c.id, groupId: group.id })} onClickCapture={event => preventDragClick(event, c.id)} onKeyDown={event => {
-                            if (event.target !== event.currentTarget || busy || !["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) return;
+                            if (event.target !== event.currentTarget || busy || c.credit_card_account_id || !["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) return;
                             event.preventDefault(); event.stopPropagation();
                             if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
                               const orderedGroups = [...groups].sort(compareBudgetOrder);
@@ -1604,13 +1639,13 @@ export default function BudgetPage() {
                             } else moveCategory(group.id, c.id, categoryIndex + (event.key === "ArrowUp" ? -1 : 1));
                           }} className={`relative grid w-full cursor-grab select-none grid-cols-2 gap-x-3 gap-y-2 px-4 py-4 text-left active:cursor-grabbing focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#75a7ff] ${draggingItem === c.id ? "opacity-50" : ""} ${dragTarget === c.id && draggingItem !== c.id ? draggedCategory?.group_id === group.id && groupCategories.findIndex(category => category.id === draggingItem) < categoryIndex ? "budget-drop-after" : "budget-drop-before" : ""} ${selectedCategory === c.id ? "bg-blue-50 dark:bg-blue-900/30" : "hover:bg-slate-50 dark:hover:bg-slate-700"} sm:grid-cols-[minmax(0,1fr)_7rem_7rem]`}>
                         <span className="col-span-2 flex min-w-0 items-center gap-3 sm:col-span-1"><span aria-hidden="true" className="flex h-11 w-11 shrink-0 touch-none items-center justify-center text-lg text-[#9baac2]">⠿</span><VisualMark icon={c.icon ?? "tag"} color={colorValue(c.color)} className="h-9 w-9 rounded-lg text-base" /><span className="min-w-0 flex-1"><span className="flex min-w-0 items-center gap-2">
-                            {activeInlineEdit === nameKey ? <input autoFocus aria-label={`Category name for ${c.name}`} aria-invalid={Boolean(inlineErrors[nameKey])} aria-describedby={inlineErrors[nameKey] ? `inline-error-${c.id}-name` : undefined} disabled={busy} maxLength={100} value={inlineDrafts[nameKey] ?? c.name} onChange={event => updateInlineDraft(nameKey, event.target.value)} onBlur={event => { setActiveInlineEdit(""); void saveInlineName(c.id, event.currentTarget.value); }} onKeyDown={event => {
+                            {activeInlineEdit === nameKey ? <input autoFocus aria-label={`Category name for ${displayCategoryName(c)}`} aria-invalid={Boolean(inlineErrors[nameKey])} aria-describedby={inlineErrors[nameKey] ? `inline-error-${c.id}-name` : undefined} disabled={busy || Boolean(c.credit_card_account_id)} maxLength={100} value={inlineDrafts[nameKey] ?? c.name} onChange={event => updateInlineDraft(nameKey, event.target.value)} onBlur={event => { setActiveInlineEdit(""); void saveInlineName(c.id, event.currentTarget.value); }} onKeyDown={event => {
                               if (event.key === "Enter") { event.preventDefault(); setActiveInlineEdit(""); void saveInlineName(c.id, event.currentTarget.value); }
                               if (event.key === "Escape") { event.preventDefault(); setActiveInlineEdit(""); cancelInlineDraft(nameKey); }
-                            }} className={`${input} min-h-11 min-w-0 flex-1 select-text px-2 text-left font-semibold`} /> : <button type="button" data-budget-drag-source disabled={busy} aria-label={`Edit category name: ${c.name}`} onClick={() => { updateInlineDraft(nameKey, c.name); setActiveInlineEdit(nameKey); }} className="min-h-11 min-w-0 flex-1 truncate px-2 text-left font-semibold hover:text-[#b8d5ff] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#75a7ff]">{c.name}</button>}
-                            <button type="button" disabled={busy} aria-pressed={selectedCategory === c.id} aria-controls="category-details" aria-label={`Category details: ${c.name}`} onClick={() => selectCategory(c)} className={`${secondaryButton} min-h-11 shrink-0 px-2 text-xs`}>Details</button></span>
+                            }} className={`${input} min-h-11 min-w-0 flex-1 select-text px-2 text-left font-semibold`} /> : c.credit_card_account_id ? <span className="min-w-0 flex-1 truncate px-2 font-semibold">{displayCategoryName(c)}</span> : <button type="button" data-budget-drag-source disabled={busy} aria-label={`Edit category name: ${displayCategoryName(c)}`} onClick={() => { updateInlineDraft(nameKey, c.name); setActiveInlineEdit(nameKey); }} className="min-h-11 min-w-0 flex-1 truncate px-2 text-left font-semibold hover:text-[#b8d5ff] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#75a7ff]">{displayCategoryName(c)}</button>}
+                            <button type="button" disabled={busy} aria-pressed={selectedCategory === c.id} aria-controls="category-details" aria-label={`Category details: ${displayCategoryName(c)}`} onClick={() => selectCategory(c)} className={`${secondaryButton} min-h-11 shrink-0 px-2 text-xs`}>Details</button></span>
                           {inlineErrors[nameKey] && <span id={`inline-error-${c.id}-name`} role="alert" className="mt-1 block text-xs text-red-800 dark:text-red-300">{inlineErrors[nameKey]}</span>}
-                          {(budget > 0 || state === "overspent") && <span className="mt-2 block"><progress className={`block h-2 w-full ${state === "overspent" ? "accent-red-700 dark:accent-red-400" : state === "warning" ? "accent-amber-700 dark:accent-amber-400" : "accent-emerald-700 dark:accent-emerald-400"}`} aria-label={`${c.name} spending progress`} aria-valuetext={budget > 0 ? `${Math.round(percent)}% spent` : "Overspent with no budget"} value={budget > 0 ? Math.min(spent, budget) : 1} max={budget || 1} /><span className="mt-1 block text-xs"><span aria-hidden="true">{state === "overspent" ? "✕" : state === "warning" ? "⚠" : "✓"}</span> {state === "overspent" ? "Overspent" : state === "warning" ? "Nearing budget" : "Within budget"} · {money(spent)} spent{budget > 0 ? ` of ${money(budget)}` : " · no budget"}</span></span>}
+                          {c.credit_card_account_id && cardMetrics ? <span className="mt-2 block text-xs text-slate-600 dark:text-slate-300">Owed {money(cardMetrics.owed)} · Unfunded {money(cardMetrics.unfunded)}</span> : (budget > 0 || state === "overspent") && <span className="mt-2 block"><progress className={`block h-2 w-full ${state === "overspent" ? "accent-red-700 dark:accent-red-400" : state === "warning" ? "accent-amber-700 dark:accent-amber-400" : "accent-emerald-700 dark:accent-emerald-400"}`} aria-label={`${displayCategoryName(c)} spending progress`} aria-valuetext={budget > 0 ? `${Math.round(percent)}% spent` : "Overspent with no budget"} value={budget > 0 ? Math.min(spent, budget) : 1} max={budget || 1} /><span className="mt-1 block text-xs"><span aria-hidden="true">{state === "overspent" ? "✕" : state === "warning" ? "⚠" : "✓"}</span> {state === "overspent" ? "Overspent" : state === "warning" ? "Nearing budget" : "Within budget"} · {money(spent)} spent{budget > 0 ? ` of ${money(budget)}` : " · no budget"}</span></span>}
                           {c.target_amount !== null && c.target_amount > 0 && <span className="mt-2 block"><progress className="block h-2 w-full accent-emerald-700 dark:accent-emerald-400" aria-label={`${c.name} target progress`} value={Math.max(0, Math.min(available, c.target_amount))} max={c.target_amount} /><span className="mt-1 block text-xs text-slate-600 dark:text-slate-300">{money(available)} available of {money(c.target_amount)} {c.target_period} target</span></span>}</span></span>
                         <label className="text-sm tabular-nums sm:text-right"><span className="sr-only">Assigned ({preferences.default_currency}) </span>
                           {activeInlineEdit === assignmentKey ? <input autoFocus aria-label={`Assignment (${preferences.default_currency}) for ${c.name} in ${monthLabel(month, preferences.locale)}`} aria-invalid={Boolean(inlineErrors[assignmentKey])} aria-describedby={inlineErrors[assignmentKey] ? `inline-error-${c.id}-assignment` : undefined} disabled={busy} inputMode="decimal" value={inlineDrafts[assignmentKey] ?? (assigned === 0 && !assignments.some(a => a.category_id === c.id && a.month === `${month}-01`) ? "" : formatCurrencyInput(assigned, preferences.default_currency, preferences.locale))} placeholder="0.00" onChange={event => updateInlineDraft(assignmentKey, event.target.value)} onBlur={event => { setActiveInlineEdit(""); void saveInlineAssignment(c.id, month, event.currentTarget.value); }} onKeyDown={event => {
@@ -1627,13 +1662,18 @@ export default function BudgetPage() {
                 </div>
                 <aside ref={categoryDetailsRef} id="category-details" aria-label="Category details" className={`${panel} scroll-mt-4 p-5 xl:sticky xl:top-6`}>
                   {!selected ? <div><h4 className="font-bold">Category details</h4><p className="mt-2 text-sm text-slate-600 dark:text-slate-300">Select a category to assign money and view its target and notes.</p></div> : <>
-                    <div className="flex items-start justify-between gap-3"><div className="flex min-w-0 items-center gap-3"><VisualMark icon={selected.icon ?? "tag"} color={colorValue(selected.color)} /><div className="min-w-0"><h4 className="break-words text-xl font-semibold tracking-tight">{selected.name}</h4><p className="mt-1 text-sm text-slate-600 dark:text-slate-400">{groups.find(g => g.id === selected.group_id)?.name}</p></div></div><button type="button" disabled={busy} aria-label="Close category details" onClick={() => setSelectedCategory("")} className={`${secondaryButton} h-11 w-11 shrink-0 text-xl`}>×</button></div>
-                    <div className="mt-5 border-y border-slate-200 py-4 dark:border-slate-600"><p className="text-sm text-slate-600 dark:text-slate-300">Available balance</p><p className="mt-1 text-2xl font-bold tabular-nums">{money(categoryAvailable(selected.id, month, assignments, transactions, accounts, preferences.default_currency))}</p>
+                    <div className="flex items-start justify-between gap-3"><div className="flex min-w-0 items-center gap-3"><VisualMark icon={selected.icon ?? "tag"} color={colorValue(selected.color)} /><div className="min-w-0"><h4 className="break-words text-xl font-semibold tracking-tight">{displayCategoryName(selected)}</h4><p className="mt-1 text-sm text-slate-600 dark:text-slate-400">{groups.find(g => g.id === selected.group_id)?.name}</p></div></div><button type="button" disabled={busy} aria-label="Close category details" onClick={() => setSelectedCategory("")} className={`${secondaryButton} h-11 w-11 shrink-0 text-xl`}>×</button></div>
+                    <div className="mt-5 border-y border-slate-200 py-4 dark:border-slate-600"><p className="text-sm text-slate-600 dark:text-slate-300">Available to pay</p><p className="mt-1 text-2xl font-bold tabular-nums">{money(categoryAvailable(selected.id, month, assignments, transactions, accounts, preferences.default_currency, categories))}</p>
                       {selected.target_amount !== null && <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">Target: {money(selected.target_amount)} · {selected.target_period}</p>}
                     </div>
-                    {categoryAvailable(selected.id, month, assignments, transactions, accounts, preferences.default_currency) < 0 && <div role="status" className="mt-4 grid gap-3 rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-900 dark:border-red-800 dark:bg-red-900/30 dark:text-red-200">
-                      <p><span aria-hidden="true">⚠ </span>Overspent by {money(-categoryAvailable(selected.id, month, assignments, transactions, accounts, preferences.default_currency))}.</p>
-                      {field("Cover from category", <select className={input} value={coverSource} onChange={e => setCoverSource(e.target.value)} disabled={busy}><option value="">Select category</option>{categories.filter(c => c.id !== selected.id && categoryAvailable(c.id, month, assignments, transactions, accounts, preferences.default_currency) >= -categoryAvailable(selected.id, month, assignments, transactions, accounts, preferences.default_currency)).map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select>)}
+                    {selected.credit_card_account_id && cardPaymentsByCategory.get(selected.id) && <div className="grid gap-2 border-b border-slate-200 py-4 text-sm dark:border-slate-600">
+                      <p>Current amount owed <strong className="float-right tabular-nums">{money(cardPaymentsByCategory.get(selected.id)!.owed)}</strong></p>
+                      <p>Unfunded remainder <strong className="float-right tabular-nums">{money(cardPaymentsByCategory.get(selected.id)!.unfunded)}</strong></p>
+                      {cardPaymentsByCategory.get(selected.id)!.overpayment > 0 && <p role="status" className="text-red-800 dark:text-red-300">Payment exceeds reserved money by {money(cardPaymentsByCategory.get(selected.id)!.overpayment)}.</p>}
+                    </div>}
+                    {!selected.credit_card_account_id && categoryAvailable(selected.id, month, assignments, transactions, accounts, preferences.default_currency, categories) < 0 && <div role="status" className="mt-4 grid gap-3 rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-900 dark:border-red-800 dark:bg-red-900/30 dark:text-red-200">
+                      <p><span aria-hidden="true">⚠ </span>Overspent by {money(-categoryAvailable(selected.id, month, assignments, transactions, accounts, preferences.default_currency, categories))}.</p>
+                      {field("Cover from category", <select className={input} value={coverSource} onChange={e => setCoverSource(e.target.value)} disabled={busy}><option value="">Select category</option>{categories.filter(c => c.id !== selected.id && !c.credit_card_account_id && categoryAvailable(c.id, month, assignments, transactions, accounts, preferences.default_currency, categories) >= -categoryAvailable(selected.id, month, assignments, transactions, accounts, preferences.default_currency, categories)).map(c => <option key={c.id} value={c.id}>{displayCategoryName(c)}</option>)}</select>)}
                       <button type="button" className={secondaryButton} disabled={busy || !coverSource} onClick={() => void coverOverspending()}>Cover from another category</button>
                     </div>}
                     <form onSubmit={assign} className="mt-5 grid gap-3">
@@ -1641,11 +1681,11 @@ export default function BudgetPage() {
                       <p className="text-xs text-slate-600 dark:text-slate-300">This sets the total assigned for the selected month.</p>
                       <button className={button} disabled={busy}>Set amount</button>
                     </form>
-                    <form onSubmit={saveCategory} className="mt-6 grid gap-4 border-t border-slate-200 pt-5 dark:border-slate-600">
+                    {selected.credit_card_account_id ? <p className="mt-5 border-t border-slate-200 pt-5 text-sm text-slate-600 dark:border-slate-600 dark:text-slate-300">This linked payment category is managed by its credit card account. Assign money above to reserve funds for existing debt.</p> : <form onSubmit={saveCategory} className="mt-6 grid gap-4 border-t border-slate-200 pt-5 dark:border-slate-600">
                       <h5 className="font-bold">Details &amp; target</h5>
                       {field("Category name", <input className={input} value={detailName} onChange={e => setDetailName(e.target.value)} required maxLength={100} />)}
                       <VisualPickers label="Category" icon={detailIcon} color={detailColor} onIconChange={setDetailIcon} onColorChange={setDetailColor} />
-                      {field("Category group", <select className={input} value={detailGroup} onChange={e => setDetailGroup(e.target.value)} required>{groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select>)}
+                      {field("Category group", <select className={input} value={detailGroup} onChange={e => setDetailGroup(e.target.value)} required>{groups.filter(g => !g.system_key).map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select>)}
                       {field("Category description", <textarea className={input} rows={2} value={detailDescription} onChange={e => setDetailDescription(e.target.value)} />)}
                       {field(`Target budget (${preferences.default_currency})`, <input className={input} inputMode="decimal" value={detailTarget} onChange={e => setDetailTarget(e.target.value)} placeholder="No target set" />)}
                       {field("Target frequency", <select className={input} value={detailPeriod} onChange={e => setDetailPeriod(e.target.value as TargetPeriod)} disabled={!detailTarget.trim()}><option value="weekly">Weekly</option><option value="monthly">Monthly</option><option value="one-time">One-time</option></select>)}
@@ -1654,7 +1694,7 @@ export default function BudgetPage() {
                       <p className="text-xs text-slate-600 dark:text-slate-300">Warn when spending reaches this percentage of the available monthly budget, including carryover. If no money is assigned, the target is used.</p>
                       {field("Category notes", <textarea className={input} rows={3} value={detailNotes} onChange={e => setDetailNotes(e.target.value)} />)}
                       <button className={button} disabled={busy}>Save category details</button>
-                    </form>
+                    </form>}
                   </>}
                 </aside>
                 </div>
@@ -1688,15 +1728,16 @@ export default function BudgetPage() {
                     <p>Tracked balance: <strong>{accountBalanceLabel(activeAccount, selectedBalance, preferences.locale)}</strong></p>
                     {difference === 0 ? <p className="mt-1 font-semibold">Balances match. No adjustment needed.</p> : <p className="mt-1">Adjustment: <strong>{difference! > 0 ? "+" : "−"}{money(Math.abs(difference!), activeAccount.currency_code ?? "PHP")}</strong> {isLiability(activeAccount.type) ? "to the signed balance; excluded from budget and cashflow." : difference! > 0 ? "as income, ready to assign." : "as an expense in the selected category."}</p>}
                   </div>}
-                  {validDifference && difference! < 0 && !isLiability(activeAccount.type) && field("Adjustment category", <select className={input} value={reconcileCategory} onChange={e => setReconcileCategory(e.target.value)} required><option value="">Select category</option>{categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select>)}
+                  {validDifference && difference! < 0 && !isLiability(activeAccount.type) && field("Adjustment category", <select className={input} value={reconcileCategory} onChange={e => setReconcileCategory(e.target.value)} required><option value="">Select category</option>{categories.filter(c => !c.credit_card_account_id).map(c => <option key={c.id} value={c.id}>{displayCategoryName(c)}</option>)}</select>)}
                   <div className="flex flex-wrap gap-3"><button className={button} disabled={busy || !validDifference || difference === 0 || (!isLiability(activeAccount.type) && difference! < 0 && !reconcileCategory)}>Save adjustment</button><button type="button" className={secondaryButton} onClick={() => { setReconcileAccount(""); setActualBalance(""); setReconcileCategory(""); setError(""); }}>Cancel</button></div>
                 </form>}
                 <div className="mt-5 flex flex-wrap gap-3 border-t border-slate-200 pt-5 dark:border-slate-700">
                   <button type="button" className={secondaryButton} disabled={busy} onClick={() => { setRenameAccount(activeAccount.name); setEditingAccount(true); setError(""); setReconcileNotice(""); }}>Rename account</button>
                   <button type="button" className={secondaryButton} disabled={busy} onClick={() => { setEditAccountIcon(activeAccount.icon ?? "wallet"); setEditAccountColor(colorValue(activeAccount.color, "emerald")); setEditingAppearance(true); setError(""); setReconcileNotice(""); }}>Change icon &amp; color</button>
-                  <button type="button" className={secondaryButton} disabled={busy} onClick={() => { setEditAccountType(activeAccount.type); setEditingType(true); setError(""); setReconcileNotice(""); }}>Change type</button>
+                  <button type="button" className={secondaryButton} disabled={busy || activeAccount.type === "credit_card"} onClick={() => { setEditAccountType(activeAccount.type); setEditingType(true); setError(""); setReconcileNotice(""); }}>Change type</button>
                   <button type="button" className={secondaryButton} disabled={busy} onClick={() => { setEditAccountCurrency(activeAccount.currency_code ?? "PHP"); setEditAccountRate(formatExchangeRate(activeAccount.exchange_rate ?? 1, preferences.locale)); setEditingCurrency(true); setError(""); setReconcileNotice(""); }}>Currency and rate</button>
-                  <button type="button" className={secondaryButton} disabled={busy} onClick={() => void deleteAccount(activeAccount)}>Delete account</button>
+                  <button type="button" className={secondaryButton} disabled={busy || activeAccount.type === "credit_card"} onClick={() => void deleteAccount(activeAccount)}>Delete account</button>
+                  {activeAccount.type === "credit_card" && <p className="text-sm text-slate-600 dark:text-slate-300">Credit card accounts stay in the tracker so their linked payment category and history remain available.</p>}
                 </div>
                 {editingAccount && <form onSubmit={saveAccountName} className="mt-4 grid gap-3">{field("New account name", <input className={input} value={renameAccount} onChange={e => setRenameAccount(e.target.value)} required maxLength={100} />)}<div className="flex flex-wrap gap-3"><button className={button} disabled={busy}>Save name</button><button type="button" className={secondaryButton} onClick={() => { setEditingAccount(false); setError(""); }}>Cancel rename</button></div></form>}
                 {editingAppearance && <form onSubmit={saveAccountAppearance} className="mt-4 grid gap-3"><VisualPickers label="Account" icon={editAccountIcon} color={editAccountColor} onIconChange={setEditAccountIcon} onColorChange={setEditAccountColor} /><div className="flex flex-wrap gap-3"><button className={button} disabled={busy}>Save appearance</button><button type="button" className={secondaryButton} onClick={() => setEditingAppearance(false)}>Cancel appearance</button></div></form>}
@@ -1736,7 +1777,7 @@ export default function BudgetPage() {
                 <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">Set the manual rate used to convert this account into your default currency for budgets and totals.</p>
                 {field(isLiability(accountType) ? `Initial amount owed (${newAccountCurrency})` : `Initial balance (${newAccountCurrency})`, <input className={input} inputMode="decimal" value={openingBalance} onChange={e => setOpeningBalance(e.target.value)} placeholder="0.00" aria-describedby="opening-balance-help" />)}
                 <p id="opening-balance-help" className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">{isLiability(accountType) ? "Optional. Enter a positive amount owed or a negative credit balance. This is a balance adjustment, not income or an expense." : "Optional. A positive balance is income ready to assign; a negative balance is an expense in the selected category. Both are recorded today."}</p>
-                {!isLiability(accountType) && initialBalance !== null && initialBalance < 0 && field("Opening balance category", <select className={input} value={openingCategory} onChange={e => setOpeningCategory(e.target.value)} required><option value="">Select category</option>{categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select>)}
+                {!isLiability(accountType) && initialBalance !== null && initialBalance < 0 && field("Opening balance category", <select className={input} value={openingCategory} onChange={e => setOpeningCategory(e.target.value)} required><option value="">Select category</option>{categories.filter(c => !c.credit_card_account_id).map(c => <option key={c.id} value={c.id}>{displayCategoryName(c)}</option>)}</select>)}
                 <div className="flex flex-wrap gap-3"><button className={button} disabled={busy}>Add account</button><button type="button" className={secondaryButton} disabled={busy} onClick={closeAccountDialog}>Cancel</button></div>
               </form>
               </dialog>
@@ -1749,12 +1790,14 @@ export default function BudgetPage() {
               {editingTransaction && <p className="text-sm text-slate-600 dark:text-slate-300">{editingTransaction.recurring_series_id ? "Only this confirmed occurrence will change; its recurring link and future occurrences are preserved." : kind === "transfer" ? "The amount, date, and description can be changed. Source, destination, and transfer purpose stay unchanged." : "Changes recalculate account balances, budget availability, goals, and reports."}</p>}
               {field("Source account", <select className={input} value={transactionAccountId} disabled={busy || Boolean(editingTransaction)} onChange={e => { setTransactionAccountId(e.target.value); setDestination(""); setBudgetEffect("none"); setError(""); }} required><option value="">Select account</option>{accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select>)}
               {field("Type", <select className={input} value={kind} disabled={busy || Boolean(editingTransaction)} onChange={e => { setKind(e.target.value as typeof kind); setBudgetEffect("none"); setError(""); }}><option value="expense">Expense</option><option value="income">Income</option><option value="transfer">Transfer</option></select>)}
-              {kind === "expense" && field("Category", <select className={input} value={category} disabled={busy} onChange={e => setCategory(e.target.value)} required><option value="">Select category</option>{categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select>)}
+              {kind === "expense" && field("Category", <select className={input} value={category} disabled={busy} onChange={e => setCategory(e.target.value)} required><option value="">Select category</option>{categories.filter(c => !c.credit_card_account_id).map(c => <option key={c.id} value={c.id}>{displayCategoryName(c)}</option>)}</select>)}
               {kind === "transfer" && <>{field("Destination account", <select className={input} value={destination} disabled={busy || accounts.length < 2 || Boolean(editingTransaction)} onChange={e => { setDestination(e.target.value); setBudgetEffect("none"); }} required><option value="">Select account</option>{accounts.filter(a => a.id !== transactionAccountId).map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select>)}{accounts.length < 2 && <p className="text-sm text-slate-600 dark:text-slate-300">Add another account before making a transfer.</p>}
               {transactionDestination && transferDestinationPreview !== null && <p className="text-sm text-slate-600 dark:text-slate-300">{transferDestinationPreview > 0 ? `Estimated destination amount: ${money(transferDestinationPreview, transactionDestination.currency_code ?? "PHP")}. The rounded amount is saved with the transfer.` : "This amount rounds to zero in the destination currency. Increase it or adjust the exchange rate."}</p>}
-              {destination && transactionAccount && <>{field("Transfer purpose", <select className={input} value={budgetEffect} disabled={busy || Boolean(editingTransaction)} onChange={e => setBudgetEffect(e.target.value as typeof budgetEffect)}><option value="none">Ordinary transfer</option>{transactionAccount.type === "loan" && !isLiability(accounts.find(a => a.id === destination)?.type ?? "other") && <option value="loan_disbursement">Loan funding to budget</option>}{!isLiability(transactionAccount.type) && accounts.find(a => a.id === destination)?.type === "loan" && <option value="loan_repayment">Loan principal payment</option>}</select>)}
+              {paymentOverage > 0 && <p role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-900/30 dark:text-amber-200">Warning: this payment exceeds the reserved amount by {money(paymentOverage)}. It will not take money from another category.</p>}
+              {destination && transactionAccount && <>{field("Transfer purpose", <select className={input} value={budgetEffect} disabled={busy || Boolean(editingTransaction)} onChange={e => setBudgetEffect(e.target.value as typeof budgetEffect)}><option value="none">Ordinary transfer</option>{transactionAccount.type === "loan" && !isLiability(accounts.find(a => a.id === destination)?.type ?? "other") && <option value="loan_disbursement">Loan funding to budget</option>}{!isLiability(transactionAccount.type) && accounts.find(a => a.id === destination)?.type === "loan" && <option value="loan_repayment">Loan principal payment</option>}{LIQUID_ACCOUNT_TYPES.has(transactionAccount.type) && accounts.find(a => a.id === destination)?.type === "credit_card" && <option value="credit_card_payment">Credit card payment</option>}</select>)}
               {budgetEffect === "loan_disbursement" && <p className="text-sm text-slate-600 dark:text-slate-300">This adds funds to Ready to assign without counting as income.</p>}
-              {budgetEffect === "loan_repayment" && <>{field("Principal payment category", <select className={input} value={category} disabled={busy} onChange={e => setCategory(e.target.value)} required><option value="">Select category</option>{categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select>)}<p className="text-sm text-slate-600 dark:text-slate-300">The principal reduces this category’s available balance but is not a cashflow expense. Enter interest separately as an expense on the loan.</p></>}</>}
+              {budgetEffect === "loan_repayment" && <>{field("Principal payment category", <select className={input} value={category} disabled={busy} onChange={e => setCategory(e.target.value)} required><option value="">Select category</option>{categories.filter(c => !c.credit_card_account_id).map(c => <option key={c.id} value={c.id}>{displayCategoryName(c)}</option>)}</select>)}<p className="text-sm text-slate-600 dark:text-slate-300">The principal reduces this category’s available balance but is not a cashflow expense. Enter interest separately as an expense on the loan.</p></>}
+              {budgetEffect === "credit_card_payment" && <p className="text-sm text-slate-600 dark:text-slate-300">This transfer reduces the card balance and available payment reserve without adding another expense.</p>}</>}
               </>}
               {kind !== "transfer" && field(kind === "income" ? "Received from" : "Payee", <input className={input} value={payee} disabled={busy} onChange={e => setPayee(e.target.value)} required maxLength={200} placeholder={kind === "income" ? "e.g. employer or client" : "e.g. person or business"} />)}
               {field(currencyInputLabel(transactionAccount?.currency_code ?? "PHP"), <input className={input} inputMode="decimal" value={amount} disabled={busy} onChange={e => setAmount(e.target.value)} required />)}

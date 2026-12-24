@@ -1,4 +1,4 @@
-import { accountBalance, budgetReportData, categoryAvailable, categorySpendingStatus, dashboardSummary, monthlyCashflow, monthlyNetWorth, parseAmount, parseBalance, readyToAssign, savingsGoalMetrics, spendingInsights, Transaction } from "../lib/budget";
+import { accountBalance, budgetReportData, categoryAvailable, categorySpendingStatus, creditCardPaymentMetrics, dashboardSummary, monthlyCashflow, monthlyNetWorth, parseAmount, parseBalance, readyToAssign, savingsGoalMetrics, spendingInsights, Transaction } from "../lib/budget";
 
 const transactions: Transaction[] = [
   { id: "1", kind: "income", account_id: "a", destination_account_id: null, category_id: null, date: "2026-01-01", amount: 100000, description: "Pay", payee: null },
@@ -33,6 +33,85 @@ test("category overspending carries into the next month", () => {
   expect(categoryAvailable("food", "2026-01", assignments, transactions)).toBe(-10000);
   expect(categoryAvailable("food", "2026-02", assignments, transactions)).toBe(-5000);
   expect(readyToAssign("2026-02", assignments, transactions)).toBe(65000);
+});
+
+test("funded card purchases reserve their covered amount and payments reduce the reserve without new spending", () => {
+  const accounts = [
+    { id: "cash", name: "Checking", type: "checking" as const },
+    { id: "card", name: "Card", type: "credit_card" as const },
+  ];
+  const categories = [
+    { id: "food", name: "Groceries", group_id: "needs", description: "", notes: "", target_amount: null, target_period: null },
+    { id: "card-payment", name: "Card payment", group_id: "cards", description: "", notes: "", target_amount: null, target_period: null, credit_card_account_id: "card" },
+  ];
+  const assigned = [
+    { category_id: "food", month: "2026-01-01", amount: 200000 },
+  ];
+  const ledger: Transaction[] = [
+    { ...transactions[0], id: "income", account_id: "cash", amount: 200000 },
+    { ...transactions[1], id: "purchase", account_id: "card", category_id: "food", amount: 150000, credit_card_reserve_eligible: true },
+    { ...transactions[2], id: "payment", account_id: "cash", destination_account_id: "card", amount: 100000, kind: "transfer", budget_effect: "credit_card_payment", date: "2026-01-20" },
+  ];
+
+  expect(categoryAvailable("food", "2026-01", assigned, ledger, accounts, "PHP", categories)).toBe(50000);
+  expect(categoryAvailable("card-payment", "2026-01", assigned, ledger, accounts, "PHP", categories)).toBe(50000);
+  expect(creditCardPaymentMetrics("2026-01", accounts, categories, assigned, ledger)).toEqual([{
+    account_id: "card", category_id: "card-payment", reserved: 50000, owed: 50000, unfunded: 0, overpayment: 0,
+  }]);
+  expect(readyToAssign("2026-01", assigned, ledger)).toBe(0);
+});
+
+test("partial card funding reports the uncovered debt and legacy purchases do not create reserves", () => {
+  const accounts = [{ id: "card", name: "Card", type: "credit_card" as const }];
+  const categories = [
+    { id: "food", name: "Groceries", group_id: "needs", description: "", notes: "", target_amount: null, target_period: null },
+    { id: "card-payment", name: "Card payment", group_id: "cards", description: "", notes: "", target_amount: null, target_period: null, credit_card_account_id: "card" },
+  ];
+  const assignments = [
+    { category_id: "food", month: "2026-01-01", amount: 50000 },
+    { category_id: "card-payment", month: "2026-01-01", amount: 25000 },
+  ];
+  const purchase: Transaction = {
+    ...transactions[1], id: "purchase", account_id: "card", category_id: "food", amount: 100000,
+  };
+  const opening: Transaction = {
+    ...transactions[1], id: "opening", account_id: "card", kind: "adjustment", category_id: null,
+    adjustment_direction: "decrease", amount: 200000, protected_reason: "opening_balance", date: "2025-12-01",
+  };
+
+  expect(creditCardPaymentMetrics("2026-01", accounts, categories, assignments, [opening, purchase])).toEqual([{
+    account_id: "card", category_id: "card-payment", reserved: 25000, owed: 300000, unfunded: 275000, overpayment: 0,
+  }]);
+  expect(creditCardPaymentMetrics("2026-01", accounts, categories, assignments, [opening, { ...purchase, credit_card_reserve_eligible: true }])).toEqual([{
+    account_id: "card", category_id: "card-payment", reserved: 75000, owed: 300000, unfunded: 225000, overpayment: 0,
+  }]);
+});
+
+test("uses historical base-currency snapshots for reserves and treats card credits as zero owed", () => {
+  const accounts = [
+    { id: "cash", name: "Checking", type: "checking" as const, currency_code: "PHP", exchange_rate: 1 },
+    { id: "card", name: "Dollar Card", type: "credit_card" as const, currency_code: "USD", exchange_rate: 60 },
+  ];
+  const categories = [
+    { id: "food", name: "Food", group_id: "needs", description: "", notes: "", target_amount: null, target_period: null },
+    { id: "payment", name: "Card payment", group_id: "cards", description: "", notes: "", target_amount: null, target_period: null, credit_card_account_id: "card" },
+  ];
+  const purchase: Transaction = {
+    ...transactions[1], id: "fx-purchase", account_id: "card", category_id: "food", amount: 1000,
+    base_amount: 55000, credit_card_reserve_eligible: true,
+  };
+  const assignment = [{ category_id: "food", month: "2026-01-01", amount: 60000 }];
+  expect(creditCardPaymentMetrics("2026-01", accounts, categories, assignment, [purchase])).toEqual([{
+    account_id: "card", category_id: "payment", reserved: 55000, owed: 60000, unfunded: 5000, overpayment: 0,
+  }]);
+
+  const credit = {
+    ...purchase, id: "credit", kind: "adjustment" as const, category_id: null,
+    adjustment_direction: "increase" as const, amount: 500, base_amount: 30000,
+  };
+  expect(creditCardPaymentMetrics("2026-01", accounts, categories, assignment, [credit])).toEqual([{
+    account_id: "card", category_id: "payment", reserved: 0, owed: 0, unfunded: 0, overpayment: 0,
+  }]);
 });
 
 test("classifies spending at warning and overspending boundaries, including carryover", () => {

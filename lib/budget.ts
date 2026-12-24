@@ -22,7 +22,7 @@ export const ACCOUNT_TYPES: { value: AccountType; label: string }[] = [
   { value: "credit_card", label: "Credit card" }, { value: "loan", label: "Loan" }, { value: "other", label: "Other" },
 ];
 export const isLiability = (type: AccountType) => type === "loan" || type === "credit_card";
-export type CategoryGroup = { id: string; name: string; sort_order?: number };
+export type CategoryGroup = { id: string; name: string; sort_order?: number; system_key?: string | null };
 export type TargetPeriod = "weekly" | "monthly" | "one-time";
 export type Category = {
   id: string;
@@ -36,6 +36,7 @@ export type Category = {
   target_period: TargetPeriod | null;
   warning_threshold?: number;
   sort_order?: number;
+  credit_card_account_id?: string | null;
 };
 export type Transaction = {
   id: string;
@@ -48,7 +49,8 @@ export type Transaction = {
   amount: number;
   kind: "income" | "expense" | "transfer" | "adjustment";
   adjustment_direction?: "increase" | "decrease" | null;
-  budget_effect?: "none" | "loan_disbursement" | "loan_repayment";
+  budget_effect?: "none" | "loan_disbursement" | "loan_repayment" | "credit_card_payment";
+  credit_card_reserve_eligible?: boolean;
   base_amount?: number | null;
   exchange_rate_snapshot?: number | string | null;
   exchange_rate_date?: string | null;
@@ -356,18 +358,128 @@ export function spendingInsights(categories: Category[], current: Map<string, nu
   });
 }
 
-export function categoryAvailable(id: string, month: string, assignments: Assignment[], transactions: Transaction[], accounts?: Account[], defaultCurrency = "PHP"): number {
+export type CreditCardPaymentMetrics = {
+  account_id: string;
+  category_id: string;
+  reserved: number;
+  owed: number;
+  unfunded: number;
+  overpayment: number;
+};
+
+export function creditCardPaymentMetrics(
+  month: string,
+  accounts: Account[],
+  categories: Category[],
+  assignments: Assignment[],
+  transactions: Transaction[],
+  defaultCurrency = "PHP",
+): CreditCardPaymentMetrics[] {
+  const end = `${month}-31`;
+  const accountById = new Map(accounts.map(account => [account.id, account]));
+  const categoryByAccount = new Map(categories
+    .filter(category => category.credit_card_account_id)
+    .map(category => [category.credit_card_account_id!, category]));
+  const availableByCategory = new Map<string, number>();
+  const assignedByMonth = new Map<string, Assignment[]>();
+  for (const assignment of assignments) {
+    if (assignment.month > end) continue;
+    const monthAssignments = assignedByMonth.get(assignment.month.slice(0, 7)) ?? [];
+    monthAssignments.push(assignment);
+    assignedByMonth.set(assignment.month.slice(0, 7), monthAssignments);
+  }
+  const expensesByMonth = new Map<string, Transaction[]>();
+  for (const transaction of transactions) {
+    if (transaction.date > end || !(
+      transaction.kind === "expense" || transaction.budget_effect === "loan_repayment"
+    ) || !transaction.category_id) continue;
+    const transactionMonth = transaction.date.slice(0, 7);
+    const monthTransactions = expensesByMonth.get(transactionMonth) ?? [];
+    monthTransactions.push(transaction);
+    expensesByMonth.set(transactionMonth, monthTransactions);
+  }
+
+  const relevantMonths = [...new Set([...assignedByMonth.keys(), ...expensesByMonth.keys()])].sort();
+  const reservedByAccount = new Map<string, number>();
+  for (const transactionMonth of relevantMonths) {
+    for (const assignment of assignedByMonth.get(transactionMonth) ?? []) {
+      availableByCategory.set(assignment.category_id,
+        (availableByCategory.get(assignment.category_id) ?? 0) + assignment.amount);
+    }
+    const monthTransactions = (expensesByMonth.get(transactionMonth) ?? [])
+      .sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
+    for (const transaction of monthTransactions) {
+      const amount = transactionDefaultAmount(transaction, accounts, defaultCurrency);
+      const account = accountById.get(transaction.account_id);
+      const categoryId = transaction.category_id!;
+      if (transaction.kind === "expense" && account?.type === "credit_card"
+        && transaction.credit_card_reserve_eligible && categoryByAccount.has(account.id)) {
+        const covered = Math.min(amount, Math.max(0, availableByCategory.get(categoryId) ?? 0));
+        reservedByAccount.set(account.id, (reservedByAccount.get(account.id) ?? 0) + covered);
+      }
+      availableByCategory.set(categoryId, (availableByCategory.get(categoryId) ?? 0) - amount);
+    }
+  }
+
+  return [...categoryByAccount].flatMap(([accountId, category]) => {
+    const account = accountById.get(accountId);
+    if (!account || account.type !== "credit_card") return [];
+    const transactionsAsOf = transactions.filter(transaction => transaction.date <= end);
+    const assigned = assignments.filter(item => item.category_id === category.id && item.month <= end)
+      .reduce((sum, item) => sum + item.amount, 0);
+    const payments = transactions.filter(transaction =>
+      transaction.kind === "transfer" && transaction.budget_effect === "credit_card_payment"
+        && transaction.destination_account_id === accountId && transaction.date <= end,
+    ).reduce((sum, transaction) =>
+      sum + transactionDefaultAmount(transaction, accounts, defaultCurrency), 0);
+    const reserved = assigned + (reservedByAccount.get(accountId) ?? 0) - payments;
+    const owed = Math.max(0, defaultAmount(-accountBalance(accountId, transactionsAsOf, accounts), account, defaultCurrency));
+    return [{
+      account_id: accountId,
+      category_id: category.id,
+      reserved,
+      owed,
+      unfunded: Math.max(0, owed - Math.max(0, reserved)),
+      overpayment: Math.max(0, -reserved),
+    }];
+  });
+}
+
+export function categoryAvailable(
+  id: string,
+  month: string,
+  assignments: Assignment[],
+  transactions: Transaction[],
+  accounts?: Account[],
+  defaultCurrency = "PHP",
+  categories: Category[] = [],
+): number {
   const end = `${month}-31`;
   const assigned = assignments.filter(a => a.category_id === id && a.month <= end).reduce((s, a) => s + a.amount, 0);
   const spent = transactions.filter(t => (t.kind === "expense" || t.budget_effect === "loan_repayment") && t.category_id === id && t.date <= end)
     .reduce((sum, transaction) => {
       return sum + transactionDefaultAmount(transaction, accounts, defaultCurrency);
     }, 0);
+  const category = categories.find(item => item.id === id);
+  if (category?.credit_card_account_id && accounts) {
+    const metrics = creditCardPaymentMetrics(month, accounts, categories, assignments, transactions, defaultCurrency)
+      .find(item => item.category_id === id);
+    return metrics?.reserved ?? assigned;
+  }
   return assigned - spent;
 }
 
-export function categorySpendingStatus(category: Category, month: string, assignments: Assignment[], transactions: Transaction[], accounts: Account[], defaultCurrency = "PHP") {
-  const available = categoryAvailable(category.id, month, assignments, transactions, accounts, defaultCurrency);
+export function categorySpendingStatus(
+  category: Category,
+  month: string,
+  assignments: Assignment[],
+  transactions: Transaction[],
+  accounts: Account[],
+  defaultCurrency = "PHP",
+  categories: Category[] = [],
+) {
+  const allCategories = categories.some(item => item.id === category.id) ? categories : [...categories, category];
+  const available = categoryAvailable(category.id, month, assignments, transactions, accounts, defaultCurrency, allCategories);
   const spent = transactions.filter(t => (t.kind === "expense" || t.budget_effect === "loan_repayment") && t.category_id === category.id && t.date.slice(0, 7) === month)
     .reduce((sum, transaction) => {
       return sum + transactionDefaultAmount(transaction, accounts, defaultCurrency);

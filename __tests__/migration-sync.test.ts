@@ -88,3 +88,24 @@ test("backfills destination-side transfer conversions and refreshes them on tran
   expect(migration).toContain("NEW.destination_base_amount := destination_base_value::bigint");
   expect(migration).toContain("NEW.destination_exchange_rate_date := target_rate_date");
 });
+
+test("links one payment category to each card without reserving or replaying historical purchases", () => {
+  const migration = readFileSync(join(process.cwd(), "drizzle/0023_credit_card_payment_categories.sql"), "utf8");
+  expect(migration).toContain("ADD COLUMN credit_card_account_id uuid");
+  expect(migration).toContain("budget_categories_user_id_credit_card_account_id_key");
+  expect(migration).toContain("credit_card_reserve_eligible boolean NOT NULL DEFAULT false");
+  expect(migration).toContain("ensure_credit_card_payment_category(card.user_id, card.id)");
+  expect(migration).toContain("ON CONFLICT (user_id, credit_card_account_id)");
+  expect(migration).toContain("budget_account_credit_card_payment_category");
+  expect(migration).toContain("budget_transaction_credit_card_semantics");
+  expect(migration).toContain("Credit card payment categories cannot be deleted");
+  expect(migration).not.toMatch(/UPDATE\s+public\.budget_transactions/i);
+  expect(migration).not.toMatch(/INSERT\s+INTO\s+public\.budget_assignments/i);
+});
+
+test("allows only cash-to-card transfers to use the card-payment budget effect", () => {
+  const migration = readFileSync(join(process.cwd(), "drizzle/0024_validate_credit_card_payment_transfer.sql"), "utf8");
+  expect(migration).toContain("NEW.budget_effect = 'credit_card_payment'");
+  expect(migration).toContain("source_type IN ('cash', 'checking', 'savings', 'e_wallet')");
+  expect(migration).toContain("destination_type = 'credit_card'");
+});
