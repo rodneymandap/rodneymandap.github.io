@@ -2,7 +2,7 @@ import { McpServer } from "@modelcontextprotocol/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import {
-  accountBalance, categorySpendingStatus, dashboardSummary, readyToAssign,
+  accountBalance, categorySpendingStatus, creditCardPaymentMetrics, dashboardSummary, readyToAssign,
   type Account, type Assignment, type Category, type Transaction,
 } from "./budget";
 import { convertCurrencyAmount } from "./budget-format";
@@ -13,7 +13,7 @@ import { LIQUID_ACCOUNT_TYPES, projectCashflow, type CashflowItem } from "./cash
 const pageSize = 500;
 const maxRows = 100000;
 const accountColumns = "id,name,type,currency_code,exchange_rate,exchange_rate_updated_at";
-const transactionColumns = "id,account_id,destination_account_id,category_id,date,description,payee,amount,kind,adjustment_direction,budget_effect,base_amount,exchange_rate_snapshot,exchange_rate_date,conversion_source,destination_amount,destination_base_amount,destination_exchange_rate_snapshot,destination_exchange_rate_date";
+const transactionColumns = "id,account_id,destination_account_id,category_id,date,description,payee,amount,kind,adjustment_direction,budget_effect,base_amount,exchange_rate_snapshot,exchange_rate_date,conversion_source,destination_amount,destination_base_amount,destination_exchange_rate_snapshot,destination_exchange_rate_date,credit_card_reserve_eligible";
 const upcomingTransactionColumns = `${transactionColumns},recurring_series_id,recurring_scheduled_date`;
 
 async function readAll<T>(client: SupabaseClient, table: string, columns: string, ordering: string[]): Promise<T[]> {
@@ -78,13 +78,19 @@ const createTransactionSchema = z.object({
   amount: z.number().int().min(1).max(9007199254740991),
   kind: z.enum(["income", "expense", "transfer", "adjustment"]),
   adjustment_direction: z.enum(["increase", "decrease"]).optional(),
-  budget_effect: z.enum(["none", "loan_disbursement", "loan_repayment"]).default("none"),
+  budget_effect: z.enum(["none", "loan_disbursement", "loan_repayment", "credit_card_payment"]).default("none"),
 }).superRefine((value, ctx) => {
   if (value.kind === "expense" && !value.category_id) {
     ctx.addIssue({ code: "custom", message: "An expense requires category_id." });
   }
   if (value.kind === "transfer" && (!value.destination_account_id || value.destination_account_id === value.account_id)) {
     ctx.addIssue({ code: "custom", message: "A transfer requires a different destination_account_id." });
+  }
+  if (value.budget_effect !== "none" && value.kind !== "transfer") {
+    ctx.addIssue({ code: "custom", message: "Budget effects are only valid for transfers." });
+  }
+  if (value.budget_effect === "credit_card_payment" && !value.destination_account_id) {
+    ctx.addIssue({ code: "custom", message: "A card payment requires a destination credit card." });
   }
   if ((value.kind === "income" || value.kind === "adjustment") && (value.category_id || value.destination_account_id)) {
     ctx.addIssue({ code: "custom", message: "The transaction fields do not match the operation." });
@@ -746,7 +752,7 @@ function monthList(from: string, to: string): string[] {
 async function loadFinancialData(client: SupabaseClient): Promise<FinancialData> {
   const [accounts, categories, assignments, transactions, preferences, recurringSeries, recurringOccurrences] = await Promise.all([
     readAll<Account>(client, "budget_accounts", accountColumns, ["id"]),
-    readAll<Category>(client, "budget_categories", "id,name,group_id,description,notes,target_amount,target_period,warning_threshold", ["id"]),
+    readAll<Category>(client, "budget_categories", "id,name,group_id,description,notes,target_amount,target_period,warning_threshold,credit_card_account_id", ["id"]),
     readAll<Assignment>(client, "budget_assignments", "category_id,month,amount", ["category_id", "month"]),
     readAll<Transaction>(client, "budget_transactions", upcomingTransactionColumns, ["id"]),
     readAll<{ default_currency: string }>(client, "budget_preferences", "default_currency", ["user_id"]),
@@ -798,12 +804,20 @@ function buildFinancialOverview(data: FinancialData, input: ReportingInput) {
   const budgetMonth = period.to.slice(0, 7);
   const categories = data.categories.map(category => ({
     id: category.id,
-    name: category.name,
+    credit_card_account_id: category.credit_card_account_id ?? null,
+    name: category.credit_card_account_id
+      ? `${data.accounts.find(account => account.id === category.credit_card_account_id)?.name ?? "Credit card"} Payment`
+      : category.name,
     assigned: data.assignments.filter(assignment =>
       assignment.category_id === category.id && assignment.month.slice(0, 7) === budgetMonth,
     ).reduce((sum, assignment) => sum + assignment.amount, 0),
-    ...categorySpendingStatus(category, budgetMonth, data.assignments, transactionsAsOf, data.accounts, currency),
+    ...categorySpendingStatus(category, budgetMonth, data.assignments, transactionsAsOf, data.accounts, currency, data.categories),
+    ...(category.credit_card_account_id
+      ? creditCardPaymentMetrics(budgetMonth, data.accounts, data.categories, data.assignments, transactionsAsOf, currency)
+        .find(metrics => metrics.category_id === category.id)
+      : {}),
   }));
+  const cardPayments = creditCardPaymentMetrics(budgetMonth, data.accounts, data.categories, data.assignments, transactionsAsOf, currency);
   const assigned = categories.reduce((sum, category) => sum + category.assigned, 0);
   const available = categories.reduce((sum, category) => sum + category.available, 0);
   const ready = readyToAssign(budgetMonth, data.assignments, transactionsAsOf, data.accounts, currency);
@@ -835,7 +849,7 @@ function buildFinancialOverview(data: FinancialData, input: ReportingInput) {
   const bills = forecast.filter(item => item.series.kind === "expense");
   const alerts: Record<string, unknown>[] = [];
   for (const category of categories) {
-    if (category.state !== "ok") alerts.push({
+    if (category.state !== "ok" && !category.credit_card_account_id) alerts.push({
       type: "category_budget",
       severity: category.state === "overspent" ? "critical" : "warning",
       category_id: category.id,
@@ -845,6 +859,23 @@ function buildFinancialOverview(data: FinancialData, input: ReportingInput) {
       spent: category.spent,
       available: category.available,
       currency,
+    });
+  }
+  for (const payment of cardPayments) {
+    if (payment.unfunded > 0 || payment.overpayment > 0) alerts.push({
+      type: "credit_card_reserve_shortfall",
+      severity: "warning",
+      account_id: payment.account_id,
+      account: data.accounts.find(account => account.id === payment.account_id)?.name ?? "Credit card",
+      category_id: payment.category_id,
+      reserved: payment.reserved,
+      current_amount_owed: payment.owed,
+      unfunded_remainder: payment.unfunded,
+      payment_exceeds_reserve_by: payment.overpayment,
+      currency,
+      message: payment.overpayment > 0
+        ? "Recorded card payments exceed the reserved amount; no other category was used."
+        : "Some of this card balance is not covered by the payment reserve.",
     });
   }
   if (ready < 0) alerts.push({
@@ -921,6 +952,7 @@ function buildFinancialOverview(data: FinancialData, input: ReportingInput) {
     available,
     ready_to_assign: ready,
     categories,
+    credit_card_payments: cardPayments,
     upcoming_bills: bills.map(item => {
       const account = data.accounts.find(value => value.id === item.series.account_id)!;
       return {
@@ -977,13 +1009,19 @@ export function createBudgetMcpServer(client: SupabaseClient): McpServer {
     const asOf = input.as_of ?? new Date().toISOString();
     const timezone = input.timezone ?? "UTC";
     const asOfDate = dateInTimezone(asOf, timezone);
-    const [accounts, transactions, schedules] = await Promise.all([
+    const [accounts, categories, assignments, transactions, schedules, preferences] = await Promise.all([
       readAll<LiabilityAccount>(client, "budget_accounts", `${accountColumns},statement_balance,statement_minimum_due,statement_date,statement_due_date,credit_limit`, ["id"]),
+      readAll<Category>(client, "budget_categories", "id,name,group_id,description,notes,target_amount,target_period,warning_threshold,credit_card_account_id", ["id"]),
+      readAll<Assignment>(client, "budget_assignments", "category_id,month,amount", ["category_id", "month"]),
       readAll<Transaction>(client, "budget_transactions", transactionColumns, ["id"]),
       readAll<LoanSchedule>(client, "budget_loan_schedules", "account_id,principal,annual_rate_bps,term_months,first_due_date,installments", ["account_id"]),
+      readAll<{ default_currency: string }>(client, "budget_preferences", "default_currency", ["user_id"]),
     ]);
     const normalized = accounts.map(account => ({ ...account, exchange_rate: Number(account.exchange_rate) }));
     const history = transactions.filter(transaction => transaction.date <= asOfDate);
+    const reserveCurrency = preferences[0]?.default_currency ?? "PHP";
+    const cardReserves = new Map(creditCardPaymentMetrics(asOfDate.slice(0, 7), normalized, categories, assignments, history, reserveCurrency)
+      .map(metrics => [metrics.account_id, metrics]));
     return jsonResult({
       as_of: new Date(asOf).toISOString(),
       as_of_date: asOfDate,
@@ -1007,6 +1045,10 @@ export function createBudgetMcpServer(client: SupabaseClient): McpServer {
           currency: account.currency_code ?? "PHP",
           current_balance: balance,
           outstanding_balance: Math.max(0, -balance),
+          payment_reserve: account.type === "credit_card" ? {
+            ...cardReserves.get(account.id),
+            currency: reserveCurrency,
+          } : null,
           statement: account.type === "credit_card" ? {
             balance: statementVisible ? account.statement_balance ?? null : null,
             minimum_due: statementVisible ? account.statement_minimum_due ?? null : null,
@@ -1033,7 +1075,8 @@ export function createBudgetMcpServer(client: SupabaseClient): McpServer {
       }),
       notes: [
         "Current balances are signed ledger balances; positive balances are credits, not cash or available credit.",
-        "Payments are incoming transfers, not allocations to statements or installments; refunds and adjustments are not classified as payments.",
+        "Credit-card payment reserves are budget-category amounts, while statement balances and installment schedules are separate liability measures.",
+        "Only transfers explicitly recorded as credit-card payments reduce the payment reserve; other incoming transfers are not classified as card payments.",
         "Schedules are estimates, not evidence of payment or payoff. A final scheduled payment does not establish that the debt is fully paid.",
         "Use get_upcoming_bills for recurring cash-flow items; debt payoff planning is tracked in issue #125.",
       ],
@@ -1047,7 +1090,7 @@ export function createBudgetMcpServer(client: SupabaseClient): McpServer {
   }, async ({ month }) => {
     const [accounts, categories, groups, assignments, transactions, preferences] = await Promise.all([
       readAll<Account>(client, "budget_accounts", accountColumns, ["id"]),
-      readAll<Category>(client, "budget_categories", "id,name,group_id,description,notes,target_amount,target_period,warning_threshold", ["id"]),
+      readAll<Category>(client, "budget_categories", "id,name,group_id,description,notes,target_amount,target_period,warning_threshold,credit_card_account_id", ["id"]),
       readAll<{ id: string; name: string }>(client, "budget_category_groups", "id,name", ["id"]),
       readAll<Assignment>(client, "budget_assignments", "category_id,month,amount", ["category_id", "month"]),
       readAll<Transaction>(client, "budget_transactions", transactionColumns, ["id"]),
@@ -1060,10 +1103,18 @@ export function createBudgetMcpServer(client: SupabaseClient): McpServer {
       currency,
       ready_to_assign: readyToAssign(month, assignments, transactions, normalized, currency),
       groups,
+      credit_card_payments: creditCardPaymentMetrics(month, normalized, categories, assignments, transactions, currency),
       categories: categories.map(category => ({
         ...category,
+        name: category.credit_card_account_id
+          ? `${normalized.find(account => account.id === category.credit_card_account_id)?.name ?? "Credit card"} Payment`
+          : category.name,
         assigned: assignments.filter(a => a.category_id === category.id && a.month.slice(0, 7) === month).reduce((sum, a) => sum + a.amount, 0),
-        ...categorySpendingStatus(category, month, assignments, transactions, normalized, currency),
+        ...categorySpendingStatus(category, month, assignments, transactions, normalized, currency, categories),
+        ...(category.credit_card_account_id
+          ? creditCardPaymentMetrics(month, normalized, categories, assignments, transactions, currency)
+            .find(metrics => metrics.category_id === category.id)
+          : {}),
       })),
     });
   });
@@ -1090,7 +1141,7 @@ export function createBudgetMcpServer(client: SupabaseClient): McpServer {
   }, async input => {
     const [accounts, categories, preferences, series, occurrences, transactions, loanSchedules] = await Promise.all([
       readAll<Account>(client, "budget_accounts", accountColumns, ["id"]),
-      readAll<Category>(client, "budget_categories", "id,name,group_id,description,notes,target_amount,target_period,warning_threshold", ["id"]),
+      readAll<Category>(client, "budget_categories", "id,name,group_id,description,notes,target_amount,target_period,warning_threshold,credit_card_account_id", ["id"]),
       readAll<{ default_currency: string }>(client, "budget_preferences", "default_currency", ["user_id"]),
       readAll<RecurringSeries>(client, "budget_recurring_series", "id,account_id,category_id,kind,description,payee,amount,start_date,end_date,frequency,active", ["id"]),
       readAll<RecurringOccurrence>(client, "budget_recurring_occurrences", "series_id,scheduled_date,status,amount,description", ["scheduled_date", "series_id"]),
@@ -1178,6 +1229,20 @@ export function createBudgetMcpServer(client: SupabaseClient): McpServer {
     inputSchema: createTransactionSchema,
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
   }, async input => {
+    if (input.budget_effect === "credit_card_payment") {
+      const { data: accounts, error: accountError } = await client.from("budget_accounts")
+        .select("id,type").in("id", [input.account_id, input.destination_account_id!]);
+      const source = accounts?.find(account => account.id === input.account_id);
+      const destination = accounts?.find(account => account.id === input.destination_account_id);
+      if (accountError || !source || !destination
+        || !LIQUID_ACCOUNT_TYPES.has(source.type)
+        || destination.type !== "credit_card") {
+        return jsonResult({
+          ok: false,
+          error: { code: "validation", message: "A card payment must transfer from an eligible cash account to a credit card." },
+        });
+      }
+    }
     const { data, error } = await client.rpc("preview_budget_mcp_create_transaction", { p_payload: input });
     if (error) return jsonResult({
       ok: false,

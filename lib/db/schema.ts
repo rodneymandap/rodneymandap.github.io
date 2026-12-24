@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
-  AnyPgColumn, bigint, check, date, foreignKey, integer, jsonb, numeric, pgPolicy, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid,
+  AnyPgColumn, bigint, boolean, check, date, foreignKey, integer, jsonb, numeric, pgPolicy, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid,
 } from "drizzle-orm/pg-core";
 import { authenticatedRole, authUsers } from "drizzle-orm/supabase";
 
@@ -91,9 +91,11 @@ export const budgetCategoryGroups = pgTable("budget_category_groups", {
   userId: userId(),
   name: text("name").notNull(),
   sortOrder: integer("sort_order").notNull().default(0),
+  systemKey: text("system_key"),
 }, t => [
   unique("budget_category_groups_user_id_id_key").on(t.userId, t.id),
   unique("budget_category_groups_user_id_name_key").on(t.userId, t.name),
+  uniqueIndex("budget_category_groups_user_id_system_key_key").on(t.userId, t.systemKey).where(sql`${t.systemKey} is not null`),
   check("budget_category_groups_name_check", sql`length(trim(${t.name})) between 1 and 100`),
   ownerPolicy(t.userId),
   ...oauthReadOnlyPolicies(),
@@ -112,10 +114,13 @@ export const budgetCategories = pgTable("budget_categories", {
   targetPeriod: text("target_period"),
   warningThreshold: integer("warning_threshold").notNull().default(75),
   sortOrder: integer("sort_order").notNull().default(0),
+  creditCardAccountId: uuid("credit_card_account_id"),
 }, t => [
   unique("budget_categories_user_id_name_key").on(t.userId, t.name),
   unique("budget_categories_user_id_id_key").on(t.userId, t.id),
+  uniqueIndex("budget_categories_user_id_credit_card_account_id_key").on(t.userId, t.creditCardAccountId).where(sql`${t.creditCardAccountId} is not null`),
   foreignKey({ name: "budget_category_group_fk", columns: [t.userId, t.groupId], foreignColumns: [budgetCategoryGroups.userId, budgetCategoryGroups.id] }),
+  foreignKey({ name: "budget_category_credit_card_account_fk", columns: [t.userId, t.creditCardAccountId], foreignColumns: [budgetAccounts.userId, budgetAccounts.id] }),
   check("budget_categories_name_check", sql`length(trim(${t.name})) between 1 and 100`),
   check("budget_categories_icon_check", sql`${t.icon} in ('tag', 'home', 'cart', 'car', 'heart', 'leaf', 'star', 'wallet', 'bank')`),
   check("budget_categories_color_check", sql`${t.color} in ('blue', 'emerald', 'amber', 'violet', 'rose', 'cyan', 'orange')`),
@@ -149,6 +154,7 @@ export const budgetTransactions = pgTable("budget_transactions", {
   recurringSeriesId: uuid("recurring_series_id"),
   recurringScheduledDate: date("recurring_scheduled_date"),
   protectedReason: text("protected_reason"),
+  creditCardReserveEligible: boolean("credit_card_reserve_eligible").notNull().default(false),
 }, t => [
   foreignKey({ name: "budget_tx_account_fk", columns: [t.userId, t.accountId], foreignColumns: [budgetAccounts.userId, budgetAccounts.id] }),
   foreignKey({ name: "budget_tx_destination_fk", columns: [t.userId, t.destinationAccountId], foreignColumns: [budgetAccounts.userId, budgetAccounts.id] }),
@@ -164,10 +170,10 @@ export const budgetTransactions = pgTable("budget_transactions", {
   check("budget_transactions_kind_check", sql`${t.kind} in ('income', 'expense', 'transfer', 'adjustment')`),
   check("budget_transactions_kind_details_check", sql`(${t.kind} = 'expense' and ${t.categoryId} is not null and ${t.destinationAccountId} is null)
     or (${t.kind} = 'income' and ${t.categoryId} is null and ${t.destinationAccountId} is null)
-    or (${t.kind} = 'transfer' and ${t.destinationAccountId} is not null and ${t.accountId} <> ${t.destinationAccountId} and ((${t.budgetEffect} = 'loan_repayment' and ${t.categoryId} is not null) or (${t.budgetEffect} in ('none', 'loan_disbursement') and ${t.categoryId} is null)))
+    or (${t.kind} = 'transfer' and ${t.destinationAccountId} is not null and ${t.accountId} <> ${t.destinationAccountId} and ((${t.budgetEffect} = 'loan_repayment' and ${t.categoryId} is not null) or (${t.budgetEffect} in ('none', 'loan_disbursement', 'credit_card_payment') and ${t.categoryId} is null)))
     or (${t.kind} = 'adjustment' and ${t.categoryId} is null and ${t.destinationAccountId} is null)`),
   check("budget_transactions_adjustment_check", sql`(${t.kind} = 'adjustment' and ${t.adjustmentDirection} is not null and ${t.adjustmentDirection} in ('increase', 'decrease')) or (${t.kind} <> 'adjustment' and ${t.adjustmentDirection} is null)`),
-  check("budget_transactions_budget_effect_check", sql`(${t.kind} = 'transfer' and ${t.budgetEffect} in ('none', 'loan_disbursement', 'loan_repayment')) or (${t.kind} <> 'transfer' and ${t.budgetEffect} = 'none')`),
+  check("budget_transactions_budget_effect_check", sql`(${t.kind} = 'transfer' and ${t.budgetEffect} in ('none', 'loan_disbursement', 'loan_repayment', 'credit_card_payment')) or (${t.kind} <> 'transfer' and ${t.budgetEffect} = 'none')`),
   check("budget_transactions_recurring_link_check", sql`(${t.recurringSeriesId} is null and ${t.recurringScheduledDate} is null) or (${t.recurringSeriesId} is not null and ${t.recurringScheduledDate} is not null)`),
   check("budget_transactions_protected_reason_check", sql`${t.protectedReason} is null or ${t.protectedReason} in ('opening_balance', 'reconciliation')`),
   ownerPolicy(t.userId),

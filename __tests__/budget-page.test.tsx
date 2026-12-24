@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import type { ReactElement } from "react";
 import { accountBalance, type Account, type Transaction } from "../lib/budget";
 
-type Row = Record<string, string | number | null | { due_date: string; payment: number }[]>;
+type Row = Record<string, string | number | boolean | null | { due_date: string; payment: number }[]>;
 let rows: Record<string, Row[]>;
 let allowed: boolean;
 let session: { user: { id: string } } | null;
@@ -277,6 +277,64 @@ test("keeps all tracker sections available in navigation", async () => {
     expect(item).toHaveAttribute("aria-current", "page");
   }
 });
+
+test("shows linked card reserves, debt and unfunded amounts in the budget", async () => {
+  rows.budget_accounts = [
+    { id: "bank", name: "Checking", type: "checking" },
+    { id: "card", name: "Travel Card", type: "credit_card" },
+  ];
+  rows.budget_category_groups = [
+    { id: "needs", name: "Needs", sort_order: 0 },
+    { id: "cards", name: "Credit Card Payments", sort_order: 1, system_key: "credit_card_payments" },
+  ];
+  rows.budget_categories = [
+    { id: "food", name: "Groceries", group_id: "needs", sort_order: 0, target_amount: null, target_period: null },
+    { id: "card-payment", name: "Travel Card payment internal", group_id: "cards", sort_order: 0, target_amount: null, target_period: null, credit_card_account_id: "card" },
+  ];
+  rows.budget_assignments = [{ category_id: "food", month: "2026-01-01", amount: 50000 }];
+  rows.budget_transactions = [
+    { id: "purchase", account_id: "card", category_id: "food", destination_account_id: null, kind: "expense", date: "2026-01-10", amount: 100000, description: "Trip", credit_card_reserve_eligible: true },
+  ];
+  render(<BudgetPage />);
+  await screen.findByRole("heading", { name: "Dashboard" });
+  fireEvent.click(screen.getByRole("button", { name: "budget" }));
+  chooseMonth("Budget month", "2026-01");
+  fireEvent.click(screen.getByRole("button", { name: "Category details: Travel Card Payment" }));
+
+  const details = screen.getByRole("complementary", { name: "Category details" });
+  expect(within(details).getByText("Available to pay")).toBeInTheDocument();
+  expect(within(details).getByText("Current amount owed")).toBeInTheDocument();
+  expect(within(details).getByText("Unfunded remainder")).toBeInTheDocument();
+  expect(within(details).getAllByText("₱500.00").length).toBeGreaterThanOrEqual(2);
+});
+
+test("records card payments as transfers and warns before spending beyond the reserve", async () => {
+  rows.budget_accounts = [
+    { id: "bank", name: "Checking", type: "checking" },
+    { id: "card", name: "Travel Card", type: "credit_card" },
+  ];
+  rows.budget_category_groups = [{ id: "cards", name: "Credit Card Payments", sort_order: 0, system_key: "credit_card_payments" }];
+  rows.budget_categories = [
+    { id: "payment", name: "Travel Card internal", group_id: "cards", target_amount: null, target_period: null, credit_card_account_id: "card" },
+  ];
+  rows.budget_assignments = [{ category_id: "payment", month: `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, "0")}-01`, amount: 5000 }];
+  render(<BudgetPage />);
+  await screen.findByRole("heading", { name: "Dashboard" });
+  fireEvent.click(screen.getByRole("button", { name: "accounts" }));
+  fireEvent.click(screen.getByRole("button", { name: "View Checking" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add transaction" }));
+  fireEvent.change(screen.getByLabelText("Type"), { target: { value: "transfer" } });
+  fireEvent.change(screen.getByLabelText("Destination account"), { target: { value: "card" } });
+  fireEvent.change(screen.getByLabelText("Transfer purpose"), { target: { value: "credit_card_payment" } });
+  fireEvent.change(screen.getByLabelText("Amount (PHP)"), { target: { value: "60" } });
+  expect(screen.getByRole("alert")).toHaveTextContent("exceeds the reserved amount by ₱10.00");
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Add transaction" }));
+
+  await waitFor(() => expect(rows.budget_transactions).toContainEqual(expect.objectContaining({
+    kind: "transfer", budget_effect: "credit_card_payment", account_id: "bank", destination_account_id: "card", amount: 6000,
+  })));
+});
+
 
 test("keeps filters compact and allows clearing them while results are visible", async () => {
   rows.budget_accounts = [{ id: "bank", name: "Bank" }];

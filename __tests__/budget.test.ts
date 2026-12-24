@@ -87,6 +87,33 @@ test("partial card funding reports the uncovered debt and legacy purchases do no
   }]);
 });
 
+test("uses historical base-currency snapshots for reserves and treats card credits as zero owed", () => {
+  const accounts = [
+    { id: "cash", name: "Checking", type: "checking" as const, currency_code: "PHP", exchange_rate: 1 },
+    { id: "card", name: "Dollar Card", type: "credit_card" as const, currency_code: "USD", exchange_rate: 60 },
+  ];
+  const categories = [
+    { id: "food", name: "Food", group_id: "needs", description: "", notes: "", target_amount: null, target_period: null },
+    { id: "payment", name: "Card payment", group_id: "cards", description: "", notes: "", target_amount: null, target_period: null, credit_card_account_id: "card" },
+  ];
+  const purchase: Transaction = {
+    ...transactions[1], id: "fx-purchase", account_id: "card", category_id: "food", amount: 1000,
+    base_amount: 55000, credit_card_reserve_eligible: true,
+  };
+  const assignment = [{ category_id: "food", month: "2026-01-01", amount: 60000 }];
+  expect(creditCardPaymentMetrics("2026-01", accounts, categories, assignment, [purchase])).toEqual([{
+    account_id: "card", category_id: "payment", reserved: 55000, owed: 60000, unfunded: 5000, overpayment: 0,
+  }]);
+
+  const credit = {
+    ...purchase, id: "credit", kind: "adjustment" as const, category_id: null,
+    adjustment_direction: "increase" as const, amount: 500, base_amount: 30000,
+  };
+  expect(creditCardPaymentMetrics("2026-01", accounts, categories, assignment, [credit])).toEqual([{
+    account_id: "card", category_id: "payment", reserved: 0, owed: 0, unfunded: 0, overpayment: 0,
+  }]);
+});
+
 test("classifies spending at warning and overspending boundaries, including carryover", () => {
   const category = { id: "food", name: "Food", group_id: "g", description: "", notes: "", target_amount: null, target_period: null };
   const assigned = [{ category_id: "food", month: "2025-12-01", amount: 10000 }];

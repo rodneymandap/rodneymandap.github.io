@@ -22,7 +22,7 @@ export const ACCOUNT_TYPES: { value: AccountType; label: string }[] = [
   { value: "credit_card", label: "Credit card" }, { value: "loan", label: "Loan" }, { value: "other", label: "Other" },
 ];
 export const isLiability = (type: AccountType) => type === "loan" || type === "credit_card";
-export type CategoryGroup = { id: string; name: string; sort_order?: number };
+export type CategoryGroup = { id: string; name: string; sort_order?: number; system_key?: string | null };
 export type TargetPeriod = "weekly" | "monthly" | "one-time";
 export type Category = {
   id: string;
@@ -424,6 +424,7 @@ export function creditCardPaymentMetrics(
   return [...categoryByAccount].flatMap(([accountId, category]) => {
     const account = accountById.get(accountId);
     if (!account || account.type !== "credit_card") return [];
+    const transactionsAsOf = transactions.filter(transaction => transaction.date <= end);
     const assigned = assignments.filter(item => item.category_id === category.id && item.month <= end)
       .reduce((sum, item) => sum + item.amount, 0);
     const payments = transactions.filter(transaction =>
@@ -432,7 +433,7 @@ export function creditCardPaymentMetrics(
     ).reduce((sum, transaction) =>
       sum + transactionDefaultAmount(transaction, accounts, defaultCurrency), 0);
     const reserved = assigned + (reservedByAccount.get(accountId) ?? 0) - payments;
-    const owed = Math.max(0, defaultAmount(-accountBalance(accountId, transactions, accounts), account, defaultCurrency));
+    const owed = Math.max(0, defaultAmount(-accountBalance(accountId, transactionsAsOf, accounts), account, defaultCurrency));
     return [{
       account_id: accountId,
       category_id: category.id,

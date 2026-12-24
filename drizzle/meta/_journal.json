@@ -162,6 +162,13 @@
       "when": 1798084939968,
       "tag": "0022_move_budget_category",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1798088000000,
+      "tag": "0023_credit_card_payment_categories",
+      "breakpoints": true
     }
   ]
 }
