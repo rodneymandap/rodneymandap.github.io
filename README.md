@@ -193,6 +193,17 @@ dashboard's overdue behavior, only the earliest unresolved overdue occurrence
 per recurring series is included, while each overdue loan installment is
 listed. Recorded and skipped occurrences remain visible but are not counted in
 due totals.
+`get_cashflow_forecast` projects daily liquid-account balances for 30 days by
+default; set `days` from 1 to 366 for a custom horizon (including 60 or 90 days).
+It includes recorded future transactions, recurring items and loan installments,
+identifies shortfalls and high-impact obligations, and reports assumptions and
+data quality. Credit limits are excluded, transfers remain transfers, and
+balances in other currencies use current account rates. Loan installments
+without an identifiable cash repayment account are returned as unallocated
+obligations rather than applied to an arbitrary account.
+`simulate_cashflow` compares the same baseline with additive hypothetical
+income, expense or repayment entries. Both forecast tools are read-only and do
+not change budget records.
 The OAuth token can also read other budget tables permitted by owner RLS, even
 when no MCP tool exposes them.
 
