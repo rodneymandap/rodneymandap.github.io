@@ -97,6 +97,25 @@ const createTransactionSchema = z.object({
   }
 });
 
+const updateTransactionSchema = z.object({
+  transaction_id: z.uuid(),
+  account_id: z.uuid(),
+  currency: z.string().regex(/^[A-Z]{3}$/),
+  category_id: z.uuid().optional(),
+  date: z.iso.date(),
+  description: z.string().max(200).default(""),
+  payee: z.string().min(1).max(200).optional(),
+  amount: z.number().int().min(1).max(9007199254740991),
+  kind: z.enum(["income", "expense", "transfer", "adjustment"]),
+}).superRefine((value, ctx) => {
+  if (value.kind === "expense" && !value.category_id) {
+    ctx.addIssue({ code: "custom", message: "An expense requires category_id." });
+  }
+  if ((value.kind === "income" || value.kind === "adjustment") && value.category_id) {
+    ctx.addIssue({ code: "custom", message: "The transaction fields do not match the operation." });
+  }
+});
+
 const upcomingBillsSchema = z.object({
   from: z.iso.date().optional(),
   to: z.iso.date().optional(),
@@ -1268,6 +1287,40 @@ export function createBudgetMcpServer(client: SupabaseClient): McpServer {
     if (error) return jsonResult({
       ok: false,
       error: { code: "retryable", message: "The write result is uncertain. Retry with the same idempotency key." },
+    });
+    return jsonResult(data);
+  });
+
+  server.registerTool("preview_update_transaction", {
+    description: "Preview an authorized transaction edit and obtain a short-lived confirmation token. No data changes in this step.",
+    inputSchema: updateTransactionSchema,
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+  }, async input => {
+    const { data, error } = await client.rpc("preview_budget_mcp_update_transaction", { p_payload: input });
+    if (error) return jsonResult({
+      ok: false,
+      error: { code: "server", message: "The write preview could not be completed." },
+    });
+    return jsonResult(data);
+  });
+
+  server.registerTool("confirm_update_transaction", {
+    description: "Confirm and execute a previously previewed update_transaction write. Retries with the same key and payload return the original result.",
+    inputSchema: z.object({
+      confirmation_token: z.uuid(),
+      idempotency_key: z.string().min(8).max(200),
+      payload: updateTransactionSchema,
+    }),
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  }, async input => {
+    const { data, error } = await client.rpc("execute_budget_mcp_update_transaction", {
+      p_confirmation_token: input.confirmation_token,
+      p_idempotency_key: input.idempotency_key,
+      p_payload: input.payload,
+    });
+    if (error) return jsonResult({
+      ok: false,
+      error: { code: "retryable", message: "The write result is uncertain. Query list_transactions, then retry with the same idempotency key." },
     });
     return jsonResult(data);
   });

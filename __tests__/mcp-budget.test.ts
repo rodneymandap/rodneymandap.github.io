@@ -186,6 +186,9 @@ describe("budget MCP tools", () => {
         if (name === "preview_budget_mcp_create_transaction") {
           return { data: { ok: true, confirmation_required: true, confirmation_token: "00000000-0000-4000-8000-000000000001" }, error: null };
         }
+        if (name === "preview_budget_mcp_update_transaction") {
+          return { data: { ok: true, confirmation_required: true, confirmation_token: "00000000-0000-4000-8000-000000000005" }, error: null };
+        }
         return { data: { ok: true, result: { transaction_id: "00000000-0000-4000-8000-000000000002" }, idempotent_replay: false }, error: null };
       },
     } as unknown as SupabaseClient;
@@ -200,6 +203,8 @@ describe("budget MCP tools", () => {
     };
     expect(mockToolConfigs.preview_create_transaction.annotations).toMatchObject({ readOnlyHint: true });
     expect(mockToolConfigs.confirm_create_transaction.annotations).toMatchObject({ readOnlyHint: false });
+    expect(mockToolConfigs.preview_update_transaction.annotations).toMatchObject({ readOnlyHint: true });
+    expect(mockToolConfigs.confirm_update_transaction.annotations).toMatchObject({ readOnlyHint: false });
     expect(mockToolConfigs.preview_create_transaction.inputSchema.safeParse(payload).success).toBe(true);
     expect(mockToolConfigs.preview_create_transaction.inputSchema.safeParse({ ...payload, kind: "income", category_id: payload.category_id }).success).toBe(false);
 
@@ -209,6 +214,24 @@ describe("budget MCP tools", () => {
       idempotency_key: "create-grocery-001",
       payload,
     } as never);
+    const updatePayload = {
+      transaction_id: "00000000-0000-4000-8000-000000000002",
+      account_id: "00000000-0000-4000-8000-000000000003",
+      currency: "USD",
+      category_id: "00000000-0000-4000-8000-000000000004",
+      date: "2026-12-24",
+      description: "Groceries",
+      payee: "Example",
+      amount: 1700,
+      kind: "expense",
+    };
+    expect(mockToolConfigs.preview_update_transaction.inputSchema.safeParse(updatePayload).success).toBe(true);
+    await mockTools.preview_update_transaction(updatePayload as never);
+    await mockTools.confirm_update_transaction({
+      confirmation_token: "00000000-0000-4000-8000-000000000005",
+      idempotency_key: "update-grocery-001",
+      payload: updatePayload,
+    } as never);
     expect(rpcCalls).toEqual([
       { name: "preview_budget_mcp_create_transaction", args: { p_payload: payload } },
       {
@@ -217,6 +240,15 @@ describe("budget MCP tools", () => {
           p_confirmation_token: "00000000-0000-4000-8000-000000000001",
           p_idempotency_key: "create-grocery-001",
           p_payload: payload,
+        },
+      },
+      { name: "preview_budget_mcp_update_transaction", args: { p_payload: updatePayload } },
+      {
+        name: "execute_budget_mcp_update_transaction",
+        args: {
+          p_confirmation_token: "00000000-0000-4000-8000-000000000005",
+          p_idempotency_key: "update-grocery-001",
+          p_payload: updatePayload,
         },
       },
     ]);

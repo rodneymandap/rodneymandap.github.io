@@ -86,14 +86,14 @@ describe("MCP HTTP protocol", () => {
     expect(initialized.result.serverInfo.name).toBe("private-budget");
     const listed = await rpc("tools/list");
     expect(listed.result.tools.map((tool: { name: string }) => tool.name).sort()).toEqual([
-      "confirm_create_transaction", "get_budget", "get_budget_alerts", "get_cashflow_forecast",
+      "confirm_create_transaction", "confirm_update_transaction", "get_budget", "get_budget_alerts", "get_cashflow_forecast",
       "get_financial_summary", "get_liabilities", "get_upcoming_bills", "list_accounts",
-      "list_recurring", "list_transactions", "preview_create_transaction", "simulate_cashflow",
+      "list_recurring", "list_transactions", "preview_create_transaction", "preview_update_transaction", "simulate_cashflow",
     ]);
     for (const tool of listed.result.tools) {
       expect(tool.inputSchema.type).toBe("object");
       expect(tool.description).toBeTruthy();
-      expect(tool.annotations.readOnlyHint).toBe(tool.name !== "confirm_create_transaction");
+      expect(tool.annotations.readOnlyHint).toBe(!tool.name.startsWith("confirm_"));
     }
   });
 
