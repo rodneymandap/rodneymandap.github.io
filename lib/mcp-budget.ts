@@ -8,6 +8,7 @@ import {
 import { convertCurrencyAmount } from "./budget-format";
 import { upcomingBillsTotal, upcomingOccurrences, type RecurringOccurrence, type RecurringSeries } from "./recurring";
 import type { LoanSchedule } from "./loan-schedule";
+import { LIQUID_ACCOUNT_TYPES, projectCashflow, type CashflowItem } from "./cashflow";
 
 const pageSize = 500;
 const maxRows = 100000;
@@ -41,6 +42,14 @@ type FinancialData = {
   preferences: { default_currency: string }[];
   recurringSeries: RecurringSeries[];
   recurringOccurrences: RecurringOccurrence[];
+};
+
+type LiabilityAccount = Account & {
+  statement_balance: number | null;
+  statement_minimum_due: number | null;
+  statement_date: string | null;
+  statement_due_date: string | null;
+  credit_limit: number | null;
 };
 
 type ReportingInput = {
@@ -93,6 +102,27 @@ const upcomingBillsSchema = z.object({
 });
 
 type UpcomingBillsInput = z.infer<typeof upcomingBillsSchema>;
+
+const cashflowSchema = z.object({
+  days: z.number().int().min(1).max(366).default(30),
+  timezone: z.string().min(1).max(100).optional(),
+  as_of: z.iso.datetime({ offset: true }).optional(),
+});
+
+const simulationChangeSchema = z.object({
+  date: z.iso.date(),
+  kind: z.enum(["income", "expense", "repayment"]),
+  account_id: z.uuid(),
+  amount: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
+  description: z.string().min(1).max(200),
+});
+
+const simulateCashflowSchema = cashflowSchema.extend({
+  changes: z.array(simulationChangeSchema).min(1).max(100),
+});
+
+type CashflowInput = z.infer<typeof cashflowSchema>;
+type SimulationChange = z.infer<typeof simulationChangeSchema>;
 
 type UpcomingWindow = {
   from: string;
@@ -470,6 +500,234 @@ function buildUpcomingBills(
   };
 }
 
+function addDays(date: string, days: number): string {
+  return new Date(new Date(`${date}T00:00:00Z`).valueOf() + days * 86400000).toISOString().slice(0, 10);
+}
+
+function resolveCashflowWindow(input: CashflowInput): UpcomingWindow {
+  const timezone = input.timezone ?? "UTC";
+  const asOf = input.as_of ? new Date(input.as_of) : new Date();
+  if (Number.isNaN(asOf.valueOf())) throw new Error("The as_of value must be a valid timestamp.");
+  const asOfTimestamp = input.as_of ?? asOf.toISOString();
+  const from = dateInTimezone(asOfTimestamp, timezone);
+  return {
+    from,
+    to: addDays(from, input.days - 1),
+    timezone,
+    asOf: asOf.toISOString(),
+    asOfDate: from,
+  };
+}
+
+function buildCashflowItems(
+  accounts: Account[],
+  series: RecurringSeries[],
+  occurrences: RecurringOccurrence[],
+  transactions: Transaction[],
+  loanSchedules: LoanSchedule[],
+  period: UpcomingWindow,
+  scenarioChanges: SimulationChange[] = [],
+): CashflowItem[] {
+  const from = period.from;
+  const to = period.to;
+  const days = Math.floor((new Date(`${to}T00:00:00Z`).valueOf() - new Date(`${from}T00:00:00Z`).valueOf()) / 86400000) + 1;
+  const accountsById = new Map(accounts.map(account => [account.id, account]));
+  const liquid = (id: string) => {
+    const account = accountsById.get(id);
+    return account && LIQUID_ACCOUNT_TYPES.has(account.type) ? account : undefined;
+  };
+  const items: CashflowItem[] = [];
+  const recurringTransactions = new Map<string, Transaction>();
+  for (const transaction of transactions) {
+    if (transaction.recurring_series_id && transaction.recurring_scheduled_date) {
+      recurringTransactions.set(`${transaction.recurring_series_id}:${transaction.recurring_scheduled_date}`, transaction);
+    }
+    if (transaction.date <= from || transaction.date > to) continue;
+    const source = liquid(transaction.account_id);
+    const destination = transaction.destination_account_id ? liquid(transaction.destination_account_id) : undefined;
+    const impacts: CashflowItem["impacts"] = [];
+    if (transaction.kind === "income" && source) impacts.push({ account_id: source.id, amount: transaction.amount });
+    if (transaction.kind === "expense" && source) impacts.push({ account_id: source.id, amount: -transaction.amount });
+    if (transaction.kind === "adjustment" && source) {
+      impacts.push({ account_id: source.id, amount: transaction.adjustment_direction === "increase" ? transaction.amount : -transaction.amount });
+    }
+    if (transaction.kind === "transfer") {
+      if (source) impacts.push({ account_id: source.id, amount: -transaction.amount });
+      if (destination && transaction.destination_account_id) {
+        const sourceAccount = accountsById.get(transaction.account_id);
+        const destinationAmount = transaction.destination_amount ?? (sourceAccount
+          ? convertCurrencyAmount(
+            transaction.amount,
+            sourceAccount.currency_code ?? "PHP",
+            destination.currency_code ?? "PHP",
+            (sourceAccount.exchange_rate ?? 1) / (destination.exchange_rate ?? 1),
+          )
+          : transaction.amount);
+        impacts.push({ account_id: destination.id, amount: destinationAmount });
+      }
+    }
+    if (!impacts.length) continue;
+    items.push({
+      date: transaction.date,
+      scheduled_date: transaction.date,
+      kind: transaction.kind,
+      status: "confirmed",
+      amount: transaction.amount,
+      currency: accountsById.get(transaction.account_id)?.currency_code ?? "PHP",
+      account_id: transaction.account_id,
+      description: transaction.description || transaction.payee || transaction.kind,
+      source: "transaction",
+      impacts,
+    });
+  }
+
+  const seriesById = new Map(series.map(rule => [rule.id, rule]));
+  const occurrenceByKey = new Map(occurrences.map(item => [`${item.series_id}:${item.scheduled_date}`, item]));
+  const recurringItems = upcomingOccurrences(series, occurrences, from, days);
+  for (const item of recurringItems) {
+    const key = `${item.series.id}:${item.scheduledDate}`;
+    const recorded = recurringTransactions.get(key);
+    if (recorded && recorded.date <= to) continue;
+    const account = liquid(item.series.account_id);
+    if (!account) continue;
+    const overdue = item.scheduledDate < from;
+    items.push({
+      date: overdue ? from : item.scheduledDate,
+      scheduled_date: item.scheduledDate,
+      kind: item.series.kind,
+      status: occurrenceByKey.get(key)?.status === "pending" ? "pending" : "estimated",
+      amount: item.amount,
+      currency: account.currency_code ?? "PHP",
+      account_id: account.id,
+      description: item.description,
+      source: "recurring",
+      impacts: [{ account_id: account.id, amount: item.series.kind === "income" ? item.amount : -item.amount }],
+      overdue,
+    });
+  }
+  for (const occurrence of occurrences) {
+    if (occurrence.status !== "confirmed" || occurrence.scheduled_date < from || occurrence.scheduled_date > to) continue;
+    const rule = seriesById.get(occurrence.series_id);
+    if (!rule || recurringTransactions.has(`${rule.id}:${occurrence.scheduled_date}`)) continue;
+    const account = liquid(rule.account_id);
+    if (!account) continue;
+    items.push({
+      date: occurrence.scheduled_date,
+      scheduled_date: occurrence.scheduled_date,
+      kind: rule.kind,
+      status: "confirmed",
+      amount: occurrence.amount ?? rule.amount,
+      currency: account.currency_code ?? "PHP",
+      account_id: account.id,
+      description: occurrence.description ?? rule.description,
+      source: "recurring",
+      impacts: [{ account_id: account.id, amount: rule.kind === "income" ? occurrence.amount ?? rule.amount : -(occurrence.amount ?? rule.amount) }],
+    });
+  }
+
+  for (const schedule of loanSchedules) {
+    const loanAccount = accountsById.get(schedule.account_id);
+    if (!loanAccount) continue;
+    const repaymentTransactions = transactions.filter(transaction =>
+      transaction.kind === "transfer" && transaction.budget_effect === "loan_repayment" &&
+      transaction.destination_account_id === schedule.account_id,
+    );
+    const payer = repaymentTransactions
+      .filter(transaction => transaction.date <= from && liquid(transaction.account_id))
+      .sort((a, b) => b.date.localeCompare(a.date))[0];
+    for (const installment of schedule.installments) {
+      if (installment.due_date > to) continue;
+      const recorded = repaymentTransactions.find(transaction =>
+        transaction.date === installment.due_date && transaction.date <= to,
+      );
+      if (recorded) continue;
+      const payerAccount = payer ? liquid(payer.account_id) : undefined;
+      const amount = payerAccount
+        ? convertCurrencyAmount(
+          installment.payment,
+          loanAccount.currency_code ?? "PHP",
+          payerAccount.currency_code ?? "PHP",
+          (loanAccount.exchange_rate ?? 1) / (payerAccount.exchange_rate ?? 1),
+        )
+        : installment.payment;
+      const date = installment.due_date < from ? from : installment.due_date;
+      items.push({
+        date,
+        scheduled_date: installment.due_date,
+        kind: "repayment",
+        status: "estimated",
+        amount,
+        currency: payerAccount?.currency_code ?? loanAccount.currency_code ?? "PHP",
+        account_id: payerAccount?.id ?? schedule.account_id,
+        description: `Loan repayment: ${loanAccount.name}`,
+        source: "loan_schedule",
+        impacts: payerAccount ? [{ account_id: payerAccount.id, amount: -amount }] : [],
+        overdue: installment.due_date < from,
+        unallocated: !payerAccount,
+      });
+    }
+  }
+
+  for (const change of scenarioChanges) {
+    if (change.date < from || change.date > to) throw new Error("Scenario dates must fall within the forecast period.");
+    const account = liquid(change.account_id);
+    if (!account) throw new Error("Scenario changes require an accessible cash account.");
+    items.push({
+      date: change.date,
+      scheduled_date: change.date,
+      kind: change.kind,
+      status: "estimated",
+      amount: change.amount,
+      currency: account.currency_code ?? "PHP",
+      account_id: account.id,
+      description: change.description,
+      source: "scenario",
+      impacts: [{ account_id: account.id, amount: change.kind === "income" ? change.amount : -change.amount }],
+    });
+  }
+  return items;
+}
+
+function buildCashflowForecast(
+  data: FinancialData,
+  loanSchedules: LoanSchedule[],
+  input: CashflowInput,
+  scenarioChanges: SimulationChange[] = [],
+) {
+  const period = resolveCashflowWindow(input);
+  const currency = data.preferences[0]?.default_currency ?? "PHP";
+  const items = buildCashflowItems(
+    data.accounts,
+    data.recurringSeries,
+    data.recurringOccurrences,
+    data.transactions,
+    loanSchedules,
+    period,
+    scenarioChanges,
+  );
+  const forecast = projectCashflow(
+    data.accounts,
+    data.transactions,
+    period.from,
+    period.to,
+    currency,
+    items,
+  );
+  return {
+    ...forecast,
+    period: { ...forecast.period, timezone: period.timezone, as_of: period.asOf },
+    items: items.map(({ impacts: _impacts, ...item }) => item),
+    unallocated_obligations: items.filter(item => item.unallocated).map(({ impacts: _impacts, ...item }) => item),
+    data_quality: {
+      accounts: data.accounts.length ? "available" : "missing",
+      transaction_history: data.transactions.length ? "available" : "missing",
+      recurring_rules: data.recurringSeries.length ? "available" : "missing",
+      loan_schedules: loanSchedules.length ? "available" : "missing",
+      default_currency: data.preferences.length ? "available" : "missing",
+    },
+  };
+}
+
 function monthList(from: string, to: string): string[] {
   const [startYear, startMonth] = from.slice(0, 7).split("-").map(Number);
   const [endYear, endMonth] = to.slice(0, 7).split("-").map(Number);
@@ -490,7 +748,7 @@ async function loadFinancialData(client: SupabaseClient): Promise<FinancialData>
     readAll<Account>(client, "budget_accounts", accountColumns, ["id"]),
     readAll<Category>(client, "budget_categories", "id,name,group_id,description,notes,target_amount,target_period,warning_threshold", ["id"]),
     readAll<Assignment>(client, "budget_assignments", "category_id,month,amount", ["category_id", "month"]),
-    readAll<Transaction>(client, "budget_transactions", transactionColumns, ["id"]),
+    readAll<Transaction>(client, "budget_transactions", upcomingTransactionColumns, ["id"]),
     readAll<{ default_currency: string }>(client, "budget_preferences", "default_currency", ["user_id"]),
     readAll<RecurringSeries>(client, "budget_recurring_series", "id,account_id,category_id,kind,description,payee,amount,start_date,end_date,frequency,active", ["id"]),
     readAll<RecurringOccurrence>(client, "budget_recurring_occurrences", "series_id,scheduled_date,status,amount,description", ["scheduled_date", "series_id"]),
@@ -504,6 +762,14 @@ async function loadFinancialData(client: SupabaseClient): Promise<FinancialData>
     recurringSeries,
     recurringOccurrences,
   };
+}
+
+async function loadCashflowData(client: SupabaseClient): Promise<{ data: FinancialData; loanSchedules: LoanSchedule[] }> {
+  const [data, loanSchedules] = await Promise.all([
+    loadFinancialData(client),
+    readAll<LoanSchedule>(client, "budget_loan_schedules", "account_id,principal,annual_rate_bps,term_months,first_due_date,installments", ["account_id"]),
+  ]);
+  return { data, loanSchedules };
 }
 
 function buildFinancialOverview(data: FinancialData, input: ReportingInput) {
@@ -700,6 +966,80 @@ export function createBudgetMcpServer(client: SupabaseClient): McpServer {
     })));
   });
 
+  server.registerTool("get_liabilities", {
+    description: "List credit card and loan balances, recorded payments, statement metadata and estimated loan installments. Amounts are native-currency integer minor units; schedules are not payment or payoff records.",
+    inputSchema: z.object({
+      timezone: z.string().min(1).max(100).optional(),
+      as_of: z.iso.datetime({ offset: true }).optional(),
+    }),
+    annotations,
+  }, async input => {
+    const asOf = input.as_of ?? new Date().toISOString();
+    const timezone = input.timezone ?? "UTC";
+    const asOfDate = dateInTimezone(asOf, timezone);
+    const [accounts, transactions, schedules] = await Promise.all([
+      readAll<LiabilityAccount>(client, "budget_accounts", `${accountColumns},statement_balance,statement_minimum_due,statement_date,statement_due_date,credit_limit`, ["id"]),
+      readAll<Transaction>(client, "budget_transactions", transactionColumns, ["id"]),
+      readAll<LoanSchedule>(client, "budget_loan_schedules", "account_id,principal,annual_rate_bps,term_months,first_due_date,installments", ["account_id"]),
+    ]);
+    const normalized = accounts.map(account => ({ ...account, exchange_rate: Number(account.exchange_rate) }));
+    const history = transactions.filter(transaction => transaction.date <= asOfDate);
+    return jsonResult({
+      as_of: new Date(asOf).toISOString(),
+      as_of_date: asOfDate,
+      timezone,
+      liabilities: normalized.filter(account => account.type === "credit_card" || account.type === "loan").map(account => {
+        const balance = accountBalance(account.id, history, normalized);
+        const schedule = schedules.find(item => item.account_id === account.id);
+        const remaining = schedule?.installments.filter(item => item.due_date >= asOfDate) ?? [];
+        const last = schedule?.installments[schedule.installments.length - 1];
+        const statementVisible = account.type === "credit_card" && (!account.statement_date || account.statement_date <= asOfDate);
+        const missing = ["statement_balance", "statement_minimum_due", "statement_date", "statement_due_date", "credit_limit"]
+          .filter(field => !statementVisible || account[field as keyof LiabilityAccount] == null);
+        const stale = statementVisible && account.statement_date != null && (
+          account.statement_date < new Date(new Date(`${asOfDate}T00:00:00Z`).valueOf() - 45 * 86400000).toISOString().slice(0, 10)
+          || (account.statement_due_date != null && account.statement_due_date < asOfDate)
+        );
+        return {
+          account_id: account.id,
+          name: account.name,
+          type: account.type,
+          currency: account.currency_code ?? "PHP",
+          current_balance: balance,
+          outstanding_balance: Math.max(0, -balance),
+          statement: account.type === "credit_card" ? {
+            balance: statementVisible ? account.statement_balance ?? null : null,
+            minimum_due: statementVisible ? account.statement_minimum_due ?? null : null,
+            statement_date: statementVisible ? account.statement_date ?? null : null,
+            due_date: statementVisible ? account.statement_due_date ?? null : null,
+            credit_limit: statementVisible ? account.credit_limit ?? null : null,
+            missing_fields: missing,
+            stale: Boolean(stale),
+          } : null,
+          recorded_payments: history.filter(tx => tx.kind === "transfer" && tx.destination_account_id === account.id).map(tx => ({
+            transaction_id: tx.id, date: tx.date,
+            amount: tx.destination_amount ?? null,
+            source_amount: tx.amount, source_account_id: tx.account_id,
+          })),
+          schedule: schedule ? {
+            status: "estimated_not_reconciled",
+            installments: remaining,
+            remaining_scheduled_terms: remaining.length,
+            maturity_date: last?.due_date ?? null,
+            final_scheduled_payment: last?.payment ?? null,
+            monthly_obligation_freed_after_maturity: remaining.length && last ? last.payment : null,
+          } : null,
+        };
+      }),
+      notes: [
+        "Current balances are signed ledger balances; positive balances are credits, not cash or available credit.",
+        "Payments are incoming transfers, not allocations to statements or installments; refunds and adjustments are not classified as payments.",
+        "Schedules are estimates, not evidence of payment or payoff. A final scheduled payment does not establish that the debt is fully paid.",
+        "Use get_upcoming_bills for recurring cash-flow items; debt payoff planning is tracked in issue #125.",
+      ],
+    });
+  });
+
   server.registerTool("get_budget", {
     description: "Get monthly category assignments, activity, available funds and ready-to-assign in integer minor units of the default currency.",
     inputSchema: z.object({ month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).describe("Month in YYYY-MM format") }),
@@ -767,6 +1107,44 @@ export function createBudgetMcpServer(client: SupabaseClient): McpServer {
       loanSchedules,
       input,
     ));
+  });
+
+  server.registerTool("get_cashflow_forecast", {
+    description: "Project liquid account balances, dated income and obligations, shortfalls, and high-impact items over 30, 60, 90, or a custom number of days. Amounts are integer minor units; foreign-currency balances use current rates.",
+    inputSchema: cashflowSchema,
+    annotations,
+  }, async input => {
+    const { data, loanSchedules } = await loadCashflowData(client);
+    return jsonResult(buildCashflowForecast(data, loanSchedules, input));
+  });
+
+  server.registerTool("simulate_cashflow", {
+    description: "Compare a read-only baseline cashflow forecast with hypothetical income, expense, or repayment changes. No budget records are written.",
+    inputSchema: simulateCashflowSchema,
+    annotations,
+  }, async input => {
+    const { data, loanSchedules } = await loadCashflowData(client);
+    const { changes, ...forecastInput } = input;
+    const baseline = buildCashflowForecast(data, loanSchedules, forecastInput);
+    const scenario = buildCashflowForecast(data, loanSchedules, forecastInput, changes);
+    const baselineDaily = baseline.daily as { date: string; balance: number }[];
+    const scenarioDaily = scenario.daily as { date: string; balance: number }[];
+    return jsonResult({
+      baseline,
+      scenario,
+      impact: {
+        ending_balance_change: scenario.ending_balance - baseline.ending_balance,
+        lowest_balance_change: scenario.lowest_projected_balance.balance - baseline.lowest_projected_balance.balance,
+        first_shortfall: {
+          baseline: baseline.first_projected_shortfall,
+          scenario: scenario.first_projected_shortfall,
+        },
+        daily_balance_changes: scenarioDaily.map((day, index) => ({
+          date: day.date,
+          balance_change: day.balance - baselineDaily[index].balance,
+        })),
+      },
+    });
   });
 
   server.registerTool("list_transactions", {

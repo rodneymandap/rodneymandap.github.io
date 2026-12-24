@@ -1,5 +1,5 @@
 {
-  "id": "0e27eff9-4e8b-4441-a139-ea20c205104d",
+  "id": "d80c941c-1378-4758-8a93-6afb5ee24522",
   "prevId": "8999d8c5-0a6b-49bb-b9dc-288476de5a3e",
   "version": "7",
   "dialect": "postgresql",
@@ -56,6 +56,36 @@
           "notNull": true,
           "default": "now()"
         },
+        "statement_balance": {
+          "name": "statement_balance",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "statement_minimum_due": {
+          "name": "statement_minimum_due",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "statement_date": {
+          "name": "statement_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "statement_due_date": {
+          "name": "statement_due_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "credit_limit": {
+          "name": "credit_limit",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
         "icon": {
           "name": "icon",
           "type": "text",
@@ -76,27 +106,27 @@
         "budget_accounts_user_id_users_id_fk": {
           "name": "budget_accounts_user_id_users_id_fk",
           "tableFrom": "budget_accounts",
+          "tableTo": "users",
+          "schemaTo": "auth",
           "columnsFrom": [
             "user_id"
           ],
-          "tableTo": "users",
-          "schemaTo": "auth",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "budget_accounts_user_id_id_key": {
           "name": "budget_accounts_user_id_id_key",
+          "nullsNotDistinct": false,
           "columns": [
             "user_id",
             "id"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {
@@ -156,6 +186,10 @@
           "name": "budget_accounts_exchange_rate_check",
           "value": "\"budget_accounts\".\"exchange_rate\" > 0 and \"budget_accounts\".\"exchange_rate\" <= 10000000000"
         },
+        "budget_accounts_statement_check": {
+          "name": "budget_accounts_statement_check",
+          "value": "(\"budget_accounts\".\"statement_balance\" is null or \"budget_accounts\".\"statement_balance\" between -9007199254740991 and 9007199254740991) and (\"budget_accounts\".\"statement_minimum_due\" is null or \"budget_accounts\".\"statement_minimum_due\" between 0 and 9007199254740991) and (\"budget_accounts\".\"credit_limit\" is null or \"budget_accounts\".\"credit_limit\" between 0 and 9007199254740991) and (\"budget_accounts\".\"statement_date\" is null or \"budget_accounts\".\"statement_due_date\" is null or \"budget_accounts\".\"statement_due_date\" >= \"budget_accounts\".\"statement_date\")"
+        },
         "budget_accounts_icon_check": {
           "name": "budget_accounts_icon_check",
           "value": "\"budget_accounts\".\"icon\" in ('tag', 'home', 'cart', 'car', 'heart', 'leaf', 'star', 'wallet', 'bank')"
@@ -202,31 +236,31 @@
         "budget_assignments_user_id_users_id_fk": {
           "name": "budget_assignments_user_id_users_id_fk",
           "tableFrom": "budget_assignments",
+          "tableTo": "users",
+          "schemaTo": "auth",
           "columnsFrom": [
             "user_id"
           ],
-          "tableTo": "users",
-          "schemaTo": "auth",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "budget_assignment_category_fk": {
           "name": "budget_assignment_category_fk",
           "tableFrom": "budget_assignments",
+          "tableTo": "budget_categories",
           "columnsFrom": [
             "user_id",
             "category_id"
           ],
-          "tableTo": "budget_categories",
           "columnsTo": [
             "user_id",
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -382,50 +416,50 @@
         "budget_categories_user_id_users_id_fk": {
           "name": "budget_categories_user_id_users_id_fk",
           "tableFrom": "budget_categories",
+          "tableTo": "users",
+          "schemaTo": "auth",
           "columnsFrom": [
             "user_id"
           ],
-          "tableTo": "users",
-          "schemaTo": "auth",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "budget_category_group_fk": {
           "name": "budget_category_group_fk",
           "tableFrom": "budget_categories",
+          "tableTo": "budget_category_groups",
           "columnsFrom": [
             "user_id",
             "group_id"
           ],
-          "tableTo": "budget_category_groups",
           "columnsTo": [
             "user_id",
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "budget_categories_user_id_name_key": {
           "name": "budget_categories_user_id_name_key",
+          "nullsNotDistinct": false,
           "columns": [
             "user_id",
             "name"
-          ],
-          "nullsNotDistinct": false
+          ]
         },
         "budget_categories_user_id_id_key": {
           "name": "budget_categories_user_id_id_key",
+          "nullsNotDistinct": false,
           "columns": [
             "user_id",
             "id"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {
@@ -529,35 +563,35 @@
         "budget_category_groups_user_id_users_id_fk": {
           "name": "budget_category_groups_user_id_users_id_fk",
           "tableFrom": "budget_category_groups",
+          "tableTo": "users",
+          "schemaTo": "auth",
           "columnsFrom": [
             "user_id"
           ],
-          "tableTo": "users",
-          "schemaTo": "auth",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "budget_category_groups_user_id_id_key": {
           "name": "budget_category_groups_user_id_id_key",
+          "nullsNotDistinct": false,
           "columns": [
             "user_id",
             "id"
-          ],
-          "nullsNotDistinct": false
+          ]
         },
         "budget_category_groups_user_id_name_key": {
           "name": "budget_category_groups_user_id_name_key",
+          "nullsNotDistinct": false,
           "columns": [
             "user_id",
             "name"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {
@@ -661,31 +695,31 @@
         "budget_loan_schedules_user_id_users_id_fk": {
           "name": "budget_loan_schedules_user_id_users_id_fk",
           "tableFrom": "budget_loan_schedules",
+          "tableTo": "users",
+          "schemaTo": "auth",
           "columnsFrom": [
             "user_id"
           ],
-          "tableTo": "users",
-          "schemaTo": "auth",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "budget_loan_schedule_account_fk": {
           "name": "budget_loan_schedule_account_fk",
           "tableFrom": "budget_loan_schedules",
+          "tableTo": "budget_accounts",
           "columnsFrom": [
             "user_id",
             "account_id"
           ],
-          "tableTo": "budget_accounts",
           "columnsTo": [
             "user_id",
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -825,16 +859,16 @@
         "budget_mcp_audit_log_user_id_users_id_fk": {
           "name": "budget_mcp_audit_log_user_id_users_id_fk",
           "tableFrom": "budget_mcp_audit_log",
+          "tableTo": "users",
+          "schemaTo": "auth",
           "columnsFrom": [
             "user_id"
           ],
-          "tableTo": "users",
-          "schemaTo": "auth",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -926,16 +960,16 @@
         "budget_mcp_confirmation_tokens_user_id_users_id_fk": {
           "name": "budget_mcp_confirmation_tokens_user_id_users_id_fk",
           "tableFrom": "budget_mcp_confirmation_tokens",
+          "tableTo": "users",
+          "schemaTo": "auth",
           "columnsFrom": [
             "user_id"
           ],
-          "tableTo": "users",
-          "schemaTo": "auth",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -1033,29 +1067,29 @@
         "budget_mcp_idempotency_user_id_users_id_fk": {
           "name": "budget_mcp_idempotency_user_id_users_id_fk",
           "tableFrom": "budget_mcp_idempotency",
+          "tableTo": "users",
+          "schemaTo": "auth",
           "columnsFrom": [
             "user_id"
           ],
-          "tableTo": "users",
-          "schemaTo": "auth",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "budget_mcp_idempotency_scope_key": {
           "name": "budget_mcp_idempotency_scope_key",
+          "nullsNotDistinct": false,
           "columns": [
             "user_id",
             "client_id",
             "operation",
             "idempotency_key"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {
@@ -1145,16 +1179,16 @@
         "budget_mcp_write_grants_user_id_users_id_fk": {
           "name": "budget_mcp_write_grants_user_id_users_id_fk",
           "tableFrom": "budget_mcp_write_grants",
+          "tableTo": "users",
+          "schemaTo": "auth",
           "columnsFrom": [
             "user_id"
           ],
-          "tableTo": "users",
-          "schemaTo": "auth",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -1199,16 +1233,16 @@
         "budget_owners_user_id_users_id_fk": {
           "name": "budget_owners_user_id_users_id_fk",
           "tableFrom": "budget_owners",
+          "tableTo": "users",
+          "schemaTo": "auth",
           "columnsFrom": [
             "user_id"
           ],
-          "tableTo": "users",
-          "schemaTo": "auth",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -1255,16 +1289,16 @@
         "budget_preferences_user_id_users_id_fk": {
           "name": "budget_preferences_user_id_users_id_fk",
           "tableFrom": "budget_preferences",
+          "tableTo": "users",
+          "schemaTo": "auth",
           "columnsFrom": [
             "user_id"
           ],
-          "tableTo": "users",
-          "schemaTo": "auth",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -1372,31 +1406,31 @@
         "budget_recurring_occurrences_user_id_users_id_fk": {
           "name": "budget_recurring_occurrences_user_id_users_id_fk",
           "tableFrom": "budget_recurring_occurrences",
+          "tableTo": "users",
+          "schemaTo": "auth",
           "columnsFrom": [
             "user_id"
           ],
-          "tableTo": "users",
-          "schemaTo": "auth",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "budget_occurrence_series_fk": {
           "name": "budget_occurrence_series_fk",
           "tableFrom": "budget_recurring_occurrences",
+          "tableTo": "budget_recurring_series",
           "columnsFrom": [
             "user_id",
             "series_id"
           ],
-          "tableTo": "budget_recurring_series",
           "columnsTo": [
             "user_id",
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -1543,57 +1577,57 @@
         "budget_recurring_series_user_id_users_id_fk": {
           "name": "budget_recurring_series_user_id_users_id_fk",
           "tableFrom": "budget_recurring_series",
+          "tableTo": "users",
+          "schemaTo": "auth",
           "columnsFrom": [
             "user_id"
           ],
-          "tableTo": "users",
-          "schemaTo": "auth",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "budget_recurring_account_fk": {
           "name": "budget_recurring_account_fk",
           "tableFrom": "budget_recurring_series",
+          "tableTo": "budget_accounts",
           "columnsFrom": [
             "user_id",
             "account_id"
           ],
-          "tableTo": "budget_accounts",
           "columnsTo": [
             "user_id",
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "budget_recurring_category_fk": {
           "name": "budget_recurring_category_fk",
           "tableFrom": "budget_recurring_series",
+          "tableTo": "budget_categories",
           "columnsFrom": [
             "user_id",
             "category_id"
           ],
-          "tableTo": "budget_categories",
           "columnsTo": [
             "user_id",
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "budget_recurring_series_user_id_id_key": {
           "name": "budget_recurring_series_user_id_id_key",
+          "nullsNotDistinct": false,
           "columns": [
             "user_id",
             "id"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {
@@ -1715,57 +1749,57 @@
         "budget_savings_goals_user_id_users_id_fk": {
           "name": "budget_savings_goals_user_id_users_id_fk",
           "tableFrom": "budget_savings_goals",
+          "tableTo": "users",
+          "schemaTo": "auth",
           "columnsFrom": [
             "user_id"
           ],
-          "tableTo": "users",
-          "schemaTo": "auth",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "budget_savings_goal_category_fk": {
           "name": "budget_savings_goal_category_fk",
           "tableFrom": "budget_savings_goals",
+          "tableTo": "budget_categories",
           "columnsFrom": [
             "user_id",
             "category_id"
           ],
-          "tableTo": "budget_categories",
           "columnsTo": [
             "user_id",
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         },
         "budget_savings_goal_account_fk": {
           "name": "budget_savings_goal_account_fk",
           "tableFrom": "budget_savings_goals",
+          "tableTo": "budget_accounts",
           "columnsFrom": [
             "user_id",
             "account_id"
           ],
-          "tableTo": "budget_accounts",
           "columnsTo": [
             "user_id",
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "budget_savings_goals_user_id_id_key": {
           "name": "budget_savings_goals_user_id_id_key",
+          "nullsNotDistinct": false,
           "columns": [
             "user_id",
             "id"
-          ],
-          "nullsNotDistinct": false
+          ]
         }
       },
       "policies": {
@@ -1976,61 +2010,61 @@
         "budget_transactions_user_id_users_id_fk": {
           "name": "budget_transactions_user_id_users_id_fk",
           "tableFrom": "budget_transactions",
+          "tableTo": "users",
+          "schemaTo": "auth",
           "columnsFrom": [
             "user_id"
           ],
-          "tableTo": "users",
-          "schemaTo": "auth",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "budget_tx_account_fk": {
           "name": "budget_tx_account_fk",
           "tableFrom": "budget_transactions",
+          "tableTo": "budget_accounts",
           "columnsFrom": [
             "user_id",
             "account_id"
           ],
-          "tableTo": "budget_accounts",
           "columnsTo": [
             "user_id",
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "budget_tx_destination_fk": {
           "name": "budget_tx_destination_fk",
           "tableFrom": "budget_transactions",
+          "tableTo": "budget_accounts",
           "columnsFrom": [
             "user_id",
             "destination_account_id"
           ],
-          "tableTo": "budget_accounts",
           "columnsTo": [
             "user_id",
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         },
         "budget_tx_category_fk": {
           "name": "budget_tx_category_fk",
           "tableFrom": "budget_transactions",
+          "tableTo": "budget_categories",
           "columnsFrom": [
             "user_id",
             "category_id"
           ],
-          "tableTo": "budget_categories",
           "columnsTo": [
             "user_id",
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -2151,16 +2185,16 @@
         "invite_admins_user_id_users_id_fk": {
           "name": "invite_admins_user_id_users_id_fk",
           "tableFrom": "invite_admins",
+          "tableTo": "users",
+          "schemaTo": "auth",
           "columnsFrom": [
             "user_id"
           ],
-          "tableTo": "users",
-          "schemaTo": "auth",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -2243,41 +2277,41 @@
             }
           ],
           "isUnique": true,
-          "with": {},
+          "concurrently": false,
           "method": "btree",
-          "concurrently": false
+          "with": {}
         },
         "user_invitations_active_email_key": {
           "name": "user_invitations_active_email_key",
           "columns": [
             {
               "expression": "lower(\"email\")",
-              "isExpression": true,
               "asc": true,
+              "isExpression": true,
               "nulls": "last"
             }
           ],
           "isUnique": true,
-          "with": {},
-          "method": "btree",
           "where": "accepted_at is null and revoked_at is null",
-          "concurrently": false
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
         "user_invitations_created_by_users_id_fk": {
           "name": "user_invitations_created_by_users_id_fk",
           "tableFrom": "user_invitations",
+          "tableTo": "users",
+          "schemaTo": "auth",
           "columnsFrom": [
             "created_by"
           ],
-          "tableTo": "users",
-          "schemaTo": "auth",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -2294,10 +2328,10 @@
   },
   "enums": {},
   "schemas": {},
-  "views": {},
   "sequences": {},
   "roles": {},
   "policies": {},
+  "views": {},
   "_meta": {
     "columns": {},
     "schemas": {},

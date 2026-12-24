@@ -1,4 +1,4 @@
--- Run inside a transaction after loading 0021_move_budget_category.sql; all fixtures are rolled back.
+-- Run inside a transaction after loading 0022_move_budget_category.sql; all fixtures are rolled back.
 INSERT INTO auth.users (id) VALUES
   ('f0000000-0000-4000-8000-000000000001'),
   ('f0000000-0000-4000-8000-000000000002');

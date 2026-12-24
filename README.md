@@ -195,6 +195,36 @@ dashboard's overdue behavior, only the earliest unresolved overdue occurrence
 per recurring series is included, while each overdue loan installment is
 listed. Recorded and skipped occurrences remain visible but are not counted in
 due totals.
+`get_liabilities` returns signed ledger balances, incoming transfer payments,
+and estimated loan schedules in each account's currency. A positive liability
+balance is a credit, not available cash. Installments and the final scheduled
+payment are projections, not proof of settlement: transfers are not allocated
+to installments, and refunds cannot be distinguished from other credits.
+Consult [debt payoff planning](https://github.com/rodneymandap/rodneymandap.github.io/issues/125)
+for the separate planner. Avoid double-counting schedules and recurring bills.
+
+Card statement metadata is an optional **latest snapshot** on `budget_accounts`:
+`statement_balance` (signed amount owed, negative for a credit),
+`statement_minimum_due`, `statement_date`, `statement_due_date`, and
+`credit_limit`. Amounts are integer minor units of the account currency. These
+fields are separate from the current ledger balance and can be maintained by
+the owner through the database; the app does not yet have a statement editor.
+Null means unknown, not zero. The tool lists missing fields and flags snapshots
+older than 45 days or past their due date as stale. It cannot reconstruct prior
+snapshots; a snapshot dated after the requested as-of date is withheld.
+
+`get_cashflow_forecast` projects daily liquid-account balances for 30 days by
+default; set `days` from 1 to 366 for a custom horizon (including 60 or 90 days).
+It includes recorded future transactions, recurring items and loan installments,
+identifies shortfalls and high-impact obligations, and reports assumptions and
+data quality. Credit limits are excluded, transfers remain transfers, and
+balances in other currencies use current account rates. Loan installments
+without an identifiable cash repayment account are returned as unallocated
+obligations rather than applied to an arbitrary account.
+`simulate_cashflow` compares the same baseline with additive hypothetical
+income, expense or repayment entries. Both forecast tools are read-only and do
+not change budget records.
+
 The OAuth token can also read other budget tables permitted by owner RLS, even
 when no MCP tool exposes them.
 
