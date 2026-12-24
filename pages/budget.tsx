@@ -330,7 +330,7 @@ export default function BudgetPage() {
   const [date, setDate] = useState(today());
   const [kind, setKind] = useState<"income" | "expense" | "transfer">("expense");
   const [destination, setDestination] = useState("");
-  const [budgetEffect, setBudgetEffect] = useState<"none" | "loan_disbursement" | "loan_repayment">("none");
+  const [budgetEffect, setBudgetEffect] = useState<"none" | "loan_disbursement" | "loan_repayment" | "credit_card_payment">("none");
   const [category, setCategory] = useState("");
   const [frequency, setFrequency] = useState<"" | RecurringSeries["frequency"]>("");
   const [recurringEnd, setRecurringEnd] = useState("");

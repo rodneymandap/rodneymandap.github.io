@@ -80,7 +80,7 @@ test("partial card funding reports the uncovered debt and legacy purchases do no
   };
 
   expect(creditCardPaymentMetrics("2026-01", accounts, categories, assignments, [opening, purchase])).toEqual([{
-    account_id: "card", category_id: "card-payment", reserved: 25000, owed: 200000, unfunded: 175000, overpayment: 0,
+    account_id: "card", category_id: "card-payment", reserved: 25000, owed: 300000, unfunded: 275000, overpayment: 0,
   }]);
   expect(creditCardPaymentMetrics("2026-01", accounts, categories, assignments, [opening, { ...purchase, credit_card_reserve_eligible: true }])).toEqual([{
     account_id: "card", category_id: "card-payment", reserved: 75000, owed: 300000, unfunded: 225000, overpayment: 0,
