@@ -45,15 +45,16 @@ describe("MCP HTTP protocol", () => {
   beforeAll(async () => {
     const handler = createMcpHandler(() => createBudgetMcpServer(fixtureClient()));
     server = createServer(async (req, res) => {
-      const chunks: Buffer[] = [];
-      for await (const chunk of req) chunks.push(Buffer.from(chunk));
+      req.setEncoding("utf8");
+      let body = "";
+      for await (const chunk of req) body += chunk;
       const response = await handler.fetch(new Request(url, {
         method: req.method,
         headers: req.headers as HeadersInit,
-        body: Buffer.concat(chunks),
+        body,
       }));
       res.writeHead(response.status, Object.fromEntries(response.headers));
-      res.end(Buffer.from(await response.arrayBuffer()));
+      res.end(await response.text());
     });
     await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
     const address = server.address();
