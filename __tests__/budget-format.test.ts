@@ -1,6 +1,6 @@
 import {
   currentWeekRange, DEFAULT_BUDGET_PREFERENCES, convertCurrencyAmount, formatCurrency, formatCurrencyInput, formatDate, formatExchangeRate,
-  parseCurrencyAmount, parseCurrencyBalance, parseExchangeRate,
+  parseCurrencyAmount, parseCurrencyBalance, parseCurrencyExpression, parseExchangeRate,
 } from "../lib/budget-format";
 
 test("keeps the existing PHP and en-PH defaults", () => {
@@ -25,6 +25,17 @@ test("formats and parses minor units for currencies with different precision", (
   expect(parseCurrencyAmount("1.234,5", "EUR", "de-DE")).toBe(123450);
   expect(parseCurrencyAmount("12.34,56", "EUR", "de-DE")).toBeNull();
   expect(formatCurrencyInput(123456, "EUR", "de-DE")).toBe("1234,56");
+});
+
+test("evaluates assignment arithmetic with currency precision and safe bounds", () => {
+  expect(parseCurrencyExpression("10 + 2 * 3", "PHP")).toBe(1600);
+  expect(parseCurrencyExpression("-10 / 3", "PHP")).toBe(-333);
+  expect(parseCurrencyExpression("1 / 8", "PHP")).toBe(13);
+  expect(parseCurrencyExpression("1,25 + 2,50", "EUR", "de-DE")).toBe(375);
+  expect(parseCurrencyExpression("10 / 4", "JPY")).toBe(3);
+  for (const value of ["", "2 / 0", "1 +", "2e3", "1 ++", "90071992547409.91 + 1"]) {
+    expect(parseCurrencyExpression(value, "PHP")).toBeNull();
+  }
 });
 
 test("converts amounts using default-currency units per account-currency unit", () => {

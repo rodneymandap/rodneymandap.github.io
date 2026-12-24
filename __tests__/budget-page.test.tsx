@@ -89,6 +89,20 @@ const mockClient = {
       else rows.budget_assignments.push({ category_id: String(args.p_category_id), month: String(args.p_month), amount: args.p_amount as number });
       return { data: null, error: null };
     }
+    if (name === "reset_budget_assignments" && args) {
+      if (nextError) {
+        const message = nextError;
+        nextError = null;
+        return { data: null, error: { message } };
+      }
+      const selected = args.p_assignments as unknown as { category_id: string; expected_amount: number }[];
+      const matches = selected.map(item => rows.budget_assignments.find(row => row.category_id === item.category_id && row.month === args.p_month));
+      if (matches.some((row, index) => !row || row.amount !== selected[index].expected_amount)) {
+        return { data: null, error: { message: "This assignment changed elsewhere. Reload and try again." } };
+      }
+      matches.forEach(row => { row!.amount = 0; });
+      return { data: null, error: null };
+    }
     if (name === "move_budget_category" && args) {
       if (nextError) {
         const message = nextError;
@@ -238,7 +252,9 @@ jest.mock("recharts", () => {
 });
 process.env.NEXT_PUBLIC_SUPABASE_URL = "https://example.supabase.co";
 process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "test-public-key";
-const BudgetPage = require("../pages/budget").default as () => ReactElement;
+const BudgetPage = require("../pages/budget-classic").default as () => ReactElement;
+const MainBudgetPage = require("../pages/budget").default as () => ReactElement;
+const BudgetApp = require("../pages/budget").BudgetApp as (props: { redesign: boolean }) => ReactElement;
 
 function chooseMonth(label: "Budget month" | "Dashboard month", value: string) {
   const [year, month] = value.split("-");
@@ -277,6 +293,22 @@ test("keeps all tracker sections available in navigation", async () => {
     fireEvent.click(item);
     expect(item).toHaveAttribute("aria-current", "page");
   }
+});
+
+test("serves the redesigned plan and account register on the budget route", async () => {
+  rows.budget_accounts = [{ id: "bank", name: "Bank", type: "checking", currency_code: "PHP", exchange_rate: 1 }];
+  rows.budget_category_groups = [{ id: "general", name: "General", sort_order: 0 }];
+  rows.budget_categories = [{ id: "food", name: "Groceries", group_id: "general", sort_order: 0, target_amount: 10000, target_period: "monthly" }];
+  window.history.replaceState(null, "", "/budget");
+  render(<MainBudgetPage />);
+
+  await screen.findByRole("heading", { name: "Plan your budget" });
+  fireEvent.click(screen.getByRole("button", { name: "Underfunded · 1" }));
+  expect(screen.getByRole("row", { name: "Category Groceries" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "All Accounts" }));
+  expect(screen.getByRole("heading", { name: "All Accounts" })).toBeVisible();
+  expect(window.location.pathname).toBe("/budget");
+  expect(new URLSearchParams(window.location.search).get("view")).toBe("transactions");
 });
 
 test("retains the active section and unsaved settings through tab returns and same-user token refreshes", async () => {
@@ -874,6 +906,327 @@ test("saves inline category names and month assignments on Enter, cancels with E
   expect(screen.getByLabelText("Category name for Market")).toHaveValue("Unsaved");
 });
 
+test("redesign edits category names inline without losing details or failed drafts", async () => {
+  rows.budget_category_groups = [{ id: "general", name: "General", sort_order: 0 }];
+  rows.budget_categories = [
+    { id: "food", name: "Groceries", group_id: "general", sort_order: 0, target_amount: null, target_period: null, description: "", notes: "" },
+    { id: "home", name: "Housing", group_id: "general", sort_order: 1, target_amount: null, target_period: null, description: "", notes: "" },
+  ];
+  render(<BudgetApp redesign />);
+  fireEvent.click(await screen.findByRole("button", { name: "Groceries" }));
+  expect(screen.getByLabelText("Category name")).toHaveValue("Groceries");
+  fireEvent.click(screen.getByRole("button", { name: "Edit category name: Groceries" }));
+  const name = screen.getByRole("textbox", { name: "Category name for Groceries" }) as HTMLInputElement;
+  expect(name).toHaveFocus();
+  expect(name.selectionEnd! - name.selectionStart!).toBe(name.value.length);
+  fireEvent.change(name, { target: { value: "Market" } });
+  fireEvent.keyDown(name, { key: "Enter" });
+  await waitFor(() => expect(rows.budget_categories[0].name).toBe("Market"));
+  await waitFor(() => expect(screen.getByRole("row", { name: "Category Market" })).toHaveFocus());
+  expect(screen.getByLabelText("Category name")).toHaveValue("Market");
+
+  await waitFor(() => expect(screen.getByRole("button", { name: "Edit category name: Market" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "Edit category name: Market" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Category name for Market" }), { target: { value: "Housing" } });
+  fireEvent.blur(screen.getByRole("textbox", { name: "Category name for Market" }));
+  expect(screen.getByRole("alert")).toHaveTextContent("already exists");
+  fireEvent.click(screen.getByRole("button", { name: "Edit category name: Market" }));
+  const failedDraft = screen.getByRole("textbox", { name: "Category name for Market" });
+  expect(failedDraft).toHaveValue("Housing");
+  expect(failedDraft).toHaveAttribute("aria-invalid", "true");
+  fireEvent.keyDown(failedDraft, { key: "Escape" });
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(rows.budget_categories[0].name).toBe("Market");
+});
+
+test("redesign handles blank and failed inline assignments without losing amounts", async () => {
+  rows.budget_category_groups = [{ id: "general", name: "General", sort_order: 0 }];
+  rows.budget_categories = [
+    { id: "food", name: "Groceries", group_id: "general", sort_order: 0, target_amount: null, target_period: null },
+    { id: "home", name: "Housing", group_id: "general", sort_order: 1, target_amount: null, target_period: null },
+  ];
+  rows.budget_assignments = [{ category_id: "food", month: "2026-01-01", amount: 6000 }];
+  render(<BudgetApp redesign />);
+  await screen.findByRole("button", { name: "Edit assignment for Groceries" });
+  chooseMonth("Budget month", "2026-01");
+  fireEvent.click(screen.getByRole("button", { name: "Edit assignment for Housing" }));
+  fireEvent.blur(screen.getByRole("textbox", { name: /Assignment \(PHP\) for Housing/ }));
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(mockClient.rpc).not.toHaveBeenCalledWith("set_budget_assignment", expect.anything());
+
+  fireEvent.click(screen.getByRole("button", { name: "Edit assignment for Groceries" }));
+  const assignment = screen.getByRole("textbox", { name: /Assignment \(PHP\) for Groceries/ }) as HTMLInputElement;
+  expect(assignment.selectionEnd! - assignment.selectionStart!).toBe(assignment.value.length);
+  fireEvent.change(assignment, { target: { value: "" } });
+  fireEvent.keyDown(assignment, { key: "Enter" });
+  await waitFor(() => expect(rows.budget_assignments[0].amount).toBe(0));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Edit assignment for Groceries" })).toBeEnabled());
+
+  fireEvent.click(screen.getByRole("button", { name: "Edit assignment for Groceries" }));
+  nextError = "Assignment save failed";
+  fireEvent.change(screen.getByRole("textbox", { name: /Assignment \(PHP\) for Groceries/ }), { target: { value: "80" } });
+  fireEvent.blur(screen.getByRole("textbox", { name: /Assignment \(PHP\) for Groceries/ }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Assignment save failed");
+  expect(rows.budget_assignments[0].amount).toBe(0);
+  fireEvent.click(screen.getByRole("button", { name: "Edit assignment for Groceries" }));
+  const failedDraft = screen.getByRole("textbox", { name: /Assignment \(PHP\) for Groceries/ });
+  expect(failedDraft).toHaveValue("80");
+  fireEvent.keyDown(failedDraft, { key: "Escape" });
+  await waitFor(() => expect(screen.getByRole("row", { name: "Category Groceries" })).toHaveFocus());
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+test("redesign calculates inline assignments and retains invalid expressions", async () => {
+  rows.budget_category_groups = [{ id: "general", name: "General", sort_order: 0 }];
+  rows.budget_categories = [{ id: "food", name: "Groceries", group_id: "general", sort_order: 0 }];
+  render(<BudgetApp redesign />);
+  await screen.findByRole("button", { name: "Edit assignment for Groceries" });
+  chooseMonth("Budget month", "2026-01");
+  fireEvent.click(screen.getByRole("button", { name: "Edit assignment for Groceries" }));
+  const input = screen.getByRole("textbox", { name: /Assignment \(PHP\) for Groceries/ });
+  expect(input).toHaveAccessibleDescription(/Use \+/);
+  fireEvent.change(input, { target: { value: "10 + 2 * 3" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  await waitFor(() => expect(rows.budget_assignments).toContainEqual(expect.objectContaining({ category_id: "food", amount: 1600 })));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Edit assignment for Groceries" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "Edit assignment for Groceries" }));
+  fireEvent.change(screen.getByRole("textbox", { name: /Assignment \(PHP\) for Groceries/ }), { target: { value: "5 / 0" } });
+  fireEvent.keyDown(screen.getByRole("textbox", { name: /Assignment \(PHP\) for Groceries/ }), { key: "Enter" });
+  expect(screen.getByRole("alert")).toBeVisible();
+  expect(rows.budget_assignments[0].amount).toBe(1600);
+  fireEvent.click(screen.getByRole("button", { name: "Edit assignment for Groceries" }));
+  expect(screen.getByRole("textbox", { name: /Assignment \(PHP\) for Groceries/ })).toHaveValue("5 / 0");
+});
+
+test("redesign resets selected assignments together and preserves them on conflict", async () => {
+  rows.budget_category_groups = [{ id: "general", name: "General", sort_order: 0 }];
+  rows.budget_categories = [
+    { id: "food", name: "Groceries", group_id: "general", sort_order: 0 },
+    { id: "home", name: "Housing", group_id: "general", sort_order: 1 },
+  ];
+  rows.budget_assignments = [
+    { category_id: "food", month: "2026-01-01", amount: 6000 },
+    { category_id: "home", month: "2026-01-01", amount: 4000 },
+  ];
+  const confirm = jest.spyOn(window, "confirm").mockReturnValue(true);
+  render(<BudgetApp redesign />);
+  await screen.findByRole("checkbox", { name: "Select Groceries" });
+  chooseMonth("Budget month", "2026-01");
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select Groceries" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select Housing" }));
+  nextError = "This assignment changed elsewhere. Reload and try again.";
+  fireEvent.click(screen.getByRole("button", { name: "Reset assigned amounts" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("changed elsewhere");
+  expect(rows.budget_assignments.map(row => row.amount)).toEqual([6000, 4000]);
+  fireEvent.click(screen.getByRole("button", { name: "Reset assigned amounts" }));
+  await waitFor(() => expect(rows.budget_assignments.map(row => row.amount)).toEqual([0, 0]));
+  await waitFor(() => expect(screen.queryByText("2 categories selected")).not.toBeInTheDocument());
+  confirm.mockRestore();
+});
+
+test("redesign opens an account register from the sidebar and returns to the plan", async () => {
+  rows.budget_accounts = [{ id: "bank", name: "Bank", type: "checking" }, { id: "cash", name: "Wallet", type: "cash" }];
+  rows.budget_transactions = [
+    { id: "income", account_id: "bank", category_id: null, destination_account_id: null, kind: "income", date: "2026-01-15", amount: 10000, description: "Salary", payee: "Employer" },
+    { id: "other", account_id: "cash", category_id: null, destination_account_id: null, kind: "income", date: "2026-01-16", amount: 1000, description: "Other income", payee: "Employer" },
+  ];
+  render(<BudgetApp redesign />);
+  const sidebar = await screen.findByRole("region", { name: "Cash accounts" });
+  fireEvent.click(within(sidebar).getByRole("button", { name: /Bank/ }));
+  expect(screen.getByRole("heading", { name: "Bank", level: 2 })).toBeVisible();
+  const details = screen.getByRole("complementary", { name: "Account details" });
+  expect(within(details).getByText("Salary")).toBeVisible();
+  expect(within(details).queryByText("Other income")).not.toBeInTheDocument();
+  expect(within(details).getByRole("button", { name: "Add transaction" })).toBeEnabled();
+  expect(window.location.pathname).toBe("/");
+  expect(new URLSearchParams(window.location.search).get("budgetAccount")).toBe("bank");
+  fireEvent.click(within(sidebar).getByRole("button", { name: /Wallet/ }));
+  expect(screen.getByRole("heading", { name: "Wallet", level: 2 })).toBeVisible();
+  window.history.replaceState({ budgetView: "accounts" }, "", "/?view=account&budgetAccount=bank");
+  fireEvent(window, new PopStateEvent("popstate"));
+  expect(screen.getByRole("heading", { name: "Bank", level: 2 })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Plan" }));
+  expect(screen.getByRole("heading", { name: "Categories" })).toBeVisible();
+  expect(new URLSearchParams(window.location.search).has("budgetAccount")).toBe(false);
+});
+
+test("redesign restores a sidebar account register on reload", async () => {
+  rows.budget_accounts = [{ id: "bank", name: "Bank", type: "checking" }];
+  window.history.replaceState(null, "", "/?view=account&budgetAccount=bank");
+  render(<BudgetApp redesign />);
+  expect(await screen.findByRole("heading", { name: "Bank", level: 2 })).toBeVisible();
+  expect(screen.getByRole("complementary", { name: "Account details" })).toBeVisible();
+});
+
+test("redesign preserves settings and drafts through token refreshes and restores the section", async () => {
+  const firstVisit = render(<BudgetApp redesign />);
+  await screen.findByRole("heading", { name: "Plan your budget" });
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  fireEvent.change(screen.getByLabelText("Number and date format"), { target: { value: "en-US" } });
+  const rpcCalls = mockClient.rpc.mock.calls.length;
+  act(() => authCallback("TOKEN_REFRESHED", { user: { id: "owner" } }));
+  expect(screen.getByLabelText("Number and date format")).toHaveValue("en-US");
+  expect(mockClient.rpc).toHaveBeenCalledTimes(rpcCalls);
+  await waitFor(() => expect(window.sessionStorage.getItem("budget-tracker-view")).toBe("settings"));
+  firstVisit.unmount();
+  window.history.replaceState(null, "", "/");
+  render(<BudgetApp redesign />);
+  expect(await screen.findByRole("heading", { name: "Settings" })).toBeVisible();
+});
+
+test("redesign prioritizes explicit account links and handles a saved account without an ID", async () => {
+  rows.budget_accounts = [{ id: "bank", name: "Bank", type: "checking" }];
+  window.sessionStorage.setItem("budget-tracker-view", "settings");
+  window.history.replaceState(null, "", "/?view=account&budgetAccount=bank");
+  const accountVisit = render(<BudgetApp redesign />);
+  expect(await screen.findByRole("heading", { name: "Bank", level: 2 })).toBeVisible();
+  await waitFor(() => expect(window.sessionStorage.getItem("budget-tracker-view")).toBe("accounts"));
+  accountVisit.unmount();
+  window.history.replaceState(null, "", "/");
+  render(<BudgetApp redesign />);
+  expect(await screen.findByRole("heading", { name: "Plan your budget" })).toBeVisible();
+});
+
+test("redesign consolidates all and individual account registers with scoped filters and transfers", async () => {
+  rows.budget_accounts = [
+    { id: "bank", name: "Bank", type: "checking", currency_code: "USD", exchange_rate: 50 },
+    { id: "cash", name: "Wallet", type: "cash", currency_code: "JPY", exchange_rate: 0.4 },
+  ];
+  rows.budget_categories = [{ id: "food", name: "Food", group_id: "general", target_amount: null, target_period: null }];
+  rows.budget_transactions = [
+    { id: "expense", account_id: "bank", category_id: "food", destination_account_id: null, kind: "expense", date: "2026-01-15", amount: 1000, description: "Lunch", payee: "Market" },
+    { id: "transfer", account_id: "bank", category_id: null, destination_account_id: "cash", kind: "transfer", date: "2026-01-16", amount: 1000, destination_amount: 1500, description: "Trip funds", payee: null },
+    { id: "other", account_id: "cash", category_id: null, destination_account_id: null, kind: "income", date: "2026-01-17", amount: 2000, description: "Cash gift", payee: "Friend" },
+  ];
+  render(<BudgetApp redesign />);
+  const nav = await screen.findByRole("navigation", { name: "Budget planner sections" });
+  expect(within(nav).queryByRole("button", { name: "Transactions" })).not.toBeInTheDocument();
+  fireEvent.click(within(nav).getByRole("button", { name: "All Accounts" }));
+  expect(screen.getByRole("heading", { name: "All Accounts" })).toBeVisible();
+  expect(screen.getByText("Lunch")).toBeVisible();
+  expect(screen.getByText("Cash gift")).toBeVisible();
+  const register = screen.getByRole("region", { name: "Transaction register" });
+  const entryMemos = () => within(register).getAllByRole("row").slice(1).map(row => within(row).getAllByRole("cell")[4].textContent);
+  expect(entryMemos()).toEqual(["Memo:Cash gift", "Memo:Trip funds", "Memo:Trip funds", "Memo:Lunch"]);
+  fireEvent.change(screen.getByLabelText("Sort by date"), { target: { value: "oldest" } });
+  expect(entryMemos()).toEqual(["Memo:Lunch", "Memo:Trip funds", "Memo:Trip funds", "Memo:Cash gift"]);
+  fireEvent.change(screen.getByLabelText("Sort by date"), { target: { value: "newest" } });
+  const allTransferEntries = screen.getAllByText("Trip funds");
+  expect(allTransferEntries).toHaveLength(2);
+  const outgoing = allTransferEntries[0].closest("tr")!;
+  const incoming = allTransferEntries[1].closest("tr")!;
+  expect(within(outgoing).getByText("Bank")).toBeVisible();
+  expect(within(outgoing).getAllByRole("cell")[5]).toHaveTextContent("$10.00");
+  expect(within(incoming).getByText("Wallet")).toBeVisible();
+  expect(within(incoming).getAllByRole("cell")[6]).toHaveTextContent("¥1,500");
+  const confirm = jest.spyOn(window, "confirm").mockReturnValue(false);
+  fireEvent.click(within(incoming).getByRole("button", { name: "Delete Trip funds (Wallet)" }));
+  expect(confirm).toHaveBeenCalledWith("Delete this transfer from both accounts?");
+  confirm.mockRestore();
+  fireEvent.click(screen.getByRole("button", { name: "Edit Lunch" }));
+  expect(screen.getByRole("dialog", { name: "Edit transaction" })).toBeVisible();
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close dialog" }));
+  fireEvent.change(screen.getByLabelText("Search transactions"), { target: { value: "1,500" } });
+  expect(screen.getAllByText("Trip funds")).toHaveLength(1);
+  expect(within(screen.getByText("Trip funds").closest("tr")!).getByText("Wallet")).toBeVisible();
+  expect(within(register).getByText("1 entry matching")).toBeVisible();
+  fireEvent.click(within(register).getByRole("button", { name: "Clear filters" }));
+  expect(screen.getAllByText("Trip funds")).toHaveLength(2);
+  fireEvent.change(screen.getByLabelText("Search transactions"), { target: { value: "1,500" } });
+  fireEvent.click(screen.getByText("Filters"));
+  fireEvent.change(screen.getByLabelText("Filter account"), { target: { value: "bank" } });
+  expect(screen.queryByText("Trip funds")).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Search transactions"), { target: { value: "Market" } });
+  expect(screen.queryByText("Cash gift")).not.toBeInTheDocument();
+  fireEvent.click(within(nav).getByRole("button", { name: "All Accounts" }));
+  expect(screen.getByLabelText("Search transactions")).toHaveValue("");
+  expect(screen.getByText("Cash gift")).toBeVisible();
+
+  const sidebar = screen.getByRole("region", { name: "Cash accounts" });
+  fireEvent.click(within(sidebar).getByRole("button", { name: /Wallet/ }));
+  const transfer = screen.getByText("Trip funds").closest("tr")!;
+  expect(within(transfer).getByText("Transfer from Bank")).toBeVisible();
+  expect(within(transfer).getAllByRole("cell")[4]).toHaveTextContent("—");
+  expect(within(transfer).getAllByRole("cell")[5]).toHaveTextContent("¥1,500");
+  expect(screen.queryByText("Lunch")).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Search transactions"), { target: { value: "1,500" } });
+  expect(screen.getByText("Trip funds")).toBeVisible();
+  expect(screen.queryByText("Cash gift")).not.toBeInTheDocument();
+  fireEvent.click(within(sidebar).getByRole("button", { name: /Bank/ }));
+  expect(screen.getByLabelText("Search transactions")).toHaveValue("");
+  expect(screen.getByText("Lunch")).toBeVisible();
+  expect(screen.queryByText("Cash gift")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByText("Account settings"));
+  expect(screen.getByRole("button", { name: "Rename account" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Add transaction" }));
+  expect(within(screen.getByRole("dialog")).getByLabelText("Source account")).toHaveValue("bank");
+});
+
+test("redesign selects multiple categories and opens the selected month's activity", async () => {
+  rows.budget_category_groups = [{ id: "general", name: "General", sort_order: 0 }];
+  rows.budget_categories = [
+    { id: "food", name: "Groceries", group_id: "general", sort_order: 0, target_amount: 10000, target_period: "monthly" },
+    { id: "home", name: "Housing", group_id: "general", sort_order: 1, target_amount: null, target_period: null, warning_threshold: 1 },
+  ];
+  rows.budget_transactions = [
+    { id: "food-spend", account_id: "bank", category_id: "food", destination_account_id: null, kind: "expense", date: "2026-02-12", amount: 2000, description: "Market trip", payee: "Market" },
+    { id: "other-month", account_id: "bank", category_id: "food", destination_account_id: null, kind: "expense", date: "2026-01-12", amount: 1000, description: "Earlier trip", payee: "Market" },
+  ];
+  render(<BudgetApp redesign />);
+  await screen.findByRole("checkbox", { name: "Select Groceries" });
+  chooseMonth("Budget month", "2026-02");
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select Groceries" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select Housing" }));
+  expect(screen.getByText("2 categories selected")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Clear selection" }));
+  expect(screen.getByRole("checkbox", { name: "Select Groceries" })).not.toBeChecked();
+  fireEvent.click(screen.getByRole("button", { name: /Underfunded/ }));
+  expect(screen.getByRole("row", { name: "Category Groceries" })).toBeVisible();
+  expect(screen.queryByRole("row", { name: "Category Housing" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: /View Groceries activity for/ }));
+  expect(screen.getByRole("heading", { name: "All Accounts" })).toBeVisible();
+  expect(Object.fromEntries(new URLSearchParams(window.location.search))).toEqual(expect.objectContaining({
+    view: "transactions", category: "food", from: "2026-02-01", to: "2026-02-28",
+  }));
+  expect(screen.getByText("Market trip")).toBeVisible();
+  expect(screen.queryByText("Earlier trip")).not.toBeInTheDocument();
+});
+
+test("redesign filters reveal matching collapsed groups and identify hidden selections", async () => {
+  rows.budget_category_groups = [{ id: "general", name: "General", sort_order: 0 }];
+  rows.budget_categories = [
+    { id: "food", name: "Groceries", group_id: "general", sort_order: 0, target_amount: 10000, target_period: "monthly" },
+    { id: "home", name: "Housing", group_id: "general", sort_order: 1, target_amount: 0, target_period: "monthly" },
+  ];
+  rows.budget_transactions = [
+    { id: "housing-spend", account_id: "bank", category_id: "home", destination_account_id: null, kind: "expense", date: "2026-02-12", amount: 1000, description: "Housing expense", payee: null },
+  ];
+  render(<BudgetApp redesign />);
+  await screen.findByRole("checkbox", { name: "Select Housing" });
+  chooseMonth("Budget month", "2026-02");
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select Housing" }));
+  fireEvent.click(screen.getByRole("button", { name: "Collapse General categories" }));
+  expect(screen.queryByRole("row", { name: "Category Groceries" })).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "Underfunded · 1" }));
+  expect(screen.getByRole("button", { name: "Underfunded · 1" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("row", { name: "Category Groceries" })).toBeVisible();
+  expect(screen.queryByRole("row", { name: "Category Housing" })).not.toBeInTheDocument();
+  expect(screen.getByText("1 category selected (1 hidden by filter)")).toBeVisible();
+
+  fireEvent.click(screen.getByRole("button", { name: "Overspent · 1" }));
+  expect(screen.getByRole("row", { name: "Category Housing" })).toBeVisible();
+  expect(screen.getByRole("checkbox", { name: "Select Housing" })).toBeChecked();
+  expect(screen.getByRole("button", { name: "To fill · 1" })).toBeVisible();
+
+  fireEvent.click(screen.getByRole("button", { name: "Available · 0" }));
+  expect(screen.getByText(/No categories match this filter/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Show all categories" }));
+  expect(screen.getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("row", { name: "Category Groceries" })).toBeVisible();
+  expect(screen.getByRole("checkbox", { name: "Select Housing" })).toBeChecked();
+});
+
 test("reorders rows by dragging and groups by keyboard, persisting the order", async () => {
   rows.budget_category_groups = [
     { id: "needs", name: "Needs", sort_order: 0 },
@@ -1076,6 +1429,104 @@ test("drags a group without collapsing it and preserves normal summary clicks", 
   else delete (document as Partial<Document>).elementFromPoint;
   fireEvent.click(needs);
   expect(group).not.toHaveAttribute("open");
+});
+
+test("redesign drops categories precisely before and after rows and into collapsed groups", async () => {
+  rows.budget_category_groups = [
+    { id: "needs", name: "Needs", sort_order: 0 },
+    { id: "wants", name: "Wants", sort_order: 1 },
+    { id: "savings", name: "Savings", sort_order: 2 },
+  ];
+  rows.budget_categories = [
+    { id: "food", name: "Groceries", group_id: "needs", sort_order: 0 },
+    { id: "home", name: "Housing", group_id: "needs", sort_order: 1 },
+    { id: "bills", name: "Bills", group_id: "needs", sort_order: 2 },
+    { id: "fun", name: "Movies", group_id: "wants", sort_order: 0 },
+  ];
+  render(<BudgetApp redesign />);
+  await screen.findByRole("row", { name: "Category Groceries" });
+  const originalElementFromPoint = document.elementFromPoint;
+  let destination: Element | null = null;
+  Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => destination });
+  const pointer = (target: Node | Window, type: string, y: number) => {
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: 20, clientY: y });
+    Object.defineProperty(event, "pointerId", { value: 1 });
+    fireEvent(target, event);
+  };
+  const drag = (sourceId: string, target: HTMLElement, y: number, marker: string) => {
+    destination = target;
+    Object.defineProperty(target, "getBoundingClientRect", { configurable: true, value: () => ({ top: 100, bottom: 140, height: 40 }) });
+    pointer(document.querySelector(`[data-budget-category="${sourceId}"]`)!, "pointerdown", 10);
+    pointer(window, "pointermove", y);
+    expect(target).toHaveClass(marker);
+    pointer(window, "pointerup", y);
+  };
+  try {
+    drag("food", document.querySelector<HTMLElement>('[data-budget-category="bills"]')!, 110, "budget-table-drop-before");
+    await screen.findByText("Groceries moved to position 2 of 3.");
+    expect(rows.budget_categories.find(category => category.id === "food")?.sort_order).toBe(1);
+    drag("food", document.querySelector<HTMLElement>('[data-budget-category="bills"]')!, 130, "budget-table-drop-after");
+    await screen.findByText("Groceries moved to position 3 of 3.");
+    drag("food", document.querySelector<HTMLElement>('[data-budget-category="fun"]')!, 130, "budget-table-drop-after");
+    await screen.findByText("Groceries moved to Wants, position 2 of 2.");
+    expect(rows.budget_categories.find(category => category.id === "food")).toMatchObject({ group_id: "wants", sort_order: 1 });
+
+    fireEvent.click(screen.getByRole("button", { name: "Collapse Savings categories" }));
+    const savings = document.querySelector<HTMLElement>('[data-budget-group="savings"] tr')!;
+    drag("food", savings, 110, "budget-table-drop-inside");
+    await screen.findByText("Groceries moved to Savings, position 1 of 1.");
+    expect(screen.getByRole("button", { name: "Collapse Savings categories" })).toHaveAttribute("aria-expanded", "true");
+    expect(rows.budget_categories.find(category => category.id === "food")).toMatchObject({ group_id: "savings", sort_order: 0 });
+  } finally {
+    if (originalElementFromPoint) Object.defineProperty(document, "elementFromPoint", { configurable: true, value: originalElementFromPoint });
+    else delete (document as Partial<Document>).elementFromPoint;
+  }
+});
+
+test("redesign reorders groups, cancels drags, and rejects protected category destinations", async () => {
+  rows.budget_category_groups = [
+    { id: "needs", name: "Needs", sort_order: 0 },
+    { id: "wants", name: "Wants", sort_order: 1 },
+    { id: "cards", name: "Cards", sort_order: 2, system_key: "credit_card_payments" },
+  ];
+  rows.budget_categories = [{ id: "food", name: "Groceries", group_id: "needs", sort_order: 0 }];
+  render(<BudgetApp redesign />);
+  const food = await screen.findByRole("row", { name: "Category Groceries" });
+  const originalElementFromPoint = document.elementFromPoint;
+  let destination: Element | null = document.querySelector('[data-budget-group="cards"] tr');
+  Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => destination });
+  const pointer = (target: Node | Window, type: string, y: number) => {
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: 20, clientY: y });
+    Object.defineProperty(event, "pointerId", { value: 1 });
+    fireEvent(target, event);
+  };
+  try {
+    pointer(food, "pointerdown", 10);
+    pointer(window, "pointermove", 130);
+    expect(destination).not.toHaveClass("budget-table-drop-inside");
+    pointer(window, "pointerup", 130);
+    expect(mockClient.rpc).not.toHaveBeenCalledWith("move_budget_category", expect.anything());
+
+    destination = document.querySelector('[data-budget-category="food"]');
+    pointer(food, "pointerdown", 10);
+    pointer(window, "pointermove", 130);
+    fireEvent.keyDown(window, { key: "Escape" });
+    pointer(window, "pointerup", 130);
+    expect(document.querySelector("[data-budget-drag-preview]")).not.toBeInTheDocument();
+
+    const wants = document.querySelector<HTMLElement>('[data-budget-group="wants"]')!;
+    destination = wants.querySelector("tr");
+    Object.defineProperty(wants, "getBoundingClientRect", { configurable: true, value: () => ({ top: 100, bottom: 140, height: 40 }) });
+    pointer(screen.getByRole("row", { name: "Category group Needs" }), "pointerdown", 10);
+    pointer(window, "pointermove", 130);
+    expect(wants).toHaveClass("budget-table-group-drop-after");
+    pointer(window, "pointerup", 130);
+    await screen.findByText("Needs moved to position 2 of 3.");
+    expect(rows.budget_category_groups.find(group => group.id === "needs")?.sort_order).toBe(1);
+  } finally {
+    if (originalElementFromPoint) Object.defineProperty(document, "elementFromPoint", { configurable: true, value: originalElementFromPoint });
+    else delete (document as Partial<Document>).elementFromPoint;
+  }
 });
 
 test("does not overwrite an assignment changed elsewhere", async () => {

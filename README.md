@@ -13,6 +13,10 @@ This is a [Next.js](https://nextjs.org/) project bootstrapped with [`create-next
 
 ## Private budget tracker
 
+The redesigned experience is available at `/budget` and `/budget-redesign`.
+The original interface remains available at `/budget-classic`; all three use
+the same budget data.
+
 The `/budget` route supports cash, checking, savings, e-wallet, credit card,
 loan, and other accounts, each with a currency and manually maintained rate to
 the default currency. Existing accounts default to PHP; new accounts default to

@@ -113,6 +113,58 @@ export function parseCurrencyBalance(value: string, currency: string, locale = "
   return amount === null ? null : negative && amount !== 0 ? -amount : amount;
 }
 
+export function parseCurrencyExpression(value: string, currency: string, locale = "en-PH"): number | null {
+  if (value.length > 120) return null;
+  const tokens = value.match(/[+\-*/×÷]|[^+\-*/×÷]+/g)?.map(token => token.trim()).filter(Boolean) ?? [];
+  if (!tokens.length || tokens.length > 31) return null;
+  const zero = BigInt(0);
+  const one = BigInt(1);
+  const scale = BigInt(10 ** currencyDigits(currency));
+  type Fraction = { numerator: bigint; denominator: bigint };
+  let position = 0;
+  const number = (): Fraction | null => {
+    let sign = one;
+    if (tokens[position] === "+" || tokens[position] === "-") {
+      if (tokens[position] === "-") sign = -one;
+      position++;
+    }
+    const token = tokens[position++];
+    if (!token || /^[+\-*/×÷]$/.test(token)) return null;
+    const amount = parseCurrencyAmount(token, currency, locale);
+    return amount === null ? null : { numerator: sign * BigInt(amount), denominator: one };
+  };
+  const term = (): Fraction | null => {
+    let result = number();
+    while (result && ["*", "/", "×", "÷"].includes(tokens[position])) {
+      const operator = tokens[position++];
+      const next = number();
+      if (!next || ((operator === "/" || operator === "÷") && next.numerator === zero)) return null;
+      result = operator === "*" || operator === "×"
+        ? { numerator: result.numerator * next.numerator, denominator: result.denominator * next.denominator * scale }
+        : { numerator: result.numerator * next.denominator * scale, denominator: result.denominator * next.numerator };
+    }
+    return result;
+  };
+  let result = term();
+  while (result && (tokens[position] === "+" || tokens[position] === "-")) {
+    const operator = tokens[position++];
+    const next = term();
+    if (!next) return null;
+    result = {
+      numerator: result.numerator * next.denominator + (operator === "+" ? one : -one) * next.numerator * result.denominator,
+      denominator: result.denominator * next.denominator,
+    };
+  }
+  if (!result || position !== tokens.length || result.denominator === zero) return null;
+  let { numerator, denominator } = result;
+  if (denominator < zero) { numerator = -numerator; denominator = -denominator; }
+  const sign = numerator < zero ? -one : one;
+  const absolute = numerator < zero ? -numerator : numerator;
+  const rounded = sign * ((absolute * BigInt(2) + denominator) / (denominator * BigInt(2)));
+  const amount = Number(rounded);
+  return Number.isSafeInteger(amount) ? amount : null;
+}
+
 export function convertCurrencyAmount(amount: number, fromCurrency: string, toCurrency: string, rate: number): number {
   if (fromCurrency === toCurrency) return amount;
   return Math.round(amount / 10 ** currencyDigits(fromCurrency) * rate * 10 ** currencyDigits(toCurrency));
