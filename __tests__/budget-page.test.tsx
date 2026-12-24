@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { accountBalance, type Account, type Transaction } from "../lib/budget";
 
@@ -280,6 +280,7 @@ beforeEach(() => {
   sequence = 0;
   window.history.replaceState(null, "", "/");
   window.localStorage.clear();
+  window.sessionStorage.clear();
   jest.clearAllMocks();
 });
 
@@ -308,6 +309,50 @@ test("serves the redesigned plan and account register on the budget route", asyn
   expect(screen.getByRole("heading", { name: "All Accounts" })).toBeVisible();
   expect(window.location.pathname).toBe("/budget");
   expect(new URLSearchParams(window.location.search).get("view")).toBe("transactions");
+});
+
+test("retains the active section and unsaved settings through tab returns and same-user token refreshes", async () => {
+  render(<BudgetPage />);
+  await screen.findByRole("heading", { name: "Dashboard" });
+  fireEvent.click(screen.getByRole("button", { name: "settings" }));
+  await screen.findByRole("heading", { name: "Settings" });
+  const locale = screen.getByLabelText("Number and date format");
+  fireEvent.change(locale, { target: { value: "en-US" } });
+
+  const rpcCallsBeforeRefresh = mockClient.rpc.mock.calls.length;
+  for (let index = 0; index < 3; index++) {
+    fireEvent(document, new Event("visibilitychange"));
+    act(() => authCallback("TOKEN_REFRESHED", { user: { id: "owner" } }));
+  }
+
+  await screen.findByRole("heading", { name: "Settings" });
+  expect(screen.getByRole("button", { name: "settings" })).toHaveAttribute("aria-current", "page");
+  expect(screen.getByLabelText("Number and date format")).toHaveValue("en-US");
+  expect(mockClient.rpc).toHaveBeenCalledTimes(rpcCallsBeforeRefresh);
+});
+
+test("restores the active section after a page remount in the same tab", async () => {
+  const firstVisit = render(<BudgetPage />);
+  await screen.findByRole("heading", { name: "Dashboard" });
+  fireEvent.click(screen.getByRole("button", { name: "settings" }));
+  await screen.findByRole("heading", { name: "Settings" });
+  firstVisit.unmount();
+  window.history.replaceState(null, "", "/");
+
+  render(<BudgetPage />);
+  await screen.findByRole("heading", { name: "Settings" });
+  expect(screen.getByRole("button", { name: "settings" })).toHaveAttribute("aria-current", "page");
+});
+
+test("resets the active section when signing out", async () => {
+  render(<BudgetPage />);
+  await screen.findByRole("heading", { name: "Dashboard" });
+  fireEvent.click(screen.getByRole("button", { name: "settings" }));
+  await screen.findByRole("heading", { name: "Settings" });
+  fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+
+  await screen.findByLabelText("Password");
+  await waitFor(() => expect(window.sessionStorage.getItem("budget-tracker-view")).toBe("dashboard"));
 });
 
 test("shows linked card reserves, debt and unfunded amounts in the budget", async () => {
@@ -600,9 +645,8 @@ test("switches themes and restores the preference on the next visit", async () =
   expect(window.localStorage.getItem("budget-tracker-theme")).toBe("dark");
   unmount();
   render(<BudgetPage />);
-  await screen.findByRole("heading", { name: "Dashboard" });
+  await screen.findByRole("heading", { name: "Settings" });
   expect(screen.getByRole("main").parentElement).toHaveClass("dark");
-  fireEvent.click(screen.getByRole("button", { name: "settings" }));
   fireEvent.click(screen.getByRole("button", { name: "Switch to light mode" }));
   expect(window.localStorage.getItem("budget-tracker-theme")).toBe("light");
   expect(screen.getByRole("main").parentElement).not.toHaveClass("dark");
@@ -616,7 +660,7 @@ test("keeps the theme usable if browser storage is unavailable", async () => {
   fireEvent.click(screen.getByRole("button", { name: "settings" }));
   fireEvent.click(screen.getByRole("button", { name: "Switch to dark mode" }));
   expect(screen.getByRole("main").parentElement).toHaveClass("dark");
-  expect(screen.getByRole("status")).toHaveTextContent("Could not save your theme preference");
+  expect(screen.getByText(/Could not save your theme preference/)).toBeInTheDocument();
   storage.mockRestore();
 });
 
@@ -1014,6 +1058,35 @@ test("redesign restores a sidebar account register on reload", async () => {
   expect(screen.getByRole("complementary", { name: "Account details" })).toBeVisible();
 });
 
+test("redesign preserves settings and drafts through token refreshes and restores the section", async () => {
+  const firstVisit = render(<BudgetApp redesign />);
+  await screen.findByRole("heading", { name: "Plan your budget" });
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  fireEvent.change(screen.getByLabelText("Number and date format"), { target: { value: "en-US" } });
+  const rpcCalls = mockClient.rpc.mock.calls.length;
+  act(() => authCallback("TOKEN_REFRESHED", { user: { id: "owner" } }));
+  expect(screen.getByLabelText("Number and date format")).toHaveValue("en-US");
+  expect(mockClient.rpc).toHaveBeenCalledTimes(rpcCalls);
+  await waitFor(() => expect(window.sessionStorage.getItem("budget-tracker-view")).toBe("settings"));
+  firstVisit.unmount();
+  window.history.replaceState(null, "", "/");
+  render(<BudgetApp redesign />);
+  expect(await screen.findByRole("heading", { name: "Settings" })).toBeVisible();
+});
+
+test("redesign prioritizes explicit account links and handles a saved account without an ID", async () => {
+  rows.budget_accounts = [{ id: "bank", name: "Bank", type: "checking" }];
+  window.sessionStorage.setItem("budget-tracker-view", "settings");
+  window.history.replaceState(null, "", "/?view=account&budgetAccount=bank");
+  const accountVisit = render(<BudgetApp redesign />);
+  expect(await screen.findByRole("heading", { name: "Bank", level: 2 })).toBeVisible();
+  await waitFor(() => expect(window.sessionStorage.getItem("budget-tracker-view")).toBe("accounts"));
+  accountVisit.unmount();
+  window.history.replaceState(null, "", "/");
+  render(<BudgetApp redesign />);
+  expect(await screen.findByRole("heading", { name: "Plan your budget" })).toBeVisible();
+});
+
 test("redesign consolidates all and individual account registers with scoped filters and transfers", async () => {
   rows.budget_accounts = [
     { id: "bank", name: "Bank", type: "checking", currency_code: "USD", exchange_rate: 50 },
@@ -1210,8 +1283,7 @@ test("reorders rows by dragging and groups by keyboard, persisting the order", a
 
   unmount();
   render(<BudgetPage />);
-  await screen.findByRole("heading", { name: "Dashboard" });
-  fireEvent.click(screen.getByRole("button", { name: "budget" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "budget" })).toHaveAttribute("aria-current", "page"));
   expect(Array.from(document.querySelectorAll("[data-budget-group]")).map(group => group.getAttribute("data-budget-group")))
     .toEqual(["wants", "needs"]);
   expect(screen.getAllByRole("group", { name: /^Category / }).map(row => row.getAttribute("aria-label")))
@@ -1859,8 +1931,7 @@ test("groups categories and persists their details and flexible targets", async 
   }));
   unmount();
   render(<BudgetPage />);
-  await screen.findByRole("heading", { name: "Dashboard" });
-  fireEvent.click(screen.getByRole("button", { name: "budget" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "budget" })).toHaveAttribute("aria-current", "page"));
   fireEvent.click(screen.getByRole("button", { name: "Category details: Groceries" }));
   expect(screen.getByLabelText("Category description")).toHaveValue("Food for home");
   expect(screen.getByLabelText("Category notes")).toHaveValue("Shop on Fridays");
