@@ -184,6 +184,15 @@ as-of timestamp. Amounts are integer minor units; consolidated activity uses
 the configured default currency and recorded transaction conversions. These
 read-only tools do not send notifications. Give access only to an application
 you trust: it may retain or share the financial information it receives.
+`get_upcoming_bills` returns recurring bills and loan-schedule installments for
+an inclusive date range (30 days by default), with statuses for recorded,
+skipped, pending and estimated items. Totals include only pending and estimated
+items and are grouped by native account currency, month, account and category;
+set `include_income` to return scheduled income separately. To preserve the
+dashboard's overdue behavior, only the earliest unresolved overdue occurrence
+per recurring series is included, while each overdue loan installment is
+listed. Recorded and skipped occurrences remain visible but are not counted in
+due totals.
 The OAuth token can also read other budget tables permitted by owner RLS, even
 when no MCP tool exposes them.
 

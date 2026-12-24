@@ -24,6 +24,7 @@ const data: Record<string, unknown[]> = {
     { id: "1", account_id: "account", destination_account_id: null, category_id: null, date: "2026-12-01", amount: 10000, kind: "income" },
     { id: "2", account_id: "account", destination_account_id: null, category_id: "category", date: "2026-12-02", amount: 2000, kind: "expense" },
   ],
+  budget_loan_schedules: [],
   budget_preferences: [{ default_currency: "PHP" }],
 };
 
@@ -163,6 +164,308 @@ describe("budget MCP tools", () => {
       data.budget_categories = original.categories;
       data.budget_recurring_series = original.recurring;
       data.budget_assignments = original.assignments;
+    }
+  });
+
+  it("normalizes bill statuses, totals by native currency, optional income, and liability schedules", async () => {
+    const original = {
+      accounts: data.budget_accounts,
+      categories: data.budget_categories,
+      recurring: data.budget_recurring_series,
+      occurrences: data.budget_recurring_occurrences,
+      transactions: data.budget_transactions,
+      schedules: data.budget_loan_schedules,
+    };
+    data.budget_accounts = [
+      {
+        id: "bank",
+        name: "Bank",
+        type: "checking",
+        currency_code: "PHP",
+        exchange_rate: "1",
+      },
+      {
+        id: "loan",
+        name: "Loan",
+        type: "loan",
+        currency_code: "PHP",
+        exchange_rate: "1",
+      },
+      {
+        id: "dollar",
+        name: "Dollar account",
+        type: "checking",
+        currency_code: "USD",
+        exchange_rate: "60",
+      },
+    ];
+    data.budget_categories = [
+      {
+        id: "housing",
+        name: "Housing",
+        group_id: "group",
+        description: "",
+        notes: "",
+        target_amount: null,
+        target_period: null,
+        warning_threshold: 75,
+      },
+    ];
+    data.budget_recurring_series = [
+      {
+        id: "rent",
+        account_id: "bank",
+        category_id: "housing",
+        kind: "expense",
+        description: "Rent",
+        payee: "Landlord",
+        amount: 10000,
+        start_date: "2026-01-01",
+        end_date: null,
+        frequency: "weekly",
+        active: 1,
+      },
+      {
+        id: "salary",
+        account_id: "dollar",
+        category_id: null,
+        kind: "income",
+        description: "Salary",
+        payee: "Employer",
+        amount: 300000,
+        start_date: "2025-12-31",
+        end_date: null,
+        frequency: "monthly",
+        active: 1,
+      },
+    ];
+    data.budget_recurring_occurrences = [
+      {
+        series_id: "rent",
+        scheduled_date: "2026-01-08",
+        status: "confirmed",
+        amount: null,
+        description: null,
+      },
+      {
+        series_id: "rent",
+        scheduled_date: "2026-01-15",
+        status: "skipped",
+        amount: null,
+        description: null,
+      },
+      {
+        series_id: "rent",
+        scheduled_date: "2026-01-22",
+        status: "pending",
+        amount: 12000,
+        description: "Adjusted rent",
+      },
+    ];
+    data.budget_transactions = [
+      {
+        id: "recorded-rent",
+        account_id: "bank",
+        destination_account_id: null,
+        category_id: "housing",
+        date: "2026-01-08",
+        amount: 11000,
+        kind: "expense",
+        description: "Paid rent",
+        payee: "Landlord",
+        recurring_series_id: "rent",
+        recurring_scheduled_date: "2026-01-08",
+      },
+      {
+        id: "recorded-loan",
+        account_id: "bank",
+        destination_account_id: "loan",
+        category_id: null,
+        date: "2026-01-22",
+        amount: 4000,
+        destination_amount: 5000,
+        kind: "transfer",
+        budget_effect: "loan_repayment",
+        description: "Loan payment",
+        payee: null,
+      },
+    ];
+    data.budget_loan_schedules = [
+      {
+        account_id: "loan",
+        principal: 11000,
+        annual_rate_bps: 0,
+        term_months: 2,
+        first_due_date: "2026-01-22",
+        installments: [
+          { due_date: "2026-01-22", payment: 5000 },
+          { due_date: "2026-01-29", payment: 6000 },
+        ],
+      },
+    ];
+    try {
+      createBudgetMcpServer(clientWith());
+      const args = {
+        from: "2026-01-08",
+        to: "2026-01-31",
+        as_of: "2026-01-20T12:00:00Z",
+      };
+      const result = JSON.parse(
+        (await mockTools.get_upcoming_bills(args as never)).content[0].text
+      );
+      expect(result.period).toMatchObject({
+        from: args.from,
+        to: args.to,
+        as_of_date: "2026-01-20",
+      });
+      expect(result.bills.items).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            due_date: "2026-01-08",
+            status: "recorded",
+            amount: 11000,
+          }),
+          expect.objectContaining({
+            due_date: "2026-01-15",
+            status: "skipped",
+          }),
+          expect.objectContaining({
+            due_date: "2026-01-22",
+            status: "pending",
+            amount: 12000,
+          }),
+          expect.objectContaining({
+            due_date: "2026-01-29",
+            status: "estimated",
+            amount: 10000,
+          }),
+          expect.objectContaining({
+            due_date: "2026-01-22",
+            type: "liability_schedule",
+            status: "recorded",
+            amount: 5000,
+          }),
+          expect.objectContaining({
+            due_date: "2026-01-29",
+            type: "liability_schedule",
+            status: "estimated",
+            amount: 6000,
+          }),
+        ])
+      );
+      expect(result.bills.totals).toMatchObject({
+        due_count: 3,
+        by_currency: [{ currency: "PHP", amount: 28000 }],
+        by_period_currency: [
+          { period: "2026-01", currency: "PHP", amount: 28000 },
+        ],
+        by_account: expect.arrayContaining([
+          {
+            account_id: "bank",
+            account: "Bank",
+            currency: "PHP",
+            amount: 22000,
+          },
+          {
+            account_id: "loan",
+            account: "Loan",
+            currency: "PHP",
+            amount: 6000,
+          },
+        ]),
+        by_category: expect.arrayContaining([
+          {
+            category_id: "housing",
+            category: "Housing",
+            currency: "PHP",
+            amount: 22000,
+          },
+          { category_id: null, category: null, currency: "PHP", amount: 6000 },
+        ]),
+      });
+      expect(result.income).toMatchObject({ included: false, items: [] });
+
+      const withIncome = JSON.parse(
+        (
+          await mockTools.get_upcoming_bills({
+            ...args,
+            include_income: true,
+          } as never)
+        ).content[0].text
+      );
+      expect(withIncome.income.items).toEqual([
+        expect.objectContaining({
+          due_date: "2026-01-31",
+          amount: 300000,
+          currency: "USD",
+          status: "estimated",
+        }),
+      ]);
+      expect(withIncome.income.totals.by_currency).toEqual([
+        { currency: "USD", amount: 300000 },
+      ]);
+      expect(mockToolConfigs.get_upcoming_bills.annotations).toMatchObject({
+        readOnlyHint: true,
+        destructiveHint: false,
+      });
+      expect(
+        mockToolConfigs.get_upcoming_bills.inputSchema.safeParse({
+          from: "2026-01-01",
+        }).success
+      ).toBe(false);
+    } finally {
+      data.budget_accounts = original.accounts;
+      data.budget_categories = original.categories;
+      data.budget_recurring_series = original.recurring;
+      data.budget_recurring_occurrences = original.occurrences;
+      data.budget_transactions = original.transactions;
+      data.budget_loan_schedules = original.schedules;
+    }
+  });
+
+  it("returns only the earliest unresolved overdue recurring occurrence per series", async () => {
+    const original = {
+      recurring: data.budget_recurring_series,
+      occurrences: data.budget_recurring_occurrences,
+    };
+    data.budget_recurring_series = [
+      {
+        id: "weekly",
+        account_id: "account",
+        category_id: "category",
+        kind: "expense",
+        description: "Bill",
+        payee: "Payee",
+        amount: 1000,
+        start_date: "2026-01-01",
+        end_date: null,
+        frequency: "weekly",
+        active: 1,
+      },
+    ];
+    data.budget_recurring_occurrences = [];
+    try {
+      createBudgetMcpServer(clientWith());
+      const result = JSON.parse(
+        (
+          await mockTools.get_upcoming_bills({
+            from: "2026-01-20",
+            to: "2026-02-10",
+            as_of: "2026-01-20T12:00:00Z",
+          } as never)
+        ).content[0].text
+      );
+      expect(
+        result.bills.items
+          .filter((item: { due_date: string }) => item.due_date < "2026-01-20")
+          .map((item: { due_date: string }) => item.due_date)
+      ).toEqual(["2026-01-08"]);
+      expect(result.overdue_policy).toContain(
+        "earliest unresolved overdue occurrence per recurring series"
+      );
+    } finally {
+      data.budget_recurring_series = original.recurring;
+      data.budget_recurring_occurrences = original.occurrences;
     }
   });
 
