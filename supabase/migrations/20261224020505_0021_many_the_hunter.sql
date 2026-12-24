@@ -1,0 +1,6 @@
+ALTER TABLE "budget_accounts" ADD COLUMN "statement_balance" bigint;--> statement-breakpoint
+ALTER TABLE "budget_accounts" ADD COLUMN "statement_minimum_due" bigint;--> statement-breakpoint
+ALTER TABLE "budget_accounts" ADD COLUMN "statement_date" date;--> statement-breakpoint
+ALTER TABLE "budget_accounts" ADD COLUMN "statement_due_date" date;--> statement-breakpoint
+ALTER TABLE "budget_accounts" ADD COLUMN "credit_limit" bigint;--> statement-breakpoint
+ALTER TABLE "budget_accounts" ADD CONSTRAINT "budget_accounts_statement_check" CHECK (("budget_accounts"."statement_balance" is null or "budget_accounts"."statement_balance" between -9007199254740991 and 9007199254740991) and ("budget_accounts"."statement_minimum_due" is null or "budget_accounts"."statement_minimum_due" between 0 and 9007199254740991) and ("budget_accounts"."credit_limit" is null or "budget_accounts"."credit_limit" between 0 and 9007199254740991) and ("budget_accounts"."statement_date" is null or "budget_accounts"."statement_due_date" is null or "budget_accounts"."statement_due_date" >= "budget_accounts"."statement_date"));

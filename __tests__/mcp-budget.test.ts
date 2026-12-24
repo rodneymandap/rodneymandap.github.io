@@ -44,6 +44,52 @@ function clientWith(errorTable?: string): SupabaseClient {
 }
 
 describe("budget MCP tools", () => {
+  it("separates card statements, ledger payments and unreconciled installment estimates", async () => {
+    const original = { accounts: data.budget_accounts, transactions: data.budget_transactions, schedules: data.budget_loan_schedules };
+    data.budget_accounts = [
+      { id: "bank", name: "Bank", type: "checking", currency_code: "USD", exchange_rate: "1" },
+      { id: "card", name: "Card", type: "credit_card", currency_code: "USD", exchange_rate: "1", statement_balance: 10000, statement_minimum_due: 1000, statement_date: "2026-11-30", statement_due_date: "2026-12-20", credit_limit: 50000 },
+      { id: "loan", name: "Loan", type: "loan", currency_code: "USD", exchange_rate: "1" },
+      { id: "missing", name: "New card", type: "credit_card", currency_code: "USD", exchange_rate: "1" },
+    ];
+    data.budget_transactions = [
+      { id: "purchase", account_id: "card", kind: "expense", date: "2026-12-01", amount: 12000 },
+      { id: "payment", account_id: "bank", destination_account_id: "card", destination_amount: 3000, kind: "transfer", date: "2026-12-10", amount: 3000 },
+      { id: "refund", account_id: "card", kind: "income", date: "2026-12-11", amount: 500 },
+      { id: "future", account_id: "bank", destination_account_id: "card", destination_amount: 1000, kind: "transfer", date: "2026-12-31", amount: 1000 },
+      { id: "partial", account_id: "bank", destination_account_id: "loan", destination_amount: 2000, kind: "transfer", date: "2026-12-10", amount: 2000 },
+    ];
+    data.budget_loan_schedules = [{
+      account_id: "loan", principal: 10000, annual_rate_bps: 0, term_months: 2, first_due_date: "2026-12-24",
+      installments: [{ due_date: "2026-12-24", payment: 5000 }, { due_date: "2027-01-24", payment: 5000 }],
+    }];
+    try {
+      createBudgetMcpServer(clientWith());
+      const get = async (as_of: string) => JSON.parse((await mockTools.get_liabilities({ as_of } as never)).content[0].text);
+      const result = await get("2026-12-24T12:00:00Z");
+      expect(mockToolConfigs.get_liabilities.annotations).toMatchObject({ readOnlyHint: true });
+      expect(result.liabilities).toHaveLength(3);
+      expect(result.liabilities[0]).toMatchObject({
+        account_id: "card", currency: "USD", current_balance: -8500, outstanding_balance: 8500,
+        statement: { balance: 10000, minimum_due: 1000, credit_limit: 50000, stale: true, missing_fields: [] },
+        recorded_payments: [{ transaction_id: "payment", amount: 3000 }],
+      });
+      expect(result.liabilities[1]).toMatchObject({
+        recorded_payments: [{ transaction_id: "partial", amount: 2000 }],
+        schedule: { status: "estimated_not_reconciled", remaining_scheduled_terms: 2, maturity_date: "2027-01-24", monthly_obligation_freed_after_maturity: 5000 },
+      });
+      expect(result.liabilities[2].statement.missing_fields).toEqual(["statement_balance", "statement_minimum_due", "statement_date", "statement_due_date"]);
+      const matured = await get("2027-01-25T12:00:00Z");
+      expect(matured.liabilities[1].schedule).toMatchObject({ installments: [], remaining_scheduled_terms: 0, maturity_date: "2027-01-24", monthly_obligation_freed_after_maturity: null });
+      const beforeStatement = await get("2026-11-01T00:00:00Z");
+      expect(beforeStatement.liabilities[0].statement).toMatchObject({ balance: null, minimum_due: null });
+    } finally {
+      data.budget_accounts = original.accounts;
+      data.budget_transactions = original.transactions;
+      data.budget_loan_schedules = original.schedules;
+    }
+  });
+
   it("uses the budget calculations for balances and monthly availability", async () => {
     createBudgetMcpServer(clientWith());
     const accounts = JSON.parse((await mockTools.list_accounts({} as never)).content[0].text);

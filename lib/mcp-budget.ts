@@ -43,6 +43,14 @@ type FinancialData = {
   recurringOccurrences: RecurringOccurrence[];
 };
 
+type LiabilityAccount = Account & {
+  statement_balance: number | null;
+  statement_minimum_due: number | null;
+  statement_date: string | null;
+  statement_due_date: string | null;
+  credit_limit: number | null;
+};
+
 type ReportingInput = {
   month?: string;
   from?: string;
@@ -698,6 +706,80 @@ export function createBudgetMcpServer(client: SupabaseClient): McpServer {
       ...account,
       balance: accountBalance(account.id, transactions, normalized),
     })));
+  });
+
+  server.registerTool("get_liabilities", {
+    description: "List credit card and loan balances, recorded payments, statement metadata and estimated loan installments. Amounts are native-currency integer minor units; schedules are not payment or payoff records.",
+    inputSchema: z.object({
+      timezone: z.string().min(1).max(100).optional(),
+      as_of: z.iso.datetime({ offset: true }).optional(),
+    }),
+    annotations,
+  }, async input => {
+    const asOf = input.as_of ?? new Date().toISOString();
+    const timezone = input.timezone ?? "UTC";
+    const asOfDate = dateInTimezone(asOf, timezone);
+    const [accounts, transactions, schedules] = await Promise.all([
+      readAll<LiabilityAccount>(client, "budget_accounts", `${accountColumns},statement_balance,statement_minimum_due,statement_date,statement_due_date,credit_limit`, ["id"]),
+      readAll<Transaction>(client, "budget_transactions", transactionColumns, ["id"]),
+      readAll<LoanSchedule>(client, "budget_loan_schedules", "account_id,principal,annual_rate_bps,term_months,first_due_date,installments", ["account_id"]),
+    ]);
+    const normalized = accounts.map(account => ({ ...account, exchange_rate: Number(account.exchange_rate) }));
+    const history = transactions.filter(transaction => transaction.date <= asOfDate);
+    return jsonResult({
+      as_of: new Date(asOf).toISOString(),
+      as_of_date: asOfDate,
+      timezone,
+      liabilities: normalized.filter(account => account.type === "credit_card" || account.type === "loan").map(account => {
+        const balance = accountBalance(account.id, history, normalized);
+        const schedule = schedules.find(item => item.account_id === account.id);
+        const remaining = schedule?.installments.filter(item => item.due_date >= asOfDate) ?? [];
+        const last = schedule?.installments[schedule.installments.length - 1];
+        const statementVisible = account.type === "credit_card" && (!account.statement_date || account.statement_date <= asOfDate);
+        const missing = ["statement_balance", "statement_minimum_due", "statement_date", "statement_due_date"]
+          .filter(field => !statementVisible || account[field as keyof LiabilityAccount] == null);
+        const stale = statementVisible && account.statement_date != null && (
+          account.statement_date < new Date(new Date(`${asOfDate}T00:00:00Z`).valueOf() - 45 * 86400000).toISOString().slice(0, 10)
+          || (account.statement_due_date != null && account.statement_due_date < asOfDate)
+        );
+        return {
+          account_id: account.id,
+          name: account.name,
+          type: account.type,
+          currency: account.currency_code ?? "PHP",
+          current_balance: balance,
+          outstanding_balance: Math.max(0, -balance),
+          statement: account.type === "credit_card" ? {
+            balance: statementVisible ? account.statement_balance ?? null : null,
+            minimum_due: statementVisible ? account.statement_minimum_due ?? null : null,
+            statement_date: statementVisible ? account.statement_date ?? null : null,
+            due_date: statementVisible ? account.statement_due_date ?? null : null,
+            credit_limit: statementVisible ? account.credit_limit ?? null : null,
+            missing_fields: missing,
+            stale: Boolean(stale),
+          } : null,
+          recorded_payments: history.filter(tx => tx.kind === "transfer" && tx.destination_account_id === account.id).map(tx => ({
+            transaction_id: tx.id, date: tx.date,
+            amount: tx.destination_amount ?? null,
+            source_amount: tx.amount, source_account_id: tx.account_id,
+          })),
+          schedule: schedule ? {
+            status: "estimated_not_reconciled",
+            installments: remaining,
+            remaining_scheduled_terms: remaining.length,
+            maturity_date: last?.due_date ?? null,
+            final_scheduled_payment: last?.payment ?? null,
+            monthly_obligation_freed_after_maturity: remaining.length && last ? last.payment : null,
+          } : null,
+        };
+      }),
+      notes: [
+        "Current balances are signed ledger balances; positive balances are credits, not cash or available credit.",
+        "Payments are incoming transfers, not allocations to statements or installments; refunds and adjustments are not classified as payments.",
+        "Schedules are estimates, not evidence of payment or payoff. A final scheduled payment does not establish that the debt is fully paid.",
+        "Use get_upcoming_bills for recurring cash-flow items; debt payoff planning is tracked in issue #125.",
+      ],
+    });
   });
 
   server.registerTool("get_budget", {
