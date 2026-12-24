@@ -736,7 +736,7 @@ export function createBudgetMcpServer(client: SupabaseClient): McpServer {
         const remaining = schedule?.installments.filter(item => item.due_date >= asOfDate) ?? [];
         const last = schedule?.installments[schedule.installments.length - 1];
         const statementVisible = account.type === "credit_card" && (!account.statement_date || account.statement_date <= asOfDate);
-        const missing = ["statement_balance", "statement_minimum_due", "statement_date", "statement_due_date"]
+        const missing = ["statement_balance", "statement_minimum_due", "statement_date", "statement_due_date", "credit_limit"]
           .filter(field => !statementVisible || account[field as keyof LiabilityAccount] == null);
         const stale = statementVisible && account.statement_date != null && (
           account.statement_date < new Date(new Date(`${asOfDate}T00:00:00Z`).valueOf() - 45 * 86400000).toISOString().slice(0, 10)

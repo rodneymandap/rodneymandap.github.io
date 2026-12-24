@@ -78,7 +78,7 @@ describe("budget MCP tools", () => {
         recorded_payments: [{ transaction_id: "partial", amount: 2000 }],
         schedule: { status: "estimated_not_reconciled", remaining_scheduled_terms: 2, maturity_date: "2027-01-24", monthly_obligation_freed_after_maturity: 5000 },
       });
-      expect(result.liabilities[2].statement.missing_fields).toEqual(["statement_balance", "statement_minimum_due", "statement_date", "statement_due_date"]);
+      expect(result.liabilities[2].statement.missing_fields).toEqual(["statement_balance", "statement_minimum_due", "statement_date", "statement_due_date", "credit_limit"]);
       const matured = await get("2027-01-25T12:00:00Z");
       expect(matured.liabilities[1].schedule).toMatchObject({ installments: [], remaining_scheduled_terms: 0, maturity_date: "2027-01-24", monthly_obligation_freed_after_maturity: null });
       const beforeStatement = await get("2026-11-01T00:00:00Z");
