@@ -1,0 +1,89 @@
+-- Run only against a disposable PostgreSQL database. All fixtures are rolled back.
+BEGIN;
+CREATE ROLE authenticated;
+CREATE ROLE anon;
+CREATE ROLE service_role;
+CREATE SCHEMA auth;
+CREATE TABLE auth.users (id uuid PRIMARY KEY);
+CREATE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql STABLE AS $$
+  SELECT coalesce(nullif(current_setting('request.jwt.claims', true), ''), '{}')::jsonb
+$$;
+CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$
+  SELECT nullif(auth.jwt()->>'sub', '')::uuid
+$$;
+GRANT USAGE ON SCHEMA auth TO authenticated;
+\ir ../../drizzle/0000_budget_initial.sql
+\ir ../../drizzle/0001_misty_rictor.sql
+\ir ../../drizzle/0002_account_opening_balance.sql
+\ir ../../drizzle/0003_strange_squadron_sinister.sql
+\ir ../../drizzle/0004_solid_imperial_guard.sql
+\ir ../../drizzle/0005_graceful_mathemanic.sql
+\ir ../../drizzle/0006_loan_schedule_validation.sql
+\ir ../../drizzle/0007_chunky_night_nurse.sql
+\ir ../../drizzle/0008_rare_angel.sql
+\ir ../../drizzle/0009_cloudy_queen_noir.sql
+\ir ../../drizzle/0010_budget_currency_locale.sql
+\ir ../../drizzle/0011_grey_skreet.sql
+\ir ../../drizzle/0012_recurring_currency_guard.sql
+\ir ../../drizzle/0013_eminent_next_avengers.sql
+\ir ../../drizzle/0014_nice_ken_ellis.sql
+\ir ../../drizzle/0015_ambiguous_mister_fear.sql
+\ir ../../drizzle/0016_overconfident_avengers.sql
+\ir ../../drizzle/0017_historical_exchange_rates.sql
+\ir ../../drizzle/0018_sharp_galactus.sql
+\ir ../../drizzle/0019_yielding_jack_power.sql
+\ir ../../drizzle/0020_mcp_write_rpcs.sql
+
+INSERT INTO auth.users VALUES
+  ('00000000-0000-4000-8000-000000000001'),
+  ('00000000-0000-4000-8000-000000000002'),
+  ('00000000-0000-4000-8000-000000000003');
+INSERT INTO budget_owners VALUES
+  ('00000000-0000-4000-8000-000000000001'),
+  ('00000000-0000-4000-8000-000000000002');
+INSERT INTO budget_accounts (id, user_id, name) VALUES
+  ('10000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000001', 'Owner account'),
+  ('10000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000002', 'Other account');
+INSERT INTO budget_mcp_write_grants (user_id, client_id, operation, resource_type, resource_id)
+VALUES ('00000000-0000-4000-8000-000000000001', 'test-client', 'create_transaction', 'account', '10000000-0000-4000-8000-000000000001');
+
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-000000000001","client_id":"test-client"}', true);
+DO $$
+DECLARE payload jsonb := '{"account_id":"10000000-0000-4000-8000-000000000001","date":"2026-12-24","amount":123,"kind":"income","description":"Test"}';
+  preview jsonb; result jsonb; replay jsonb;
+BEGIN
+  IF (SELECT count(*) FROM budget_accounts) <> 1 THEN RAISE EXCEPTION 'owner isolation failed'; END IF;
+  BEGIN
+    INSERT INTO budget_accounts (name) VALUES ('Forbidden direct OAuth write');
+    RAISE EXCEPTION 'OAuth insert unexpectedly succeeded';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  UPDATE budget_accounts SET name = 'Forbidden' WHERE true;
+  IF FOUND THEN RAISE EXCEPTION 'OAuth update unexpectedly succeeded'; END IF;
+  DELETE FROM budget_accounts WHERE true;
+  IF FOUND THEN RAISE EXCEPTION 'OAuth delete unexpectedly succeeded'; END IF;
+  preview := public.preview_budget_mcp_create_transaction(payload);
+  IF preview->>'ok' <> 'true' OR (SELECT count(*) FROM budget_transactions) <> 0 THEN
+    RAISE EXCEPTION 'preview failed or wrote a transaction: %', preview;
+  END IF;
+  result := public.execute_budget_mcp_create_transaction((preview->>'confirmation_token')::uuid, 'test-key-001', payload);
+  replay := public.execute_budget_mcp_create_transaction((preview->>'confirmation_token')::uuid, 'test-key-001', payload);
+  IF result->>'ok' <> 'true' OR replay->>'idempotent_replay' <> 'true'
+     OR (SELECT count(*) FROM budget_transactions) <> 1 THEN
+    RAISE EXCEPTION 'write or idempotent replay failed: %, %', result, replay;
+  END IF;
+  IF public.execute_budget_mcp_create_transaction((preview->>'confirmation_token')::uuid, 'test-key-001', payload || '{"amount":124}')->'error'->>'code' <> 'conflict' THEN
+    RAISE EXCEPTION 'idempotency conflict not enforced';
+  END IF;
+  IF public.preview_budget_mcp_create_transaction(payload || '{"account_id":"10000000-0000-4000-8000-000000000002"}')->'error'->>'code' <> 'conflict' THEN
+    RAISE EXCEPTION 'cross-owner write not rejected';
+  END IF;
+END $$;
+SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-000000000003","client_id":"test-client"}', true);
+DO $$ BEGIN
+  IF (SELECT count(*) FROM budget_accounts) <> 0 OR public.is_budget_owner() THEN
+    RAISE EXCEPTION 'non-owner has budget access';
+  END IF;
+END $$;
+ROLLBACK;
