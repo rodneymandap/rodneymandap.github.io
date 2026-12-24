@@ -102,3 +102,10 @@ test("links one payment category to each card without reserving or replaying his
   expect(migration).not.toMatch(/UPDATE\s+public\.budget_transactions/i);
   expect(migration).not.toMatch(/INSERT\s+INTO\s+public\.budget_assignments/i);
 });
+
+test("allows only cash-to-card transfers to use the card-payment budget effect", () => {
+  const migration = readFileSync(join(process.cwd(), "drizzle/0024_validate_credit_card_payment_transfer.sql"), "utf8");
+  expect(migration).toContain("NEW.budget_effect = 'credit_card_payment'");
+  expect(migration).toContain("source_type IN ('cash', 'checking', 'savings', 'e_wallet')");
+  expect(migration).toContain("destination_type = 'credit_card'");
+});

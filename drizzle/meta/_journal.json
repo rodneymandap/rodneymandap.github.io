@@ -169,6 +169,13 @@
       "when": 1798088000000,
       "tag": "0023_credit_card_payment_categories",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798090000000,
+      "tag": "0024_validate_credit_card_payment_transfer",
+      "breakpoints": true
     }
   ]
 }
