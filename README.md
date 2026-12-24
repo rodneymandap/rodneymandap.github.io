@@ -176,10 +176,14 @@ in the browser; configure backups in Supabase as appropriate for your data.
 ### Read-only MCP connections
 
 The MCP endpoint allows a connected AI application to read the signed-in
-owner's accounts, transactions, monthly budget and recurring entries. Amounts
-are integer minor units; converted budget figures use the current account
-exchange rates. Give access only to an application you trust: it may retain or
-share the financial information it receives.
+owner's accounts, transactions, monthly budget and recurring entries. The
+`get_financial_summary` and `get_budget_alerts` tools provide consolidated
+cashflow, balances, category health, upcoming recurring bills and projected
+cash-shortage alerts. They accept a reporting month or date range, timezone and
+as-of timestamp. Amounts are integer minor units; consolidated activity uses
+the configured default currency and recorded transaction conversions. These
+read-only tools do not send notifications. Give access only to an application
+you trust: it may retain or share the financial information it receives.
 The OAuth token can also read other budget tables permitted by owner RLS, even
 when no MCP tool exposes them.
 

@@ -5,9 +5,11 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { createBudgetMcpServer } from "../lib/mcp-budget";
 
 const mockTools: Record<string, (args: never) => Promise<{ content: { text: string }[] }>> = {};
+const mockToolConfigs: Record<string, { inputSchema: { safeParse: (value: unknown) => { success: boolean } }; annotations: Record<string, boolean> }> = {};
 jest.mock("@modelcontextprotocol/server", () => ({
   McpServer: class {
-    registerTool(name: string, _config: unknown, handler: typeof mockTools[string]) {
+    registerTool(name: string, config: typeof mockToolConfigs[string], handler: typeof mockTools[string]) {
+      mockToolConfigs[name] = config;
       mockTools[name] = handler;
     }
   },
@@ -67,6 +69,14 @@ describe("budget MCP tools", () => {
       createBudgetMcpServer(clientWith());
       const budget = JSON.parse((await mockTools.get_budget({ month: "2026-12" } as never)).content[0].text);
       expect(budget.ready_to_assign).toBe(555000);
+      const summary = JSON.parse((await mockTools.get_financial_summary({
+        month: "2026-12", as_of: "2026-12-02T12:00:00Z",
+      } as never)).content[0].text);
+      expect(summary).toMatchObject({
+        income: 555000,
+        balance: 600000,
+        account_balances: [{ currency: "USD", balance: 10000, balance_in_default_currency: 600000 }],
+      });
     } finally {
       data.budget_accounts = original.accounts;
       data.budget_transactions = original.transactions;
@@ -77,5 +87,117 @@ describe("budget MCP tools", () => {
   it("surfaces database errors rather than returning an incomplete balance", async () => {
     createBudgetMcpServer(clientWith("budget_transactions"));
     await expect(mockTools.list_accounts({} as never)).rejects.toThrow("Could not load budget_transactions.");
+  });
+
+  it("returns transfer-safe financial facts in the configured currency for monthly review", async () => {
+    createBudgetMcpServer(clientWith());
+    const result = JSON.parse((await mockTools.get_financial_summary({
+      month: "2026-12", timezone: "Asia/Manila", as_of: "2026-12-02T12:00:00Z",
+    } as never)).content[0].text);
+
+    expect(result).toMatchObject({
+      period: { from: "2026-12-01", to: "2026-12-31", timezone: "Asia/Manila", as_of: "2026-12-02T12:00:00.000Z" },
+      currency: "PHP",
+      income: 10000,
+      expenses: 2000,
+      cashflow: 8000,
+      savings_rate: 80,
+      balance: 8000,
+      assigned: 5000,
+      available: 3000,
+      ready_to_assign: 5000,
+      account_balances: [{ id: "account", balance: 8000, balance_in_default_currency: 8000 }],
+      data_quality: {
+        accounts: "available", categories: "available", transaction_history: "available",
+        transactions_in_period: "available", default_currency: "available",
+      },
+    });
+    expect(result.alerts).toEqual([]);
+  });
+
+  it("supports exact date ranges, timezone-local as-of dates, and validated read-only contracts", async () => {
+    createBudgetMcpServer(clientWith());
+    const result = JSON.parse((await mockTools.get_financial_summary({
+      from: "2026-12-01", to: "2026-12-03", timezone: "America/Los_Angeles",
+      as_of: "2026-12-02T07:30:00Z",
+    } as never)).content[0].text);
+
+    expect(result.period).toMatchObject({
+      from: "2026-12-01", to: "2026-12-03", timezone: "America/Los_Angeles",
+      as_of: "2026-12-02T07:30:00.000Z",
+    });
+    expect(result).toMatchObject({ income: 10000, expenses: 0 });
+    expect(mockToolConfigs.get_financial_summary.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false });
+    expect(mockToolConfigs.get_budget_alerts.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false });
+    expect(mockToolConfigs.get_financial_summary.inputSchema.safeParse({ month: "2026-12" }).success).toBe(true);
+    expect(mockToolConfigs.get_budget_alerts.inputSchema.safeParse({ from: "2026-12-01" }).success).toBe(false);
+  });
+
+  it("reports due bills, category overspending, and account-level cash shortages", async () => {
+    const original = {
+      categories: data.budget_categories,
+      recurring: data.budget_recurring_series,
+      assignments: data.budget_assignments,
+    };
+    data.budget_categories = [{
+      id: "category", name: "Food", group_id: "group", description: "", notes: "",
+      target_amount: null, target_period: null, warning_threshold: 75,
+    }];
+    data.budget_recurring_series = [{
+      id: "rent", account_id: "account", category_id: "category", kind: "expense", description: "Rent",
+      payee: "Landlord", amount: 9000, start_date: "2026-11-04", end_date: null,
+      frequency: "monthly", active: 1,
+    }];
+    data.budget_assignments = [{ category_id: "category", month: "2026-12-01", amount: 1000 }];
+    try {
+      createBudgetMcpServer(clientWith());
+      const result = JSON.parse((await mockTools.get_budget_alerts({
+        month: "2026-12", as_of: "2026-12-02T12:00:00Z",
+      } as never)).content[0].text);
+      expect(result.alerts).toEqual(expect.arrayContaining([
+        expect.objectContaining({ type: "category_budget", severity: "critical", available: -1000 }),
+        expect.objectContaining({ type: "due_bill", due_date: "2026-12-04", amount: 9000, currency: "PHP" }),
+        expect.objectContaining({ type: "potential_cash_shortage", current_balance: 8000, shortfall: 1000 }),
+      ]));
+    } finally {
+      data.budget_categories = original.categories;
+      data.budget_recurring_series = original.recurring;
+      data.budget_assignments = original.assignments;
+    }
+  });
+
+  it("marks absent financial records as missing rather than treating their zeroes as complete facts", async () => {
+    const original = {
+      accounts: data.budget_accounts,
+      categories: data.budget_categories,
+      transactions: data.budget_transactions,
+      preferences: data.budget_preferences,
+    };
+    data.budget_accounts = [];
+    data.budget_categories = [];
+    data.budget_transactions = [];
+    data.budget_preferences = [];
+    try {
+      createBudgetMcpServer(clientWith());
+      const result = JSON.parse((await mockTools.get_financial_summary({
+        month: "2026-12", as_of: "2026-12-02T12:00:00Z",
+      } as never)).content[0].text);
+      expect(result).toMatchObject({
+        income: 0, expenses: 0, savings_rate: null,
+        data_quality: {
+          accounts: "missing", categories: "missing", transaction_history: "missing",
+          transactions_in_period: "no_activity", default_currency: "missing",
+        },
+      });
+      expect(result.warnings).toEqual(expect.arrayContaining([
+        expect.stringContaining("No transaction history"),
+        expect.stringContaining("Default currency preference is missing"),
+      ]));
+    } finally {
+      data.budget_accounts = original.accounts;
+      data.budget_categories = original.categories;
+      data.budget_transactions = original.transactions;
+      data.budget_preferences = original.preferences;
+    }
   });
 });
