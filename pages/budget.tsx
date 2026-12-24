@@ -1621,8 +1621,8 @@ export function BudgetApp({ redesign = false }: { redesign?: boolean } = {}) {
           {field("Password", <input className={input} type="password" required autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} />)}
           <button className={button} disabled={busy}>Sign in</button>
         </form> : !authorized && loadingBudget ? <DashboardSkeleton />         : !authorized ? <div className="mt-8 space-y-4"><p>Your budget is unavailable. Check your account access or sign out.</p><button type="button" className={secondaryButton} onClick={() => void signOut()}>Sign out</button></div> : <div className={`mt-4 grid items-start gap-4 lg:gap-5 ${redesign ? "md:grid-cols-[15.5rem_minmax(0,1fr)]" : "md:grid-cols-[13rem_minmax(0,1fr)]"}`}>
-          <aside className={`${redesign ? "min-w-0 rounded-xl border border-[#2b2c47] bg-[#151630]" : `${panel} min-w-0`} p-2 md:sticky md:top-4 md:max-h-[calc(100vh-5rem)] md:overflow-y-auto md:p-3`}>
-          <nav aria-label={redesign ? "Budget planner sections" : "Budget tracker sections"} className="flex gap-1 overflow-x-auto md:grid md:grid-cols-1 md:gap-2">
+          <aside className={`${redesign ? "min-w-0 rounded-xl border border-[#2b2c47] bg-[#151630] md:flex md:h-[calc(100dvh-2rem)] md:flex-col" : `${panel} min-w-0 md:max-h-[calc(100vh-5rem)]`} p-2 md:sticky md:top-4 md:overflow-y-auto md:p-3`}>
+          <nav aria-label={redesign ? "Budget planner sections" : "Budget tracker sections"} className="flex gap-1 overflow-x-auto md:grid md:shrink-0 md:grid-cols-1 md:gap-2">
             {(redesign ? redesignedNavigation : (["dashboard", "reports", "goals", "budget", "accounts", "transactions", "settings"] as const).map(section => ({ section, label: section }))).map(({ section, label }) => <button
               key={section}
               type="button"
@@ -1634,10 +1634,10 @@ export function BudgetApp({ redesign = false }: { redesign?: boolean } = {}) {
               <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" className="h-5 w-5 shrink-0"><path d="M10 4H5v16h5m5-12 4 4-4 4m4-4H9" strokeLinecap="round" strokeLinejoin="round" /></svg>Sign out
             </button>
           </nav>
-          {redesign && <div className="mt-5 border-t border-[#2b2c47] px-2 pb-2 pt-4">
+          {redesign && <div className="mt-5 border-t border-[#2b2c47] px-2 pb-2 pt-4 md:flex md:min-h-0 md:flex-1 md:flex-col">
             <div className="flex items-center justify-between gap-2"><h2 className="text-sm font-bold text-white">Accounts</h2>            <button type="button" aria-label="Add account" title="Add account" disabled={busy} onClick={event => { accountTriggerRef.current = event.currentTarget; openAccountDialog(); }} className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-[#393a54] text-lg font-semibold text-white transition-colors hover:bg-[#44455f] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#8588ff] disabled:opacity-50">+</button></div>
             <p className="mt-1 text-xs text-[#b6b7c9]">Current balances</p>
-            {accounts.length === 0 ? <p className="mt-3 text-sm text-[#c7c8d7]">No accounts yet. Add one to get started.</p> : <div className="mt-3 max-h-[min(45vh,20rem)] space-y-2 overflow-y-auto pr-1">{accountSidebarGroups.map(group => {
+            {accounts.length === 0 ? <p className="mt-3 text-sm text-[#c7c8d7]">No accounts yet. Add one to get started.</p> : <div className="mt-4 max-h-[min(45vh,28rem)] space-y-3 overflow-y-auto pr-1 md:min-h-0 md:max-h-none md:flex-1">{accountSidebarGroups.map(group => {
               const collapsed = collapsedAccountGroups.has(group.id);
               const groupBalance = accountGroupBalance(group.accounts);
               return <section key={group.id} aria-label={`${group.label} accounts`}>
@@ -1646,16 +1646,17 @@ export function BudgetApp({ redesign = false }: { redesign?: boolean } = {}) {
                     const next = new Set(current);
                     if (next.has(group.id)) next.delete(group.id); else next.add(group.id);
                     return next;
-                  })} className="flex min-h-9 w-full items-center gap-1 rounded-md px-1 text-left text-[0.6875rem] font-bold uppercase tracking-[0.12em] text-[#a6a7c0] transition-colors hover:bg-[#20213b] hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#8588ff]">
+                  })} className="flex min-h-10 w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-md px-2 py-2 text-left text-xs font-semibold text-[#c0c1d5] transition-colors hover:bg-[#20213b] hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#8588ff]">
                     <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" className={`h-3.5 w-3.5 shrink-0 transition-transform ${collapsed ? "-rotate-90" : ""}`}><path d="m3 6 5 5 5-5" strokeLinecap="round" strokeLinejoin="round" /></svg>
                     <span className="min-w-0 flex-1">{group.label}</span>
-                    <span className={`shrink-0 font-medium tracking-normal tabular-nums ${groupBalance < 0 ? "text-[#ff6574]" : "text-[#d6d6e4]"}`}>{money(groupBalance)}</span>
+                    <span className={`max-w-full break-all text-right font-medium tabular-nums ${groupBalance < 0 ? "text-[#ff8793]" : "text-[#d6d6e4]"}`}>{money(groupBalance)}</span>
                   </button>
                 </h3>
-                <ul id={`sidebar-accounts-${group.id}`} hidden={collapsed} className="mt-0.5 space-y-0.5">{group.accounts.map(account => <li key={account.id}>
-                  <button type="button" disabled={busy} aria-pressed={view === "accounts" && activeAccount?.id === account.id} onClick={() => { navigate("accounts", account.id, true); setSelectedCategory(""); selectAccount(account.id); }} className={`flex min-h-10 w-full items-center justify-between gap-2 rounded-lg px-2 text-left text-xs transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#8588ff] disabled:opacity-50 ${view === "accounts" && activeAccount?.id === account.id ? "bg-[#292a50] text-white" : "text-[#e4e4f0] hover:bg-[#20213b]"}`}>
-                    <span className="flex min-w-0 items-center gap-2"><span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 rounded-full ${accountBalanceFor(account.id) < 0 ? "bg-[#ed5867]" : "bg-[#a5a6c1]"}`} /><span className="truncate">{account.name}</span></span>
-                    <span className={`shrink-0 tabular-nums ${accountBalanceFor(account.id) < 0 ? "text-[#ff6574]" : "text-[#d6d6e4]"}`}>{accountBalanceLabel(account, accountBalanceFor(account.id), preferences.locale)}</span>
+                <ul id={`sidebar-accounts-${group.id}`} hidden={collapsed} className="mt-1 space-y-1 border-t border-[#2b2c47] pt-1">{group.accounts.map(account => <li key={account.id}>
+                  <button type="button" disabled={busy} aria-pressed={view === "accounts" && activeAccount?.id === account.id} onClick={() => { navigate("accounts", account.id, true); setSelectedCategory(""); selectAccount(account.id); }} className={`flex min-h-11 w-full items-start gap-2.5 rounded-lg px-2 py-1.5 text-left text-sm transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#8588ff] disabled:opacity-50 ${view === "accounts" && activeAccount?.id === account.id ? "bg-[#292a50] text-white" : "text-[#e4e4f0] hover:bg-[#20213b]"}`}>
+                    <span aria-hidden="true" className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${accountBalanceFor(account.id) < 0 ? "bg-[#ed5867]" : "bg-[#a5a6c1]"}`} />
+                    <span className="grid min-w-0 gap-0.5"><span className="break-words font-medium leading-snug">{account.name}</span>
+                    <span className={`break-all text-xs leading-snug tabular-nums ${accountBalanceFor(account.id) < 0 ? "text-[#ff8793]" : "text-[#c0c1d5]"}`}>{accountBalanceLabel(account, accountBalanceFor(account.id), preferences.locale)}</span></span>
                   </button>
                 </li>)}</ul>
               </section>;

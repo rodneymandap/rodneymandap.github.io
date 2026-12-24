@@ -1050,6 +1050,22 @@ test("redesign opens an account register from the sidebar and returns to the pla
   expect(new URLSearchParams(window.location.search).has("budgetAccount")).toBe(false);
 });
 
+test("redesign account groups remain collapsible and selectable", async () => {
+  rows.budget_accounts = [{ id: "bank", name: "Bank", type: "checking" }];
+  render(<BudgetApp redesign />);
+  const group = await screen.findByRole("region", { name: "Cash accounts" });
+  const toggle = within(group).getByRole("button", { expanded: true });
+  const account = within(group).getByRole("button", { name: /Bank/ });
+
+  fireEvent.click(toggle);
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(account).not.toBeVisible();
+  fireEvent.click(toggle);
+  expect(account).toBeVisible();
+  fireEvent.click(account);
+  expect(screen.getByRole("heading", { name: "Bank", level: 2 })).toBeVisible();
+});
+
 test("redesign restores a sidebar account register on reload", async () => {
   rows.budget_accounts = [{ id: "bank", name: "Bank", type: "checking" }];
   window.history.replaceState(null, "", "/?view=account&budgetAccount=bank");
