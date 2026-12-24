@@ -4,9 +4,9 @@ import {
 } from "recharts";
 import { Account, AccountType, ACCOUNT_TYPES, BudgetReportData, Category, Transaction, budgetReportData } from "../lib/budget";
 
-const button = "inline-flex min-h-11 items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800";
-const input = "min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline focus:outline-2 focus:outline-offset-2 focus:outline-blue-600 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100";
-const panel = "min-w-0 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-700 dark:bg-slate-800";
+const button = "inline-flex min-h-11 items-center justify-center rounded-md border border-[#5e87d8] bg-[#4f73ba] px-3 py-2 text-sm font-semibold text-white hover:bg-[#6488d1] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#75a7ff]";
+const input = "budget-field w-full";
+const panel = "budget-panel min-w-0 rounded-md border border-[#283a60] bg-[#111a2e] p-5";
 const chartColors = ["#1d4ed8", "#047857", "#b45309", "#7e22ce", "#be123c", "#0e7490", "#c2410c", "#4f46e5", "#15803d", "#a21caf"];
 const chartAxis = { axisLine: false, tickLine: false, tick: { fill: "#64748b", fontSize: 12 } };
 const chartGrid = { stroke: "#cbd5e1", strokeOpacity: 0.65 };
@@ -97,7 +97,12 @@ export default function BudgetReports({ accounts, categories, transactions, curr
       .dark .budget-reports-print .recharts-legend-item-text { color: #cbd5e1; }
     `}</style>
     <div className="budget-reports-no-print flex flex-wrap items-end justify-between gap-4">
-      <div><h2 id="reports-title" className="text-2xl font-semibold tracking-tight">Reports</h2><p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Spending, cashflow, and historical net worth use each transaction side’s recorded conversion; changing today’s manual rates does not restate them. Existing entries without known historical rates use an estimate based on rates available when snapshots were added, not actual historical rates. Current account balances use today’s rates. Transfers are excluded from spending and cashflow reports.</p></div>
+      <div><h2 id="reports-title" className="text-2xl font-semibold tracking-tight">Reports</h2>
+        <details className="text-sm">
+          <summary className="min-h-11 cursor-pointer py-3 font-medium text-[#b8d5ff] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#75a7ff]">How reports are calculated</summary>
+          <p className="max-w-3xl text-[#aab9d1]">Spending, cashflow, and historical net worth use each transaction side’s recorded conversion; changing today’s manual rates does not restate them. Existing entries without known historical rates use an estimate based on rates available when snapshots were added, not actual historical rates. Current account balances use today’s rates. Transfers are excluded from spending and cashflow reports.</p>
+        </details>
+      </div>
       <button type="button" className={button} onClick={() => window.print()}>Print or save report as PDF</button>
     </div>
     <div className={`${panel} budget-reports-no-print flex flex-wrap items-end gap-3`}>

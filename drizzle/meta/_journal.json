@@ -155,6 +155,13 @@
       "when": 1798077905409,
       "tag": "0021_many_the_hunter",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1798084939968,
+      "tag": "0022_move_budget_category",
+      "breakpoints": true
     }
   ]
 }

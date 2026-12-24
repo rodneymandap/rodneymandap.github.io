@@ -36,10 +36,10 @@ const today = () => {
   const date = new Date();
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 };
-const input = "min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm font-normal text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus:outline focus:outline-2 focus:outline-offset-2 focus:outline-blue-600 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-400 dark:focus:border-blue-400 dark:focus:outline-blue-400";
-const button = "inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-blue-800 active:bg-blue-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-blue-600 dark:hover:bg-blue-500 dark:focus-visible:outline-blue-400";
-const secondaryButton = "inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 dark:focus-visible:outline-blue-400";
-const panel = "rounded-2xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-800";
+const input = "budget-field w-full font-normal";
+const button = "inline-flex min-h-11 items-center justify-center gap-2 rounded-md border border-[#5e87d8] bg-[#4f73ba] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#6488d1] active:bg-[#3f62a3] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#75a7ff] disabled:cursor-not-allowed disabled:opacity-50";
+const secondaryButton = "inline-flex min-h-11 items-center justify-center gap-2 rounded-md border border-[#34466a] bg-[#141f33] px-3 py-2 text-sm font-semibold text-[#d7e2f5] transition-colors hover:bg-[#1a2943] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#75a7ff] disabled:cursor-not-allowed disabled:opacity-50";
+const panel = "budget-panel rounded-md border border-[#283a60] bg-[#111a2e]";
 const themeKey = "budget-tracker-theme";
 const visualColorStyles: Record<BudgetColor, { fill: string; dot: string; badge: string; swatch: string }> = {
   blue: { fill: "fill-blue-700 dark:fill-blue-400", dot: "bg-blue-700 dark:bg-blue-400", badge: "bg-blue-100 text-blue-900 dark:bg-blue-900/50 dark:text-blue-200", swatch: "bg-blue-700" },
@@ -67,6 +67,7 @@ function SectionIcon({ name }: { name: keyof typeof sectionPaths }) {
 
 type ChartEntry = { id: string; label: string; amount: number; icon: BudgetIcon; color: BudgetColor };
 type BudgetDrag = { kind: "group"; id: string } | { kind: "category"; id: string; groupId: string };
+type PendingBudgetDrag = { item: BudgetDrag; pointerId: number; x: number; y: number; currentX: number; currentY: number; started: boolean };
 const iconEmoji = (icon: BudgetIcon | undefined) => BUDGET_ICONS.find(item => item.value === icon)?.emoji ?? BUDGET_ICONS[0].emoji;
 const colorValue = (color: string | undefined, fallback: BudgetColor = "blue"): BudgetColor =>
   BUDGET_COLORS.some(item => item.value === color) ? color as BudgetColor : fallback;
@@ -260,10 +261,16 @@ export default function BudgetPage() {
   const [categories, setCategories] = useState<Category[]>([]);
   const [inlineDrafts, setInlineDrafts] = useState<Record<string, string>>({});
   const [inlineErrors, setInlineErrors] = useState<Record<string, string>>({});
+  const [activeInlineEdit, setActiveInlineEdit] = useState("");
   const [reorderAnnouncement, setReorderAnnouncement] = useState("");
   const [draggingItem, setDraggingItem] = useState("");
+  const [dragTarget, setDragTarget] = useState("");
   const inlineSaveLock = useRef(false);
-  const activeDrag = useRef<BudgetDrag | null>(null);
+  const activeDrag = useRef<PendingBudgetDrag | null>(null);
+  const dragPreview = useRef<HTMLDivElement | null>(null);
+  const suppressDragClick = useRef("");
+  const groupDetails = useRef(new Map<string, HTMLDetailsElement>());
+  const categoryRows = useRef(new Map<string, HTMLDivElement>());
   const [goals, setGoals] = useState<SavingsGoal[]>([]);
   const [groups, setGroups] = useState<CategoryGroup[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
@@ -340,7 +347,7 @@ export default function BudgetPage() {
   const [actualBalance, setActualBalance] = useState("");
   const [reconcileCategory, setReconcileCategory] = useState("");
   const [reconcileNotice, setReconcileNotice] = useState("");
-  const [theme, setTheme] = useState<"light" | "dark">("light");
+  const [theme, setTheme] = useState<"light" | "dark">("dark");
   const [themeError, setThemeError] = useState("");
   const [onboardingUser, setOnboardingUser] = useState("");
   const [onboardingDismissed, setOnboardingDismissed] = useState(false);
@@ -420,6 +427,11 @@ export default function BudgetPage() {
     } catch {
       setThemeError("Could not save your theme preference; the change applies only for this visit.");
     }
+  }
+
+  async function signOut() {
+    const result = await client!.auth.signOut();
+    if (result.error) setError(result.error.message);
   }
 
   useEffect(() => {
@@ -504,7 +516,7 @@ export default function BudgetPage() {
     setPreferences(DEFAULT_BUDGET_PREFERENCES); setNewAccountCurrency(DEFAULT_BUDGET_PREFERENCES.default_currency); setNewAccountRate("1");
     setEditingCurrency(false);
     setSelectedCategory(""); setNewCategoryGroup(""); setCreateCategoryForm(null);
-    setInlineDrafts({}); setInlineErrors({}); setReorderAnnouncement(""); setDraggingItem(""); activeDrag.current = null;
+    setInlineDrafts({}); setInlineErrors({}); setReorderAnnouncement(""); setDraggingItem(""); setDragTarget(""); activeDrag.current = null;
     setGoalFormOpen(false); setEditingGoalId(""); setGoalName(""); setGoalTarget(""); setGoalDeadline(""); setGoalCategoryId(""); setGoalAccountId(""); setGoalNotice("");
     const requested = new URLSearchParams(window.location.search).get("view");
     setView(requested === "transactions" || requested === "reports" ? requested : "dashboard");
@@ -833,14 +845,24 @@ export default function BudgetPage() {
       setBusy(false);
     }
   }
-  function beginBudgetDrag(event: React.PointerEvent<HTMLButtonElement>, drag: BudgetDrag) {
-    if ((event.button !== 0 && event.button !== undefined) || busy) return;
-    event.preventDefault();
-    activeDrag.current = drag;
-    setDraggingItem(drag.id);
-    setReorderAnnouncement(`Moving ${drag.kind === "group" ? "group" : "category"}. Drag to a new position, then release.`);
+  function beginBudgetDrag(event: React.PointerEvent<HTMLElement>, item: BudgetDrag) {
+    if ((event.button !== 0 && event.button !== undefined) || busy || activeDrag.current) return;
+    const control = (event.target as HTMLElement).closest("button, input, select, textarea, a, [contenteditable=true]");
+    if (control && !control.hasAttribute("data-budget-drag-source")) return;
+    activeDrag.current = { item, pointerId: event.pointerId, x: event.clientX, y: event.clientY, currentX: event.clientX, currentY: event.clientY, started: false };
   }
-  const saveReorder = useCallback(async (action: string, args: Record<string, unknown>, announcement: string) => {
+  function positionDragPreview(element: HTMLDivElement, x: number, y: number) {
+    const left = Math.max(8, Math.min(x + 16, window.innerWidth - element.offsetWidth - 8));
+    const top = Math.max(8, Math.min(y + 16, window.innerHeight - element.offsetHeight - 8));
+    element.style.transform = `translate3d(${left}px, ${top}px, 0)`;
+  }
+  function preventDragClick(event: React.MouseEvent<HTMLElement>, id: string) {
+    if (suppressDragClick.current !== id) return;
+    suppressDragClick.current = "";
+    event.preventDefault();
+    event.stopPropagation();
+  }
+  const saveReorder = useCallback(async (action: string, args: Record<string, unknown>, announcement: string, onSuccess?: () => void) => {
     if (!client || busy || inlineSaveLock.current) return;
     setBusy(true);
     setError("");
@@ -848,6 +870,7 @@ export default function BudgetPage() {
       const result = await client.rpc(action, args);
       if (result.error) throw new Error(result.error.message);
       await load();
+      onSuccess?.();
       setReorderAnnouncement(announcement);
     } catch (reorderError) {
       setError(reorderError instanceof Error ? reorderError.message : "The order could not be saved.");
@@ -879,52 +902,102 @@ export default function BudgetPage() {
       p_expected_category_ids: categories.filter(category => category.group_id === groupId).sort(compareBudgetOrder).map(category => category.id),
     }, `${item.name} moved to position ${targetIndex + 1} of ${current.length}.`);
   }, [categories, saveReorder]);
+  const moveCategoryToGroup = useCallback((sourceGroupId: string, id: string, targetGroupId: string, targetIndex: number, restoreFocus = false) => {
+    const source = categories.filter(item => item.group_id === sourceGroupId).sort(compareBudgetOrder);
+    const target = categories.filter(item => item.group_id === targetGroupId).sort(compareBudgetOrder);
+    const item = source.find(category => category.id === id);
+    const targetGroup = groups.find(group => group.id === targetGroupId);
+    if (!item || !targetGroup || sourceGroupId === targetGroupId || targetIndex < 0 || targetIndex > target.length) return;
+    void saveReorder("move_budget_category", {
+      p_category_id: id,
+      p_source_group_id: sourceGroupId,
+      p_target_group_id: targetGroupId,
+      p_target_index: targetIndex,
+      p_expected_source_ids: source.map(category => category.id),
+      p_expected_target_ids: target.map(category => category.id),
+    }, `${item.name} moved to ${targetGroup.name}, position ${targetIndex + 1} of ${target.length + 1}.`, () => {
+      if (selectedCategory === id) setDetailGroup(current => current === sourceGroupId ? targetGroupId : current);
+      const details = groupDetails.current.get(targetGroupId);
+      if (details) details.open = true;
+      if (restoreFocus) requestAnimationFrame(() => categoryRows.current.get(id)?.focus());
+    });
+  }, [categories, groups, saveReorder, selectedCategory]);
   useEffect(() => {
+    const moveDrag = (event: PointerEvent) => {
+      const pending = activeDrag.current;
+      if (!pending || event.pointerId !== pending.pointerId) return;
+      if (!pending.started && Math.hypot(event.clientX - pending.x, event.clientY - pending.y) < 6) return;
+      pending.currentX = event.clientX;
+      pending.currentY = event.clientY;
+      if (!pending.started) {
+        pending.started = true;
+        setDraggingItem(pending.item.id);
+        setReorderAnnouncement(`Moving ${pending.item.kind}. Drag to a new position, then release.`);
+      }
+      event.preventDefault();
+      if (dragPreview.current) positionDragPreview(dragPreview.current, event.clientX, event.clientY);
+      const target = document.elementFromPoint(event.clientX, event.clientY);
+      const item = pending.item.kind === "group"
+        ? target?.closest<HTMLElement>("[data-budget-group]")
+        : target?.closest<HTMLElement>("[data-budget-category], [data-budget-group]");
+      setDragTarget(item?.dataset.budgetCategory ?? item?.dataset.budgetGroup ?? "");
+    };
     const finishDrag = (event: PointerEvent) => {
-      const drag = activeDrag.current;
-      if (!drag) return;
+      const pending = activeDrag.current;
+      if (!pending || event.pointerId !== pending.pointerId) return;
       activeDrag.current = null;
       setDraggingItem("");
+      setDragTarget("");
+      if (!pending.started) return;
+      const drag = pending.item;
+      suppressDragClick.current = drag.id;
+      window.setTimeout(() => { if (suppressDragClick.current === drag.id) suppressDragClick.current = ""; }, 0);
       const target = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>("[data-budget-group], [data-budget-category]");
       if (!target) { setReorderAnnouncement("The order was not changed."); return; }
       if (drag.kind === "group") {
         const groupTarget = target.closest<HTMLElement>("[data-budget-group]");
         if (!groupTarget) { setReorderAnnouncement("The order was not changed."); return; }
-        const index = groups.findIndex(group => group.id === groupTarget.dataset.budgetGroup);
-        if (index === groups.findIndex(group => group.id === drag.id)) {
+        const sortedGroups = [...groups].sort(compareBudgetOrder);
+        const index = sortedGroups.findIndex(group => group.id === groupTarget.dataset.budgetGroup);
+        if (index === sortedGroups.findIndex(group => group.id === drag.id)) {
           setReorderAnnouncement("The group remains in its current position.");
           return;
         }
         moveGroup(drag.id, index);
       } else {
         const categoryTarget = target.closest<HTMLElement>("[data-budget-category]");
-        if (!categoryTarget) { setReorderAnnouncement("The order was not changed."); return; }
-        if (categoryTarget.dataset.budgetGroupId !== drag.groupId) {
-          setReorderAnnouncement("Categories can only be reordered within their current group.");
+        const targetGroupId = categoryTarget?.dataset.budgetGroupId ?? target.closest<HTMLElement>("[data-budget-group]")?.dataset.budgetGroup;
+        if (!targetGroupId) { setReorderAnnouncement("The order was not changed."); return; }
+        const groupCategories = categories.filter(category => category.group_id === targetGroupId).sort(compareBudgetOrder);
+        const index = categoryTarget ? groupCategories.findIndex(category => category.id === categoryTarget.dataset.budgetCategory) : groupCategories.length;
+        if (targetGroupId !== drag.groupId) {
+          moveCategoryToGroup(drag.groupId, drag.id, targetGroupId, index);
           return;
         }
-        const index = categories.filter(category => category.group_id === drag.groupId)
-          .sort(compareBudgetOrder).findIndex(category => category.id === categoryTarget.dataset.budgetCategory);
-        if (index === categories.filter(category => category.group_id === drag.groupId).findIndex(category => category.id === drag.id)) {
+        const sameGroupIndex = Math.min(index, groupCategories.length - 1);
+        if (sameGroupIndex === groupCategories.findIndex(category => category.id === drag.id)) {
           setReorderAnnouncement("The category remains in its current position.");
           return;
         }
-        moveCategory(drag.groupId, drag.id, index);
+        moveCategory(drag.groupId, drag.id, sameGroupIndex);
       }
     };
-    const cancelDrag = () => {
-      if (!activeDrag.current) return;
+    const cancelDrag = (event: PointerEvent) => {
+      if (!activeDrag.current || event.pointerId !== activeDrag.current.pointerId) return;
       activeDrag.current = null;
       setDraggingItem("");
+      setDragTarget("");
       setReorderAnnouncement("The order was not changed.");
     };
+    window.addEventListener("pointermove", moveDrag, { passive: false });
     window.addEventListener("pointerup", finishDrag);
     window.addEventListener("pointercancel", cancelDrag);
     return () => {
+      window.removeEventListener("pointermove", moveDrag);
       window.removeEventListener("pointerup", finishDrag);
       window.removeEventListener("pointercancel", cancelDrag);
     };
-  }, [categories, groups, moveCategory, moveGroup]);
+  }, [categories, groups, moveCategory, moveCategoryToGroup, moveGroup]);
   function changeMonth(next: string) {
     setMonth(next);
     setAssignAmount(assignmentValue(selectedCategory, next));
@@ -1277,21 +1350,24 @@ export default function BudgetPage() {
   const topGoals = activeGoals.slice(0, 3);
   const metricsForGoal = (goal: SavingsGoal) => savingsGoalMetrics(goal, assignments, transactions, today(), accounts, preferences.default_currency);
   const initialBalance = openingBalance.trim() ? parseCurrencyBalance(openingBalance.trim(), newAccountCurrency, preferences.locale) : 0;
+  const draggedCategory = categories.find(category => category.id === draggingItem);
+  const draggedGroup = groups.find(group => group.id === draggingItem);
 
-  return <div className={theme === "dark" ? "dark" : ""}><main className="min-h-screen bg-slate-50 text-slate-900 antialiased dark:bg-slate-900 dark:text-slate-100 dark:[color-scheme:dark]">
+  return <div className={theme === "dark" ? "dark" : ""}><main className="budget-app min-h-screen bg-[#080f20] text-[#edf3ff] antialiased dark:[color-scheme:dark]">
     <Head><title>Budget tracker</title><meta name="robots" content="noindex, nofollow" /></Head>
-    <div className="w-full px-4 py-4 sm:px-6 lg:px-8">
-      <header className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-5 dark:border-slate-800">
-        <div className="flex items-center gap-3"><span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-700 text-white"><SectionIcon name="accounts" /></span><div><h1 className="text-lg font-semibold tracking-tight">Budget tracker</h1><p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">Give your money a purpose.</p></div></div>
-        <div className="flex items-center gap-2">
-          <button type="button" onClick={toggleTheme} className={secondaryButton} aria-label={`Switch to ${theme === "light" ? "dark" : "light"} mode`}>
-            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" className="h-4 w-4">{theme === "light" ? <path d="M20 15.5A8.5 8.5 0 0 1 8.5 4 8.5 8.5 0 1 0 20 15.5Z" /> : <><circle cx="12" cy="12" r="4" /><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5" /></>}</svg>
-            <span>{theme === "light" ? "Dark mode" : "Light mode"}</span>
-          </button>
-          {session && <button className={secondaryButton} onClick={async () => { const result = await client!.auth.signOut(); if (result.error) setError(result.error.message); }}>Sign out</button>}
-        </div>
+    {(draggedCategory || draggedGroup) && <div ref={element => {
+      dragPreview.current = element;
+      if (element && activeDrag.current) positionDragPreview(element, activeDrag.current.currentX, activeDrag.current.currentY);
+    }} aria-hidden="true" data-budget-drag-preview className="pointer-events-none fixed left-0 top-0 z-50 flex w-56 max-w-[calc(100vw-1rem)] items-center gap-3 rounded-lg border border-[#75a7ff] bg-[#1a2943] px-3 py-2 text-[#edf3ff] shadow-[0_12px_28px_rgba(0,0,0,0.45)]">
+      <span className="text-lg text-[#9baac2]">⠿</span>
+      {draggedCategory && <VisualMark icon={draggedCategory.icon ?? "tag"} color={colorValue(draggedCategory.color)} className="h-9 w-9 shrink-0 rounded-lg text-base" />}
+      <span className="min-w-0"><span className="block truncate text-sm font-semibold">{draggedCategory?.name ?? draggedGroup?.name}</span><span className="block text-xs text-[#b8c8e2]">Moving {draggedCategory ? "category" : "group"}</span></span>
+    </div>}
+    <div className="w-full px-3 py-3 sm:px-5 lg:px-6">
+      <header className="flex flex-wrap items-center justify-between gap-4 border-b border-[#26385c] pb-4">
+        <div className="flex items-center gap-3"><span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md border border-[#4f66a3] bg-[#273c72] text-white"><SectionIcon name="accounts" /></span><div><h1 className="text-lg font-semibold tracking-tight text-[#edf3ff]">Budget tracker</h1><p className="mt-0.5 text-xs text-[#93a3bd]">Give your money a purpose.</p></div></div>
       </header>
-      {themeError && <p role="status" className="mt-5 text-sm text-slate-700 dark:text-slate-300">{themeError}</p>}
+      {themeError && <p role="status" className="mt-5 text-sm text-[#d7e2f5]">{themeError}</p>}
       {error && !createCategoryForm && !createAccountOpen && !transactionOpen && !goalFormOpen && <p role="alert" className="mt-5 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-900 dark:border-red-800 dark:bg-red-900/30 dark:text-red-200">{error}</p>}
       {!client ? <p className="mt-8">Supabase is not configured. Set the project URL and public key before using the tracker.</p>
         : checking ? <DashboardSkeleton />
@@ -1300,16 +1376,19 @@ export default function BudgetPage() {
           {field("Email", <input className={input} type="email" required autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} />)}
           {field("Password", <input className={input} type="password" required autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} />)}
           <button className={button} disabled={busy}>Sign in</button>
-        </form> : !authorized && loadingBudget ? <DashboardSkeleton /> : !authorized ? <p className="mt-8">Your budget is unavailable. Check your account access or sign out.</p> : <div className="mt-5 grid items-start gap-5 md:grid-cols-[12rem_minmax(0,1fr)] lg:gap-6">
-          <aside className={`${panel} min-w-0 p-2 md:sticky md:top-6 md:max-h-[calc(100vh-3rem)] md:overflow-y-auto md:p-3`}>
+        </form> : !authorized && loadingBudget ? <DashboardSkeleton /> : !authorized ? <div className="mt-8 space-y-4"><p>Your budget is unavailable. Check your account access or sign out.</p><button type="button" className={secondaryButton} onClick={() => void signOut()}>Sign out</button></div> : <div className="mt-4 grid items-start gap-4 md:grid-cols-[13rem_minmax(0,1fr)] lg:gap-5">
+          <aside className={`${panel} min-w-0 p-2 md:sticky md:top-4 md:max-h-[calc(100vh-5rem)] md:overflow-y-auto md:p-3`}>
           <nav aria-label="Budget tracker sections" className="flex gap-1 overflow-x-auto md:grid md:grid-cols-1 md:gap-2">
             {(["dashboard", "reports", "goals", "budget", "accounts", "transactions", "settings"] as const).map(section => <button
               key={section}
               type="button"
               aria-current={view === section ? "page" : undefined}
               onClick={() => navigate(section)}
-              className={`flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-medium capitalize transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:focus-visible:outline-blue-400 md:justify-start ${view === section ? "bg-blue-50 text-blue-800 dark:bg-blue-900/50 dark:text-blue-200" : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-700 dark:hover:text-slate-100"}`}
+              className={`flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-md px-3 py-2 text-sm font-medium capitalize transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#75a7ff] md:justify-start ${view === section ? "bg-[#213768] text-[#eaf1ff]" : "text-[#9baac2] hover:bg-[#17243b] hover:text-[#edf3ff]"}`}
             ><SectionIcon name={section} />{section}</button>)}
+            <button type="button" onClick={() => void signOut()} className="flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-md px-3 py-2 text-sm font-medium text-[#9baac2] transition-colors hover:bg-[#17243b] hover:text-[#edf3ff] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#75a7ff] md:mt-2 md:justify-start md:border-t md:border-[#34466a] md:rounded-t-none">
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" className="h-5 w-5 shrink-0"><path d="M10 4H5v16h5m5-12 4 4-4 4m4-4H9" strokeLinecap="round" strokeLinejoin="round" /></svg>Sign out
+            </button>
           </nav>
           {view === "budget" && <div className="mt-6 hidden border-t border-slate-200 px-2 pb-2 pt-5 dark:border-slate-700 md:block">
             <div className="flex items-center justify-between gap-2"><h2 className="text-sm font-bold">Accounts</h2><button type="button" className="min-h-11 text-sm font-semibold text-blue-800 underline dark:text-blue-300" onClick={() => navigate("accounts")}>Manage</button></div>
@@ -1327,7 +1406,11 @@ export default function BudgetPage() {
           {view === "transactions" && <><div className="mb-4 flex justify-end"><button type="button" className={button} disabled={busy} aria-haspopup="dialog" aria-controls="add-transaction-dialog" onClick={startFirstTransaction}>Add transaction</button></div><TransactionList transactions={transactions} accounts={accounts} categories={categories} busy={busy} locale={preferences.locale} defaultCurrency={preferences.default_currency} firstDayOfWeek={preferences.first_day_of_week} onCategoryChange={(transaction, categoryId) => void recategorize(transaction, categoryId)} onEdit={(transaction, trigger) => openTransactionDialog(trigger, "", transaction)} /></>}
           {view === "reports" && <BudgetReports accounts={accounts} categories={categories} transactions={transactions} currency={preferences.default_currency} locale={preferences.locale} money={money} compactMoney={compactMoney} />}
           {view === "settings" && <section className="space-y-5">
-            <div><h2 className="text-2xl font-semibold tracking-tight">Settings</h2><p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Choose how amounts and dates are displayed.</p></div>
+            <div><h2 className="text-2xl font-semibold tracking-tight">Settings</h2><p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Choose your appearance and how amounts and dates are displayed.</p></div>
+            <div className={`${panel} flex max-w-2xl flex-wrap items-center justify-between gap-4 p-5 sm:p-6`}>
+              <div><h3 className="text-base font-semibold">Appearance</h3><p className="mt-1 text-sm text-[#aab9d1]">Current theme: {theme === "dark" ? "Dark" : "Light"}</p></div>
+              <button type="button" className={secondaryButton} onClick={toggleTheme}>Switch to {theme === "light" ? "dark" : "light"} mode</button>
+            </div>
             {settingsNotice && <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900 dark:border-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-200">{settingsNotice}</p>}
             <form onSubmit={savePreferences} className={`${panel} grid max-w-2xl gap-5 p-5 sm:p-6`}>
               {field("Default currency", <select className={input} value={preferences.default_currency} disabled={busy || defaultCurrencyLocked} onChange={event => void changeDefaultCurrency(event.target.value)}>{CURRENCIES.map(currency => <option key={currency.code} value={currency.code}>{currency.code} — {currency.name}</option>)}</select>)}
@@ -1344,7 +1427,6 @@ export default function BudgetPage() {
               <div className="min-w-0 flex-1 basis-40 sm:w-48 sm:flex-none sm:basis-auto"><MonthPicker label="Dashboard month" value={dashboardMonth} onChange={setDashboardMonth} locale={preferences.locale} /></div>
               <button type="button" className={button} disabled={busy} aria-haspopup="dialog" aria-controls="add-transaction-dialog" onClick={startFirstTransaction}><span aria-hidden="true" className="text-lg leading-none">+</span>Add transaction</button>
               </div>
-              <UpcomingBills series={recurringSeries} occurrences={recurringOccurrences} accounts={accounts} today={today()} locale={preferences.locale} currency={preferences.default_currency} busy={busy} onResolve={resolveRecurring} onUpdate={(rule, changes) => saveRecurring(() => client!.from("budget_recurring_series").update(changes).eq("id", rule.id))} onDelete={rule => saveRecurring(() => client!.from("budget_recurring_series").delete().eq("id", rule.id))} />
             </div>
             {onboardingUser === session.user.id && !onboardingDismissed && <section aria-labelledby="welcome-checklist-title" className={`${panel} p-5`}>
               <div className="flex flex-wrap items-start justify-between gap-4">
@@ -1353,12 +1435,12 @@ export default function BudgetPage() {
               </div>
               <ol className="mt-4 grid gap-3 sm:grid-cols-2">
                 {onboardingSteps.map((step, index) => <li key={step.label} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 p-3 dark:border-slate-700">
-                  <span className="flex items-center gap-2 text-sm font-medium"><span aria-hidden="true" className={`flex h-7 w-7 items-center justify-center rounded-full ${step.complete ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-200" : "bg-slate-100 text-slate-700 dark:bg-slate-700 dark:text-slate-200"}`}>{step.complete ? "✓" : index + 1}</span>{step.label}</span>
+                  <span className="flex items-center gap-2 text-sm font-medium"><span aria-hidden="true" className={`flex h-7 w-7 items-center justify-center rounded-full ${step.complete ? "bg-emerald-900/50 text-emerald-200" : "bg-[#26385c] text-[#edf3ff]"}`}>{step.complete ? "✓" : index + 1}</span>{step.label}</span>
                   {step.complete ? <span className="text-sm font-semibold text-emerald-800 dark:text-emerald-300">Done</span> : <button type="button" className={secondaryButton} onClick={step.action}>Start</button>}
                 </li>)}
               </ol>
             </section>}
-            <dl className={`${panel} grid grid-cols-2 xl:grid-cols-4`}>
+            <dl className={`${panel} grid grid-cols-1 min-[400px]:grid-cols-2 xl:grid-cols-5 [&>div]:min-w-0`}>
               <div className="p-4 sm:p-5">
                 <dt className="text-sm font-medium text-slate-600 dark:text-slate-400">Net worth</dt>
                 <dd className="mt-2 break-words text-lg font-semibold tracking-tight tabular-nums sm:text-2xl">{money(monthEndSummary.balance)}</dd>
@@ -1375,8 +1457,9 @@ export default function BudgetPage() {
                 <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">Income minus expenses, divided by income</p>
                 <Trend change={savingsChange} text={`${Math.abs(savingsChange ?? 0).toFixed(1)} percentage points`} />
               </div>
+              <div className="p-4 min-[400px]:col-span-2 sm:p-5 xl:col-span-1"><dt className="text-sm font-medium text-slate-600 dark:text-slate-400">Cashflow</dt><dd className="mt-2 break-words text-lg font-semibold tracking-tight tabular-nums sm:text-2xl">{money(dashboard.cashflow)}</dd><p className="mt-1 text-xs text-slate-600 dark:text-slate-400">Income minus expenses</p></div>
             </dl>
-            <dl className={`${panel} p-4 sm:p-5`}><dt className="text-sm font-medium text-slate-600 dark:text-slate-400">Cashflow</dt><dd className="mt-2 text-lg font-semibold tabular-nums">{money(dashboard.cashflow)}</dd><p className="mt-1 text-xs text-slate-600 dark:text-slate-400">Income minus expenses</p></dl>
+            <UpcomingBills series={recurringSeries} occurrences={recurringOccurrences} accounts={accounts} today={today()} locale={preferences.locale} currency={preferences.default_currency} busy={busy} onResolve={resolveRecurring} onUpdate={(rule, changes) => saveRecurring(() => client!.from("budget_recurring_series").update(changes).eq("id", rule.id))} onDelete={rule => saveRecurring(() => client!.from("budget_recurring_series").delete().eq("id", rule.id))} />
             <DebtPayoffPlanner key={session.user.id} userId={session.user.id} accounts={accounts} transactions={transactions} schedules={loanSchedules} currency={preferences.default_currency} locale={preferences.locale} startMonth={today().slice(0, 7)} />
             {insights.length > 0 && <section className={`${panel} p-5`} aria-labelledby="insights-title"><h3 id="insights-title" className="text-lg font-semibold">Insights</h3><ul className="mt-3 space-y-2 text-sm text-slate-700 dark:text-slate-300">{insights.map(insight => <li key={insight}>{insight}</li>)}</ul></section>}
             <section className={`${panel} min-w-0 p-5`}><h3 className="text-lg font-semibold tracking-tight">Net worth over time</h3><p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Historical transaction-date conversions are used; today’s manual account rates affect current balances only. Older entries without recorded rates use an estimate based on rates available during migration.</p><NetWorthChart months={netWorthMonths} money={money} compactMoney={compactMoney} locale={preferences.locale} /></section>
@@ -1458,7 +1541,7 @@ export default function BudgetPage() {
                 <button type="button" aria-label="Next month" disabled={busy} onClick={() => stepMonth(1)} className={`${secondaryButton} h-11 w-11 shrink-0 text-xl`}>›</button>
               </div>
             </div>
-            <div className={`mt-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border px-5 py-5 ${ready < 0 ? "border-red-200 bg-red-50 dark:border-red-900 dark:bg-red-900/30" : "border-emerald-200 bg-emerald-50 dark:border-emerald-900 dark:bg-emerald-900/30"}`}>
+            <div className={`mt-5 flex flex-wrap items-center justify-between gap-3 rounded-md border px-5 py-4 ${ready < 0 ? "border-[#884b59] bg-[#241927]" : "border-[#3d5c3d] bg-[#1b2a22]"}`}>
               <div><p className="flex items-center gap-2 font-semibold">Ready to assign <span className="group relative inline-flex"><button type="button" aria-label="About Ready to assign" aria-describedby="ready-to-assign-help" title="Income and loan funding not yet assigned to categories. A negative balance means you assigned more than you have." className="flex h-11 w-11 items-center justify-center rounded-full border border-current text-xs font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600">i</button><span id="ready-to-assign-help" role="tooltip" className="pointer-events-none absolute left-0 top-full z-10 mt-2 hidden w-64 rounded-lg bg-slate-900 p-3 text-xs font-normal text-white shadow-lg group-hover:block group-focus-within:block">Income and loan funding not yet assigned to categories. A negative balance means you assigned more than you have.</span></span></p><p className={`mt-1 text-sm ${ready < 0 ? "text-red-800 dark:text-red-200" : "text-emerald-800 dark:text-emerald-200"}`}>Income and loan funding not yet assigned to categories</p></div>
               <p className={`text-2xl font-bold tabular-nums ${ready < 0 ? "text-red-800 dark:text-red-300" : "text-emerald-800 dark:text-emerald-300"}`}>{money(ready)}</p>
               {ready < 0 && <p className="w-full text-sm text-red-800 dark:text-red-300">You have assigned more than your available funds.</p>}
@@ -1475,7 +1558,7 @@ export default function BudgetPage() {
                   </button>
                 </div>
                 <div className="mt-1 flex flex-wrap items-center justify-between gap-3"><p className="text-sm text-slate-600 dark:text-slate-300">Available balances include spending and carry over from previous months.</p><button type="button" className={secondaryButton} disabled={busy || hasStarterTemplate} onClick={() => void applyStarterTemplate()}>{hasStarterTemplate ? "Starter template applied" : "Apply Needs / Wants / Savings template"}</button></div>
-                <p className="mt-3 text-sm text-slate-600 dark:text-slate-300">Edit names and this month’s assignments in their rows. Press Enter or leave a field to save; press Escape to cancel. Drag the move handle to reorder, or focus it and use the arrow keys. Categories stay in their current group.</p>
+                <p id="budget-reorder-help" className="mt-3 text-sm text-slate-600 dark:text-slate-300">Click a name or assignment to edit. Drag rows to reorder or move categories between groups; on touchscreens, drag the grip. Focus a row and use up or down to reorder, or left or right to move between groups.</p>
                 <p role="status" aria-live="polite" className="sr-only">{reorderAnnouncement}</p>
                 <dialog ref={createDialogRef} id="create-category-dialog" aria-modal="true" aria-labelledby="create-dialog-title" onCancel={e => { e.preventDefault(); if (!busy) { setCreateCategoryForm(null); setError(""); } }} className="fixed inset-0 m-auto max-h-[calc(100vh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-y-auto rounded-2xl border border-slate-200 bg-white p-5 text-slate-900 shadow-xl dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 sm:p-6 [&::backdrop]:bg-slate-900/60">
                   <div className="flex items-start justify-between gap-4">
@@ -1499,34 +1582,43 @@ export default function BudgetPage() {
                 <div className="divide-y divide-slate-200 dark:divide-slate-700">{[...groups].sort(compareBudgetOrder).map((group, groupIndex) => {
                   const groupCategories = categories.filter(c => c.group_id === group.id).sort(compareBudgetOrder);
                   const groupAvailable = groupCategories.reduce((sum, c) => sum + categoryAvailable(c.id, month, assignments, transactions, accounts, preferences.default_currency), 0);
-                  return <details key={group.id} data-budget-group={group.id} className={draggingItem === group.id ? "opacity-50" : ""} open>
-                    <summary className="cursor-pointer bg-slate-50 px-4 py-4 text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-blue-600 dark:bg-slate-800/60 dark:focus-visible:outline-blue-400"><span className="inline-flex w-full items-center gap-2"><button type="button" aria-label={`Move group ${group.name}`} aria-keyshortcuts="ArrowUp ArrowDown" disabled={busy} onPointerDown={event => beginBudgetDrag(event, { kind: "group", id: group.id })} onClick={event => { event.preventDefault(); event.stopPropagation(); }} onKeyDown={event => {
-                      if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+                  return <details key={group.id} ref={element => { if (element) groupDetails.current.set(group.id, element); else groupDetails.current.delete(group.id); }} data-budget-group={group.id} className={`${draggingItem === group.id ? "opacity-50" : ""} ${dragTarget === group.id && draggingItem !== group.id ? "ring-2 ring-inset ring-[#75a7ff]" : ""}`} open>
+                    <summary aria-keyshortcuts="ArrowUp ArrowDown" aria-describedby="budget-reorder-help" onPointerDown={event => beginBudgetDrag(event, { kind: "group", id: group.id })} onClickCapture={event => preventDragClick(event, group.id)} onKeyDown={event => {
+                      if (busy || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
                       event.preventDefault(); event.stopPropagation();
                       moveGroup(group.id, groupIndex + (event.key === "ArrowUp" ? -1 : 1));
-                    }} className={`${secondaryButton} h-11 w-11 shrink-0 touch-none px-0 text-lg`} title="Drag to reorder, or use the arrow keys">↕</button><span className="min-w-0 flex-1 break-words font-semibold">{group.name}</span><span className="shrink-0 text-sm font-semibold tabular-nums">{money(groupAvailable)}</span></span></summary>
+                    }} className="cursor-grab select-none bg-slate-50 px-4 py-4 text-sm active:cursor-grabbing focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-blue-600 dark:bg-slate-800/60 dark:focus-visible:outline-blue-400"><span className="inline-flex w-full items-center gap-2"><span aria-hidden="true" className="flex h-11 w-11 shrink-0 touch-none items-center justify-center text-lg text-[#9baac2]">⠿</span><span className="min-w-0 flex-1 break-words font-semibold">{group.name}</span><span className="shrink-0 text-sm font-semibold tabular-nums">{money(groupAvailable)}</span></span></summary>
                     {groupCategories.length === 0 && <p className="px-3 py-3 text-sm text-slate-600 dark:text-slate-300">No categories in this group yet.</p>}
                     <div className="divide-y divide-slate-100 dark:divide-slate-800">{groupCategories.map((c, categoryIndex) => {
                       const { available, spent, budget, percent, state } = categorySpendingStatus(c, month, assignments, transactions, accounts, preferences.default_currency);
                       const assigned = assignments.find(a => a.category_id === c.id && a.month === `${month}-01`)?.amount || 0;
                       const nameKey = `name:${c.id}`;
                       const assignmentKey = `assignment:${c.id}:${month}`;
-                      return <div key={c.id} data-budget-category={c.id} data-budget-group-id={group.id} className={`grid w-full grid-cols-2 gap-x-3 gap-y-2 px-4 py-4 text-left ${draggingItem === c.id ? "opacity-50" : ""} ${selectedCategory === c.id ? "bg-blue-50 dark:bg-blue-900/30" : "hover:bg-slate-50 dark:hover:bg-slate-700"} sm:grid-cols-[minmax(0,1fr)_7rem_7rem]`}>
-                        <span className="col-span-2 flex min-w-0 items-center gap-3 sm:col-span-1"><VisualMark icon={c.icon ?? "tag"} color={colorValue(c.color)} className="h-9 w-9 rounded-lg text-base" /><button type="button" aria-label={`Move category ${c.name}`} aria-keyshortcuts="ArrowUp ArrowDown" disabled={busy} onPointerDown={event => beginBudgetDrag(event, { kind: "category", id: c.id, groupId: group.id })} onClick={event => { event.preventDefault(); event.stopPropagation(); }} onKeyDown={event => {
-                            if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+                      return <div key={c.id} ref={element => { if (element) categoryRows.current.set(c.id, element); else categoryRows.current.delete(c.id); }} data-budget-category={c.id} data-budget-group-id={group.id} role="group" tabIndex={0} aria-label={`Category ${c.name}`} aria-describedby="budget-reorder-help" aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight" onPointerDown={event => beginBudgetDrag(event, { kind: "category", id: c.id, groupId: group.id })} onClickCapture={event => preventDragClick(event, c.id)} onKeyDown={event => {
+                            if (event.target !== event.currentTarget || busy || !["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) return;
                             event.preventDefault(); event.stopPropagation();
-                            moveCategory(group.id, c.id, categoryIndex + (event.key === "ArrowUp" ? -1 : 1));
-                          }} className={`${secondaryButton} h-11 w-11 shrink-0 touch-none px-0 text-lg`} title="Drag to reorder, or use the arrow keys">↕</button><span className="min-w-0 flex-1"><span className="flex min-w-0 items-center gap-2"><input aria-label={`Category name for ${c.name}`} aria-invalid={Boolean(inlineErrors[nameKey])} aria-describedby={inlineErrors[nameKey] ? `inline-error-${c.id}-name` : undefined} disabled={busy} maxLength={100} value={inlineDrafts[nameKey] ?? c.name} onChange={event => updateInlineDraft(nameKey, event.target.value)} onBlur={event => void saveInlineName(c.id, event.currentTarget.value)} onKeyDown={event => {
-                              if (event.key === "Enter") { event.preventDefault(); void saveInlineName(c.id, event.currentTarget.value); }
-                              if (event.key === "Escape") { event.preventDefault(); cancelInlineDraft(nameKey); }
-                            }} className={`${input} min-h-11 min-w-0 flex-1 px-2 text-left font-semibold`} /><button type="button" disabled={busy} aria-pressed={selectedCategory === c.id} aria-controls="category-details" aria-label={`Category details: ${c.name}`} onClick={() => selectCategory(c)} className={`${secondaryButton} min-h-11 shrink-0 px-2 text-xs`}>Details</button></span>
+                            if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+                              const orderedGroups = [...groups].sort(compareBudgetOrder);
+                              const nextGroup = orderedGroups[groupIndex + (event.key === "ArrowLeft" ? -1 : 1)];
+                              if (nextGroup) moveCategoryToGroup(group.id, c.id, nextGroup.id, categories.filter(category => category.group_id === nextGroup.id).length, true);
+                            } else moveCategory(group.id, c.id, categoryIndex + (event.key === "ArrowUp" ? -1 : 1));
+                          }} className={`relative grid w-full cursor-grab select-none grid-cols-2 gap-x-3 gap-y-2 px-4 py-4 text-left active:cursor-grabbing focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#75a7ff] ${draggingItem === c.id ? "opacity-50" : ""} ${dragTarget === c.id && draggingItem !== c.id ? draggedCategory?.group_id === group.id && groupCategories.findIndex(category => category.id === draggingItem) < categoryIndex ? "budget-drop-after" : "budget-drop-before" : ""} ${selectedCategory === c.id ? "bg-blue-50 dark:bg-blue-900/30" : "hover:bg-slate-50 dark:hover:bg-slate-700"} sm:grid-cols-[minmax(0,1fr)_7rem_7rem]`}>
+                        <span className="col-span-2 flex min-w-0 items-center gap-3 sm:col-span-1"><span aria-hidden="true" className="flex h-11 w-11 shrink-0 touch-none items-center justify-center text-lg text-[#9baac2]">⠿</span><VisualMark icon={c.icon ?? "tag"} color={colorValue(c.color)} className="h-9 w-9 rounded-lg text-base" /><span className="min-w-0 flex-1"><span className="flex min-w-0 items-center gap-2">
+                            {activeInlineEdit === nameKey ? <input autoFocus aria-label={`Category name for ${c.name}`} aria-invalid={Boolean(inlineErrors[nameKey])} aria-describedby={inlineErrors[nameKey] ? `inline-error-${c.id}-name` : undefined} disabled={busy} maxLength={100} value={inlineDrafts[nameKey] ?? c.name} onChange={event => updateInlineDraft(nameKey, event.target.value)} onBlur={event => { setActiveInlineEdit(""); void saveInlineName(c.id, event.currentTarget.value); }} onKeyDown={event => {
+                              if (event.key === "Enter") { event.preventDefault(); setActiveInlineEdit(""); void saveInlineName(c.id, event.currentTarget.value); }
+                              if (event.key === "Escape") { event.preventDefault(); setActiveInlineEdit(""); cancelInlineDraft(nameKey); }
+                            }} className={`${input} min-h-11 min-w-0 flex-1 select-text px-2 text-left font-semibold`} /> : <button type="button" data-budget-drag-source disabled={busy} aria-label={`Edit category name: ${c.name}`} onClick={() => { updateInlineDraft(nameKey, c.name); setActiveInlineEdit(nameKey); }} className="min-h-11 min-w-0 flex-1 truncate px-2 text-left font-semibold hover:text-[#b8d5ff] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#75a7ff]">{c.name}</button>}
+                            <button type="button" disabled={busy} aria-pressed={selectedCategory === c.id} aria-controls="category-details" aria-label={`Category details: ${c.name}`} onClick={() => selectCategory(c)} className={`${secondaryButton} min-h-11 shrink-0 px-2 text-xs`}>Details</button></span>
                           {inlineErrors[nameKey] && <span id={`inline-error-${c.id}-name`} role="alert" className="mt-1 block text-xs text-red-800 dark:text-red-300">{inlineErrors[nameKey]}</span>}
                           {(budget > 0 || state === "overspent") && <span className="mt-2 block"><progress className={`block h-2 w-full ${state === "overspent" ? "accent-red-700 dark:accent-red-400" : state === "warning" ? "accent-amber-700 dark:accent-amber-400" : "accent-emerald-700 dark:accent-emerald-400"}`} aria-label={`${c.name} spending progress`} aria-valuetext={budget > 0 ? `${Math.round(percent)}% spent` : "Overspent with no budget"} value={budget > 0 ? Math.min(spent, budget) : 1} max={budget || 1} /><span className="mt-1 block text-xs"><span aria-hidden="true">{state === "overspent" ? "✕" : state === "warning" ? "⚠" : "✓"}</span> {state === "overspent" ? "Overspent" : state === "warning" ? "Nearing budget" : "Within budget"} · {money(spent)} spent{budget > 0 ? ` of ${money(budget)}` : " · no budget"}</span></span>}
                           {c.target_amount !== null && c.target_amount > 0 && <span className="mt-2 block"><progress className="block h-2 w-full accent-emerald-700 dark:accent-emerald-400" aria-label={`${c.name} target progress`} value={Math.max(0, Math.min(available, c.target_amount))} max={c.target_amount} /><span className="mt-1 block text-xs text-slate-600 dark:text-slate-300">{money(available)} available of {money(c.target_amount)} {c.target_period} target</span></span>}</span></span>
-                        <label className="text-sm tabular-nums sm:text-right"><span className="sr-only">Assigned ({preferences.default_currency}) </span><input aria-label={`Assignment (${preferences.default_currency}) for ${c.name} in ${monthLabel(month, preferences.locale)}`} aria-invalid={Boolean(inlineErrors[assignmentKey])} aria-describedby={inlineErrors[assignmentKey] ? `inline-error-${c.id}-assignment` : undefined} disabled={busy} inputMode="decimal" value={inlineDrafts[assignmentKey] ?? (assigned === 0 && !assignments.some(a => a.category_id === c.id && a.month === `${month}-01`) ? "" : formatCurrencyInput(assigned, preferences.default_currency, preferences.locale))} placeholder="0.00" onChange={event => updateInlineDraft(assignmentKey, event.target.value)} onBlur={event => void saveInlineAssignment(c.id, month, event.currentTarget.value)} onKeyDown={event => {
-                            if (event.key === "Enter") { event.preventDefault(); void saveInlineAssignment(c.id, month, event.currentTarget.value); }
-                            if (event.key === "Escape") { event.preventDefault(); cancelInlineDraft(assignmentKey); }
-                          }} className={`${input} min-h-11 px-2 text-right tabular-nums`} />{inlineErrors[assignmentKey] && <span id={`inline-error-${c.id}-assignment`} role="alert" className="mt-1 block text-xs text-red-800 dark:text-red-300">{inlineErrors[assignmentKey]}</span>}<span className="sr-only">This sets the total assignment for the selected month.</span></label>
+                        <label className="text-sm tabular-nums sm:text-right"><span className="sr-only">Assigned ({preferences.default_currency}) </span>
+                          {activeInlineEdit === assignmentKey ? <input autoFocus aria-label={`Assignment (${preferences.default_currency}) for ${c.name} in ${monthLabel(month, preferences.locale)}`} aria-invalid={Boolean(inlineErrors[assignmentKey])} aria-describedby={inlineErrors[assignmentKey] ? `inline-error-${c.id}-assignment` : undefined} disabled={busy} inputMode="decimal" value={inlineDrafts[assignmentKey] ?? (assigned === 0 && !assignments.some(a => a.category_id === c.id && a.month === `${month}-01`) ? "" : formatCurrencyInput(assigned, preferences.default_currency, preferences.locale))} placeholder="0.00" onChange={event => updateInlineDraft(assignmentKey, event.target.value)} onBlur={event => { setActiveInlineEdit(""); void saveInlineAssignment(c.id, month, event.currentTarget.value); }} onKeyDown={event => {
+                            if (event.key === "Enter") { event.preventDefault(); setActiveInlineEdit(""); void saveInlineAssignment(c.id, month, event.currentTarget.value); }
+                            if (event.key === "Escape") { event.preventDefault(); setActiveInlineEdit(""); cancelInlineDraft(assignmentKey); }
+                          }} className={`${input} min-h-11 select-text px-2 text-right tabular-nums`} /> : <button type="button" data-budget-drag-source disabled={busy} aria-label={`Edit assignment for ${c.name}`} onClick={() => { updateInlineDraft(assignmentKey, assigned === 0 && !assignments.some(a => a.category_id === c.id && a.month === `${month}-01`) ? "" : formatCurrencyInput(assigned, preferences.default_currency, preferences.locale)); setActiveInlineEdit(assignmentKey); }} className="min-h-11 w-full px-2 text-right font-semibold tabular-nums hover:text-[#b8d5ff] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#75a7ff]">{assigned === 0 ? "0.00" : formatCurrencyInput(assigned, preferences.default_currency, preferences.locale)}</button>}
+                          {inlineErrors[assignmentKey] && <span id={`inline-error-${c.id}-assignment`} role="alert" className="mt-1 block text-xs text-red-800 dark:text-red-300">{inlineErrors[assignmentKey]}</span>}<span className="sr-only">This sets the total assignment for the selected month.</span>
+                        </label>
                         <span className={`text-right text-sm tabular-nums ${available < 0 ? "font-bold text-red-800 dark:text-red-300" : "font-semibold"}`}><span className="text-slate-600 dark:text-slate-300 sm:sr-only">Available </span>{money(available)}{available < 0 && <span className="block text-xs">Overspent <button type="button" aria-label={`Cover ${c.name} overspending`} className="min-h-11 min-w-[2.75rem] underline" disabled={busy} onClick={() => { if (selectedCategory !== c.id) selectCategory(c); }}>Cover</button></span>}</span>
                       </div>;
                     })}</div>
