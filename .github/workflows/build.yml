@@ -49,6 +49,11 @@ jobs:
         env:
           DATABASE_URL: postgresql://postgres@localhost:5432/postgres
 
+      - name: Test MCP authorization and write contracts
+        run: |
+          createdb -h localhost -U postgres mcp_contract
+          psql postgresql://postgres@localhost:5432/mcp_contract -X -v ON_ERROR_STOP=1 -f __tests__/sql/mcp-rls.sql
+
       - name: Code lint
         run: yarn lint
 
