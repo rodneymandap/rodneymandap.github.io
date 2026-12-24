@@ -134,6 +134,20 @@
       "when": 1798044516570,
       "tag": "0018_sharp_galactus",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1798077114897,
+      "tag": "0019_yielding_jack_power",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1798077171987,
+      "tag": "0020_mcp_write_rpcs",
+      "breakpoints": true
     }
   ]
 }
