@@ -7,11 +7,13 @@ import {
 } from "./budget";
 import { convertCurrencyAmount } from "./budget-format";
 import { upcomingBillsTotal, upcomingOccurrences, type RecurringOccurrence, type RecurringSeries } from "./recurring";
+import type { LoanSchedule } from "./loan-schedule";
 
 const pageSize = 500;
 const maxRows = 100000;
 const accountColumns = "id,name,type,currency_code,exchange_rate,exchange_rate_updated_at";
 const transactionColumns = "id,account_id,destination_account_id,category_id,date,description,payee,amount,kind,adjustment_direction,budget_effect,base_amount,exchange_rate_snapshot,exchange_rate_date,conversion_source,destination_amount,destination_base_amount,destination_exchange_rate_snapshot,destination_exchange_rate_date";
+const upcomingTransactionColumns = `${transactionColumns},recurring_series_id,recurring_scheduled_date`;
 
 async function readAll<T>(client: SupabaseClient, table: string, columns: string, ordering: string[]): Promise<T[]> {
   const rows: T[] = [];
@@ -55,6 +57,42 @@ type ReportingWindow = {
   timezone: string;
   asOf: string;
   asOfDate: string;
+};
+
+const upcomingBillsSchema = z.object({
+  from: z.iso.date().optional(),
+  to: z.iso.date().optional(),
+  timezone: z.string().min(1).max(100).optional(),
+  as_of: z.iso.datetime({ offset: true }).optional(),
+  include_income: z.boolean().default(false),
+}).refine(({ from, to }) => (!from && !to) || Boolean(from && to), {
+  message: "Provide both from and to for a date range.",
+});
+
+type UpcomingBillsInput = z.infer<typeof upcomingBillsSchema>;
+
+type UpcomingWindow = {
+  from: string;
+  to: string;
+  timezone: string;
+  asOf: string;
+  asOfDate: string;
+};
+
+type UpcomingBillItem = {
+  type: "recurring" | "liability_schedule";
+  kind: "expense" | "income";
+  due_date: string;
+  amount: number;
+  currency: string;
+  payee: string;
+  account_id: string;
+  account: string | null;
+  category_id: string | null;
+  category: string | null;
+  status: "recorded" | "skipped" | "pending" | "estimated";
+  description: string;
+  series_id?: string;
 };
 
 const reportingSchema = z.object({
@@ -122,6 +160,291 @@ function resolveReportingWindow(input: ReportingInput): ReportingWindow {
     throw new Error("The reporting period cannot exceed 366 days.");
   }
   return { from, to, timezone, asOf: asOf.toISOString(), asOfDate };
+}
+
+function resolveUpcomingWindow(input: UpcomingBillsInput): UpcomingWindow {
+  const timezone = input.timezone ?? "UTC";
+  const asOf = input.as_of ? new Date(input.as_of) : new Date();
+  if (Number.isNaN(asOf.valueOf()))
+    throw new Error("The as_of value must be a valid timestamp.");
+  const asOfTimestamp = input.as_of ?? asOf.toISOString();
+  const asOfDate = dateInTimezone(asOfTimestamp, timezone);
+  const from = input.from ?? asOfDate;
+  const to =
+    input.to ??
+    new Date(new Date(`${from}T00:00:00Z`).valueOf() + 29 * 86400000)
+      .toISOString()
+      .slice(0, 10);
+  if (!isValidDate(from) || !isValidDate(to))
+    throw new Error("The date range must contain valid dates.");
+  if (from > to)
+    throw new Error("The start date must not be after the end date.");
+  if (
+    new Date(`${to}T00:00:00Z`).valueOf() -
+      new Date(`${from}T00:00:00Z`).valueOf() >
+    365 * 86400000
+  ) {
+    throw new Error("The date range cannot exceed 366 days.");
+  }
+  return { from, to, timezone, asOf: asOf.toISOString(), asOfDate };
+}
+
+function totalsFor(items: UpcomingBillItem[]) {
+  const due = items.filter(
+    (item) => item.status === "pending" || item.status === "estimated"
+  );
+  const groupBy = (
+    keyOf: (item: UpcomingBillItem) => string,
+    fields: (item: UpcomingBillItem) => Record<string, unknown>
+  ) => {
+    const groups = new Map<
+      string,
+      { amount: number; item: UpcomingBillItem }
+    >();
+    for (const item of due) {
+      const key = keyOf(item);
+      const group = groups.get(key);
+      if (group) group.amount += item.amount;
+      else groups.set(key, { amount: item.amount, item });
+    }
+    return [...groups.values()].map(({ amount, item }) => ({
+      ...fields(item),
+      amount,
+    }));
+  };
+  return {
+    due_count: due.length,
+    by_currency: groupBy(
+      (item) => item.currency,
+      (item) => ({ currency: item.currency })
+    ),
+    by_period_currency: groupBy(
+      (item) => `${item.due_date.slice(0, 7)}:${item.currency}`,
+      (item) => ({
+        period: item.due_date.slice(0, 7),
+        currency: item.currency,
+      })
+    ),
+    by_account: groupBy(
+      (item) => `${item.account_id}:${item.currency}`,
+      (item) => ({
+        account_id: item.account_id,
+        account: item.account,
+        currency: item.currency,
+      })
+    ),
+    by_category: groupBy(
+      (item) => `${item.category_id ?? ""}:${item.currency}`,
+      (item) => ({
+        category_id: item.category_id,
+        category: item.category,
+        currency: item.currency,
+      })
+    ),
+  };
+}
+
+function buildUpcomingBills(
+  accounts: Account[],
+  categories: Category[],
+  preferences: { default_currency: string }[],
+  series: RecurringSeries[],
+  occurrences: RecurringOccurrence[],
+  transactions: Transaction[],
+  loanSchedules: LoanSchedule[],
+  input: UpcomingBillsInput
+) {
+  const period = resolveUpcomingWindow(input);
+  const defaultCurrency = preferences[0]?.default_currency ?? "PHP";
+  const includeIncome = input.include_income ?? false;
+  const from = period.from < period.asOfDate ? period.from : period.asOfDate;
+  const days =
+    Math.floor(
+      (new Date(`${period.to}T00:00:00Z`).valueOf() -
+        new Date(`${from}T00:00:00Z`).valueOf()) /
+        86400000
+    ) + 1;
+  const accountsById = new Map(
+    accounts.map((account) => [account.id, account])
+  );
+  const categoriesById = new Map(
+    categories.map((category) => [category.id, category])
+  );
+  const seriesById = new Map(series.map((rule) => [rule.id, rule]));
+  const occurrencesByKey = new Map(
+    occurrences.map((item) => [
+      `${item.series_id}:${item.scheduled_date}`,
+      item,
+    ])
+  );
+  const transactionsByOccurrence = new Map<string, Transaction>();
+  for (const transaction of transactions) {
+    if (
+      transaction.recurring_series_id &&
+      transaction.recurring_scheduled_date
+    ) {
+      transactionsByOccurrence.set(
+        `${transaction.recurring_series_id}:${transaction.recurring_scheduled_date}`,
+        transaction
+      );
+    }
+  }
+  const items = new Map<string, UpcomingBillItem>();
+  const isInWindow = (date: string) => date >= period.from && date <= period.to;
+  const shouldInclude = (date: string) =>
+    isInWindow(date) ||
+    (period.to >= period.asOfDate && date < period.asOfDate);
+  const makeRecurringItem = (
+    rule: RecurringSeries,
+    date: string,
+    status: UpcomingBillItem["status"],
+    amount: number,
+    description: string,
+    transaction?: Transaction
+  ): UpcomingBillItem => {
+    const account = accountsById.get(rule.account_id);
+    const category = rule.category_id
+      ? categoriesById.get(rule.category_id)
+      : undefined;
+    return {
+      type: "recurring",
+      kind: rule.kind,
+      due_date: date,
+      amount: transaction?.amount ?? amount,
+      currency: account?.currency_code ?? defaultCurrency,
+      payee: transaction?.payee ?? rule.payee,
+      account_id: rule.account_id,
+      account: account?.name ?? null,
+      category_id: rule.category_id,
+      category: category?.name ?? null,
+      status: transaction ? "recorded" : status,
+      description: transaction?.description ?? description,
+      series_id: rule.id,
+    };
+  };
+
+  for (const item of upcomingOccurrences(series, occurrences, from, days)) {
+    if (!shouldInclude(item.date)) continue;
+    const key = `${item.series.id}:${item.scheduledDate}`;
+    const occurrence = occurrencesByKey.get(key);
+    const transaction = transactionsByOccurrence.get(key);
+    items.set(
+      key,
+      makeRecurringItem(
+        item.series,
+        item.date,
+        occurrence?.status === "pending" ? "pending" : "estimated",
+        item.amount,
+        item.description,
+        transaction
+      )
+    );
+  }
+
+  for (const occurrence of occurrences) {
+    if (
+      !isInWindow(occurrence.scheduled_date) ||
+      (occurrence.status !== "confirmed" && occurrence.status !== "skipped")
+    )
+      continue;
+    const rule = seriesById.get(occurrence.series_id);
+    if (!rule) continue;
+    const key = `${rule.id}:${occurrence.scheduled_date}`;
+    const transaction = transactionsByOccurrence.get(key);
+    items.set(
+      key,
+      makeRecurringItem(
+        rule,
+        occurrence.scheduled_date,
+        occurrence.status === "confirmed" ? "recorded" : "skipped",
+        occurrence.amount ?? rule.amount,
+        occurrence.description ?? rule.description,
+        transaction
+      )
+    );
+  }
+
+  for (const transaction of transactions) {
+    const seriesId = transaction.recurring_series_id;
+    const date = transaction.recurring_scheduled_date;
+    const rule = seriesId ? seriesById.get(seriesId) : undefined;
+    if (!rule || !date || !isInWindow(date)) continue;
+    const key = `${seriesId}:${date}`;
+    if (!items.has(key))
+      items.set(
+        key,
+        makeRecurringItem(
+          rule,
+          date,
+          "recorded",
+          transaction.amount,
+          transaction.description,
+          transaction
+        )
+      );
+  }
+
+  for (const schedule of loanSchedules) {
+    const account = accountsById.get(schedule.account_id);
+    for (const installment of schedule.installments) {
+      const date = installment.due_date;
+      if (!shouldInclude(date)) continue;
+      const repayment = transactions.find(
+        (transaction) =>
+          transaction.kind === "transfer" &&
+          transaction.budget_effect === "loan_repayment" &&
+          transaction.destination_account_id === schedule.account_id &&
+          transaction.date === date
+      );
+      const key = `loan:${schedule.account_id}:${date}`;
+      items.set(key, {
+        type: "liability_schedule",
+        kind: "expense",
+        due_date: date,
+        amount:
+          repayment?.destination_amount ??
+          repayment?.amount ??
+          installment.payment,
+        currency: account?.currency_code ?? defaultCurrency,
+        payee: account?.name ?? "Loan repayment",
+        account_id: schedule.account_id,
+        account: account?.name ?? null,
+        category_id: null,
+        category: null,
+        status: repayment ? "recorded" : "estimated",
+        description: "Estimated loan repayment",
+      });
+    }
+  }
+
+  const allItems = [...items.values()].sort(
+    (a, b) =>
+      a.due_date.localeCompare(b.due_date) ||
+      a.account_id.localeCompare(b.account_id) ||
+      a.description.localeCompare(b.description)
+  );
+  const bills = allItems.filter((item) => item.kind === "expense");
+  const income = includeIncome
+    ? allItems.filter((item) => item.kind === "income")
+    : [];
+  return {
+    period: {
+      from: period.from,
+      to: period.to,
+      timezone: period.timezone,
+      as_of: period.asOf,
+      as_of_date: period.asOfDate,
+    },
+    default_currency: defaultCurrency,
+    overdue_policy:
+      "Includes the earliest unresolved overdue occurrence per recurring series; loan schedules include each overdue installment.",
+    bills: { items: bills, totals: totalsFor(bills) },
+    income: {
+      included: includeIncome,
+      items: income,
+      totals: totalsFor(income),
+    },
+  };
 }
 
 function monthList(from: string, to: string): string[] {
@@ -395,6 +718,32 @@ export function createBudgetMcpServer(client: SupabaseClient): McpServer {
   }, async input => {
     const { period, currency, data_quality, warnings, alerts } = buildFinancialOverview(await loadFinancialData(client), input);
     return jsonResult({ period, currency, data_quality, warnings, alerts });
+  });
+
+  server.registerTool("get_upcoming_bills", {
+    description: "List recurring bills and loan-schedule installments for a date range with recorded, skipped, pending, or estimated status. Also includes the earliest unresolved overdue recurring occurrence per series. Amounts and grouped totals use each account's currency in integer minor units. Set include_income to true to return upcoming income separately.",
+    inputSchema: upcomingBillsSchema,
+    annotations,
+  }, async input => {
+    const [accounts, categories, preferences, series, occurrences, transactions, loanSchedules] = await Promise.all([
+      readAll<Account>(client, "budget_accounts", accountColumns, ["id"]),
+      readAll<Category>(client, "budget_categories", "id,name,group_id,description,notes,target_amount,target_period,warning_threshold", ["id"]),
+      readAll<{ default_currency: string }>(client, "budget_preferences", "default_currency", ["user_id"]),
+      readAll<RecurringSeries>(client, "budget_recurring_series", "id,account_id,category_id,kind,description,payee,amount,start_date,end_date,frequency,active", ["id"]),
+      readAll<RecurringOccurrence>(client, "budget_recurring_occurrences", "series_id,scheduled_date,status,amount,description", ["scheduled_date", "series_id"]),
+      readAll<Transaction>(client, "budget_transactions", upcomingTransactionColumns, ["id"]),
+      readAll<LoanSchedule>(client, "budget_loan_schedules", "account_id,principal,annual_rate_bps,term_months,first_due_date,installments", ["account_id"]),
+    ]);
+    return jsonResult(buildUpcomingBills(
+      accounts.map(account => ({ ...account, exchange_rate: Number(account.exchange_rate) })),
+      categories,
+      preferences,
+      series,
+      occurrences,
+      transactions,
+      loanSchedules,
+      input,
+    ));
   });
 
   server.registerTool("list_transactions", {
