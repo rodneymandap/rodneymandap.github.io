@@ -13,6 +13,8 @@ AS $$
     ELSE 2
   END;
 $$;--> statement-breakpoint
+ALTER TABLE public.budget_transactions
+DISABLE TRIGGER budget_protect_balance_entries;--> statement-breakpoint
 UPDATE public.budget_transactions AS tx
 SET base_amount = CASE
     WHEN account.currency_code = COALESCE(preferences.default_currency, 'PHP') THEN tx.amount
@@ -40,6 +42,8 @@ FROM public.budget_accounts AS source, public.budget_accounts AS destination
 WHERE tx.kind = 'transfer'
   AND tx.user_id = source.user_id AND tx.account_id = source.id
   AND tx.user_id = destination.user_id AND tx.destination_account_id = destination.id;--> statement-breakpoint
+ALTER TABLE public.budget_transactions
+ENABLE TRIGGER budget_protect_balance_entries;--> statement-breakpoint
 ALTER TABLE "budget_transactions" ALTER COLUMN "base_amount" SET NOT NULL;--> statement-breakpoint
 ALTER TABLE "budget_transactions" ALTER COLUMN "exchange_rate_snapshot" SET NOT NULL;--> statement-breakpoint
 ALTER TABLE "budget_transactions" ALTER COLUMN "conversion_source" SET NOT NULL;--> statement-breakpoint

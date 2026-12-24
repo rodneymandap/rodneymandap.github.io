@@ -10,6 +10,18 @@ jobs:
   ci:
     name: CI
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     steps:
       - uses: actions/checkout@v4
         with:
@@ -31,6 +43,11 @@ jobs:
             exit 1
           fi
           yarn db:check
+
+      - name: Test historical exchange rate migration
+        run: bash scripts/test-historical-exchange-migration.sh
+        env:
+          DATABASE_URL: postgresql://postgres@localhost:5432/postgres
 
       - name: Code lint
         run: yarn lint
