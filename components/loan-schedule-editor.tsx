@@ -13,7 +13,7 @@ type Props = {
   onSave: (schedule: LoanSchedule) => void;
 };
 
-const input = "min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:outline focus:outline-2 focus:outline-blue-600 disabled:opacity-50 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100";
+const input = "budget-field w-full";
 const button = "min-h-11 rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-50 dark:border-slate-600";
 const pesos = (amount: number) => (amount / 100).toFixed(2);
 

@@ -89,6 +89,31 @@ const mockClient = {
       else rows.budget_assignments.push({ category_id: String(args.p_category_id), month: String(args.p_month), amount: args.p_amount as number });
       return { data: null, error: null };
     }
+    if (name === "move_budget_category" && args) {
+      if (nextError) {
+        const message = nextError;
+        nextError = null;
+        return { data: null, error: { message } };
+      }
+      const sorted = (groupId: string) => rows.budget_categories.filter(row => row.group_id === groupId)
+        .sort((a, b) => Number(a.sort_order ?? 0) - Number(b.sort_order ?? 0) || String(a.id).localeCompare(String(b.id)));
+      const source = sorted(String(args.p_source_group_id));
+      const target = sorted(String(args.p_target_group_id));
+      if (JSON.stringify(source.map(row => row.id)) !== JSON.stringify(args.p_expected_source_ids)
+        || JSON.stringify(target.map(row => row.id)) !== JSON.stringify(args.p_expected_target_ids)) {
+        return { data: null, error: { message: "Categories changed elsewhere. Reload and try again." } };
+      }
+      const index = source.findIndex(row => row.id === args.p_category_id);
+      if (index < 0 || Number(args.p_target_index) < 0 || Number(args.p_target_index) > target.length) {
+        return { data: null, error: { message: "Invalid category move" } };
+      }
+      const [moved] = source.splice(index, 1);
+      moved.group_id = String(args.p_target_group_id);
+      target.splice(Number(args.p_target_index), 0, moved);
+      source.forEach((row, sort_order) => { row.sort_order = sort_order; });
+      target.forEach((row, sort_order) => { row.sort_order = sort_order; });
+      return { data: null, error: null };
+    }
     if ((name === "reorder_budget_category_groups" || name === "reorder_budget_categories") && args) {
       if (nextError) {
         const message = nextError;
@@ -475,9 +500,11 @@ test("protects opening and reconciliation entries with guidance", async () => {
 });
 
 test("switches themes and restores the preference on the next visit", async () => {
+  window.localStorage.setItem("budget-tracker-theme", "light");
   const { unmount } = render(<BudgetPage />);
   await screen.findByRole("heading", { name: "Dashboard" });
   expect(screen.getByRole("main").parentElement).not.toHaveClass("dark");
+  fireEvent.click(screen.getByRole("button", { name: "settings" }));
   fireEvent.click(screen.getByRole("button", { name: "Switch to dark mode" }));
   expect(screen.getByRole("main").parentElement).toHaveClass("dark");
   expect(window.localStorage.getItem("budget-tracker-theme")).toBe("dark");
@@ -485,19 +512,39 @@ test("switches themes and restores the preference on the next visit", async () =
   render(<BudgetPage />);
   await screen.findByRole("heading", { name: "Dashboard" });
   expect(screen.getByRole("main").parentElement).toHaveClass("dark");
+  fireEvent.click(screen.getByRole("button", { name: "settings" }));
   fireEvent.click(screen.getByRole("button", { name: "Switch to light mode" }));
   expect(window.localStorage.getItem("budget-tracker-theme")).toBe("light");
   expect(screen.getByRole("main").parentElement).not.toHaveClass("dark");
 });
 
 test("keeps the theme usable if browser storage is unavailable", async () => {
+  window.localStorage.setItem("budget-tracker-theme", "light");
   const storage = jest.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("blocked"); });
   render(<BudgetPage />);
   await screen.findByRole("heading", { name: "Dashboard" });
+  fireEvent.click(screen.getByRole("button", { name: "settings" }));
   fireEvent.click(screen.getByRole("button", { name: "Switch to dark mode" }));
   expect(screen.getByRole("main").parentElement).toHaveClass("dark");
   expect(screen.getByRole("status")).toHaveTextContent("Could not save your theme preference");
   storage.mockRestore();
+});
+
+test("places sign out in navigation and theme controls in settings", async () => {
+  render(<BudgetPage />);
+  await screen.findByRole("heading", { name: "Dashboard" });
+  expect(within(screen.getByRole("navigation", { name: "Budget tracker sections" })).getByRole("button", { name: "Sign out" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Switch to .* mode/ })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "settings" }));
+  expect(screen.getByRole("button", { name: /Switch to .* mode/ })).toBeInTheDocument();
+});
+
+test("allows signing out when budget access is denied", async () => {
+  allowed = false;
+  render(<BudgetPage />);
+  expect(await screen.findByText(/Your budget is unavailable/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  await screen.findByLabelText("Password");
 });
 
 test("records income, assignments, spending, transfers, and corrections", async () => {
@@ -715,7 +762,7 @@ test("saves inline category names and month assignments on Enter, cancels with E
   expect(screen.getByLabelText("Category name for Market")).toHaveValue("Unsaved");
 });
 
-test("reorders category rows by touch pointer and groups by keyboard, persisting the order", async () => {
+test("reorders rows by dragging and groups by keyboard, persisting the order", async () => {
   rows.budget_category_groups = [
     { id: "needs", name: "Needs", sort_order: 0 },
     { id: "wants", name: "Wants", sort_order: 1 },
@@ -732,22 +779,39 @@ test("reorders category rows by touch pointer and groups by keyboard, persisting
   const originalElementFromPoint = document.elementFromPoint;
   const dropTarget = document.querySelector<HTMLElement>('[data-budget-category="home"]')!;
   Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => dropTarget });
-  fireEvent.pointerDown(screen.getByRole("button", { name: "Move category Groceries" }), { button: 0, clientX: 10, clientY: 10 });
-  fireEvent.pointerUp(document, { clientX: 20, clientY: 20 });
+  const pointer = (target: Node | Window, type: string, x: number, y: number) => {
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: x, clientY: y });
+    Object.defineProperty(event, "pointerId", { value: 1 });
+    fireEvent(target, event);
+  };
+  const name = screen.getByRole("button", { name: "Edit category name: Groceries" });
+  pointer(name, "pointerdown", 10, 10);
+  expect(document.querySelector("[data-budget-drag-preview]")).not.toBeInTheDocument();
+  pointer(window, "pointermove", 20, 20);
+  const preview = document.querySelector<HTMLElement>("[data-budget-drag-preview]")!;
+  expect(preview).toHaveTextContent("Groceries");
+  expect(preview).toHaveAttribute("aria-hidden", "true");
+  expect(preview).toHaveStyle({ transform: "translate3d(36px, 36px, 0)" });
+  expect(dropTarget).toHaveClass("budget-drop-after");
+  pointer(window, "pointermove", 30, 40);
+  expect(preview).toHaveStyle({ transform: "translate3d(46px, 56px, 0)" });
+  pointer(window, "pointerup", 20, 20);
+  expect(document.querySelector("[data-budget-drag-preview]")).not.toBeInTheDocument();
+  fireEvent.click(name);
+  expect(screen.queryByLabelText("Category name for Groceries")).not.toBeInTheDocument();
   if (originalElementFromPoint) Object.defineProperty(document, "elementFromPoint", { configurable: true, value: originalElementFromPoint });
   else delete (document as Partial<Document>).elementFromPoint;
   await waitFor(() => expect(rows.budget_categories.find(category => category.id === "food")?.sort_order).toBe(1));
   expect(rows.budget_categories.find(category => category.id === "home")?.sort_order).toBe(0);
 
-  const needsHandle = screen.getByRole("button", { name: "Move group Needs" });
-  await waitFor(() => expect(needsHandle).not.toBeDisabled());
-  fireEvent.keyDown(needsHandle, { key: "ArrowDown" });
+  const needsHeader = screen.getByText("Needs").closest("summary")!;
+  await waitFor(() => expect(screen.getByRole("group", { name: "Category Groceries" })).not.toHaveClass("opacity-50"));
+  fireEvent.keyDown(needsHeader, { key: "ArrowDown" });
   await waitFor(() => expect(rows.budget_category_groups.find(group => group.id === "needs")?.sort_order).toBe(1));
   expect(rows.budget_category_groups.find(group => group.id === "wants")?.sort_order).toBe(0);
-  await waitFor(() => expect(needsHandle).not.toBeDisabled());
-  expect(screen.getByText("Needs moved to position 2 of 2.")).toBeInTheDocument();
+  await screen.findByText("Needs moved to position 2 of 2.");
   nextError = "Reorder failed";
-  fireEvent.keyDown(screen.getByRole("button", { name: "Move group Wants" }), { key: "ArrowDown" });
+  fireEvent.keyDown(screen.getByText("Wants").closest("summary")!, { key: "ArrowDown" });
   expect(await screen.findByRole("alert")).toHaveTextContent("Reorder failed");
   expect(rows.budget_category_groups.find(group => group.id === "needs")?.sort_order).toBe(1);
   expect(rows.budget_category_groups.find(group => group.id === "wants")?.sort_order).toBe(0);
@@ -756,10 +820,151 @@ test("reorders category rows by touch pointer and groups by keyboard, persisting
   render(<BudgetPage />);
   await screen.findByRole("heading", { name: "Dashboard" });
   fireEvent.click(screen.getByRole("button", { name: "budget" }));
-  expect(screen.getAllByRole("button", { name: /^Move group/ }).map(button => button.getAttribute("aria-label")))
-    .toEqual(["Move group Wants", "Move group Needs"]);
-  const categoryNames = screen.getAllByRole("textbox", { name: /^Category name for/ }).map(input => (input as HTMLInputElement).value);
-  expect(categoryNames).toEqual(["Movies", "Housing", "Groceries"]);
+  expect(Array.from(document.querySelectorAll("[data-budget-group]")).map(group => group.getAttribute("data-budget-group")))
+    .toEqual(["wants", "needs"]);
+  expect(screen.getAllByRole("group", { name: /^Category / }).map(row => row.getAttribute("aria-label")))
+    .toEqual(["Category Movies", "Category Housing", "Category Groceries"]);
+});
+
+test("keeps clicks, keyboard reordering, and outside drops independent", async () => {
+  rows.budget_category_groups = [{ id: "needs", name: "Needs", sort_order: 0 }, { id: "wants", name: "Wants", sort_order: 1 }];
+  rows.budget_categories = [
+    { id: "food", name: "Groceries", group_id: "needs", sort_order: 0 },
+    { id: "home", name: "Housing", group_id: "needs", sort_order: 1 },
+    { id: "fun", name: "Movies", group_id: "wants", sort_order: 0 },
+  ];
+  render(<BudgetPage />);
+  await screen.findByRole("heading", { name: "Dashboard" });
+  fireEvent.click(screen.getByRole("button", { name: "budget" }));
+  const pointer = (target: Node | Window, type: string, x: number, y: number) => {
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: x, clientY: y });
+    Object.defineProperty(event, "pointerId", { value: 1 });
+    fireEvent(target, event);
+  };
+  const originalElementFromPoint = document.elementFromPoint;
+  Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => null });
+  const row = screen.getByRole("group", { name: "Category Groceries" });
+  pointer(row, "pointerdown", 10, 10);
+  pointer(window, "pointermove", 20, 20);
+  expect(document.querySelector("[data-budget-drag-preview]")).toHaveTextContent("Groceries");
+  pointer(window, "pointercancel", 20, 20);
+  expect(document.querySelector("[data-budget-drag-preview]")).not.toBeInTheDocument();
+  pointer(row, "pointerdown", 10, 10);
+  pointer(window, "pointermove", 20, 20);
+  pointer(window, "pointerup", 20, 20);
+  expect(screen.getByText("The order was not changed.")).toBeInTheDocument();
+  expect(rows.budget_categories.find(category => category.id === "food")?.sort_order).toBe(0);
+  if (originalElementFromPoint) Object.defineProperty(document, "elementFromPoint", { configurable: true, value: originalElementFromPoint });
+  else delete (document as Partial<Document>).elementFromPoint;
+
+  fireEvent.keyDown(row, { key: "ArrowDown" });
+  await screen.findByText("Groceries moved to position 2 of 2.");
+  expect(rows.budget_categories.find(category => category.id === "food")?.sort_order).toBe(1);
+  const name = screen.getByRole("button", { name: "Edit category name: Groceries" });
+  pointer(name, "pointerdown", 10, 10);
+  pointer(window, "pointerup", 10, 10);
+  fireEvent.click(name);
+  expect(screen.getByLabelText("Category name for Groceries")).toBeVisible();
+});
+
+test("moves categories between populated and empty groups by drag and keyboard", async () => {
+  rows.budget_category_groups = [
+    { id: "needs", name: "Needs", sort_order: 0 },
+    { id: "wants", name: "Wants", sort_order: 1 },
+    { id: "savings", name: "Savings", sort_order: 2 },
+  ];
+  rows.budget_categories = [
+    { id: "food", name: "Groceries", group_id: "needs", sort_order: 0 },
+    { id: "home", name: "Housing", group_id: "needs", sort_order: 1 },
+    { id: "fun", name: "Movies", group_id: "wants", sort_order: 0 },
+  ];
+  rows.budget_assignments = [{ category_id: "food", month: "2026-01-01", amount: 6000 }];
+  rows.budget_transactions = [{ id: "expense", kind: "expense", category_id: "food", account_id: "bank", destination_account_id: null, date: "2026-01-15", amount: 2000, description: "Food" }];
+  render(<BudgetPage />);
+  await screen.findByRole("heading", { name: "Dashboard" });
+  fireEvent.click(screen.getByRole("button", { name: "budget" }));
+  fireEvent.click(screen.getByRole("button", { name: "Category details: Groceries" }));
+  const originalElementFromPoint = document.elementFromPoint;
+  let destination: Element | null = document.querySelector('[data-budget-category="fun"]');
+  Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => destination });
+  const drag = (source: Element) => {
+    for (const [type, target, x] of [["pointerdown", source, 10], ["pointermove", window, 30], ["pointerup", window, 30]] as const) {
+      const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: x, clientY: 10 });
+      Object.defineProperty(event, "pointerId", { value: 1 });
+      fireEvent(target, event);
+      if (type === "pointermove" && destination?.hasAttribute("data-budget-category")) {
+        expect(destination).toHaveClass("budget-drop-before");
+      }
+    }
+  };
+  try {
+    drag(screen.getByRole("group", { name: "Category Groceries" }));
+    await screen.findByText("Groceries moved to Wants, position 1 of 2.");
+    expect(rows.budget_categories.find(category => category.id === "food")).toMatchObject({ group_id: "wants", sort_order: 0 });
+    expect(rows.budget_categories.find(category => category.id === "fun")?.sort_order).toBe(1);
+    expect(rows.budget_categories.find(category => category.id === "home")?.sort_order).toBe(0);
+    expect(rows.budget_assignments[0]).toMatchObject({ category_id: "food", amount: 6000 });
+    expect(rows.budget_transactions[0]).toMatchObject({ category_id: "food", amount: 2000 });
+    expect(screen.getByLabelText("Category group")).toHaveValue("wants");
+
+    const savings = document.querySelector<HTMLElement>('[data-budget-group="savings"]')!;
+    fireEvent.click(within(savings).getByText("Savings"));
+    expect(savings).not.toHaveAttribute("open");
+    destination = savings.querySelector("summary");
+    drag(screen.getByRole("group", { name: "Category Groceries" }));
+    await screen.findByText("Groceries moved to Savings, position 1 of 1.");
+    expect(savings).toHaveAttribute("open");
+    expect(rows.budget_categories.find(category => category.id === "food")).toMatchObject({ group_id: "savings", sort_order: 0 });
+    expect(rows.budget_categories.find(category => category.id === "fun")?.sort_order).toBe(0);
+
+    fireEvent.keyDown(screen.getByRole("group", { name: "Category Groceries" }), { key: "ArrowLeft" });
+    await screen.findByText("Groceries moved to Wants, position 2 of 2.");
+    expect(rows.budget_categories.find(category => category.id === "food")).toMatchObject({ group_id: "wants", sort_order: 1 });
+    await waitFor(() => expect(screen.getByRole("group", { name: "Category Groceries" })).toHaveFocus());
+  } finally {
+    if (originalElementFromPoint) Object.defineProperty(document, "elementFromPoint", { configurable: true, value: originalElementFromPoint });
+    else delete (document as Partial<Document>).elementFromPoint;
+  }
+});
+
+test("keeps the original group when moving a category fails", async () => {
+  rows.budget_category_groups = [{ id: "needs", name: "Needs", sort_order: 0 }, { id: "wants", name: "Wants", sort_order: 1 }];
+  rows.budget_categories = [{ id: "food", name: "Groceries", group_id: "needs", sort_order: 0 }];
+  render(<BudgetPage />);
+  await screen.findByRole("heading", { name: "Dashboard" });
+  fireEvent.click(screen.getByRole("button", { name: "budget" }));
+  nextError = "Categories changed elsewhere. Reload and try again.";
+  fireEvent.keyDown(screen.getByRole("group", { name: "Category Groceries" }), { key: "ArrowRight" });
+  expect(await screen.findByRole("alert")).toHaveTextContent("Categories changed elsewhere");
+  expect(rows.budget_categories[0]).toMatchObject({ group_id: "needs", sort_order: 0 });
+});
+
+test("drags a group without collapsing it and preserves normal summary clicks", async () => {
+  rows.budget_category_groups = [{ id: "needs", name: "Needs", sort_order: 0 }, { id: "wants", name: "Wants", sort_order: 1 }];
+  rows.budget_categories = [{ id: "food", name: "Groceries", group_id: "needs", sort_order: 0 }];
+  render(<BudgetPage />);
+  await screen.findByRole("heading", { name: "Dashboard" });
+  fireEvent.click(screen.getByRole("button", { name: "budget" }));
+  const needs = screen.getByText("Needs").closest("summary")!;
+  const group = needs.closest("details")!;
+  const originalElementFromPoint = document.elementFromPoint;
+  Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => screen.getByText("Wants") });
+  const pointer = (target: Node | Window, type: string, x: number) => {
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: x, clientY: 10 });
+    Object.defineProperty(event, "pointerId", { value: 1 });
+    fireEvent(target, event);
+  };
+  pointer(needs, "pointerdown", 10);
+  pointer(window, "pointermove", 25);
+  expect(document.querySelector("[data-budget-drag-preview]")).toHaveTextContent("Moving group");
+  pointer(window, "pointerup", 25);
+  fireEvent.click(needs);
+  expect(group).toHaveAttribute("open");
+  await screen.findByText("Needs moved to position 2 of 2.");
+  if (originalElementFromPoint) Object.defineProperty(document, "elementFromPoint", { configurable: true, value: originalElementFromPoint });
+  else delete (document as Partial<Document>).elementFromPoint;
+  fireEvent.click(needs);
+  expect(group).not.toHaveAttribute("open");
 });
 
 test("does not overwrite an assignment changed elsewhere", async () => {
@@ -1428,6 +1633,7 @@ test("signs in and shows database errors", async () => {
   fireEvent.change(screen.getByLabelText("Account name"), { target: { value: "Bank" } });
   fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Add account" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Database unavailable");
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close dialog" }));
   fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
   await screen.findByLabelText("Password");
 });
@@ -1588,6 +1794,11 @@ test("shows selectable reports with accessible tables and transfer-free cashflow
   await screen.findByRole("heading", { name: "Dashboard" });
   fireEvent.click(screen.getByRole("button", { name: "reports" }));
   expect(screen.getByRole("heading", { name: "Reports" })).toBeInTheDocument();
+  const calculationDetails = screen.getByText("How reports are calculated").closest("details");
+  expect(calculationDetails).not.toHaveAttribute("open");
+  fireEvent.click(screen.getByText("How reports are calculated"));
+  expect(calculationDetails).toHaveAttribute("open");
+  expect(within(calculationDetails!).getByText(/Existing entries without known historical rates/)).toBeVisible();
   fireEvent.change(screen.getByLabelText("Date range"), { target: { value: "custom" } });
   fireEvent.change(screen.getByLabelText("Start date"), { target: { value: "2026-01-01" } });
   fireEvent.change(screen.getByLabelText("End date"), { target: { value: "2026-01-31" } });

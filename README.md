@@ -41,7 +41,9 @@ shown as a negative ready-to-assign balance. The route is not linked from the
 public portfolio.
 
 Categories belong to groups. Existing categories are moved into a General group;
-add groups or move categories by opening their details. Each category can store a
+add groups or drag categories between them, including into empty groups. Keyboard
+users can focus a category and use the left and right arrow keys to move it to an
+adjacent group. Categories can also be moved from their details. Each category can store a
 description, notes, and an optional weekly, monthly, or one-time target. Targets
 are planning references and do not automatically change assignments or transactions.
 Select a category to set its assignment for the selected month. Target progress

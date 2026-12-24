@@ -148,6 +148,13 @@
       "when": 1798077171987,
       "tag": "0020_mcp_write_rpcs",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1798084939968,
+      "tag": "0021_move_budget_category",
+      "breakpoints": true
     }
   ]
 }

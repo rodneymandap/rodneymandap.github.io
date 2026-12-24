@@ -3,7 +3,7 @@ import { Account } from "../lib/budget";
 import { formatCurrency, formatCurrencyInput, formatDate, parseCurrencyAmount } from "../lib/budget-format";
 import { RecurringOccurrence, RecurringSeries, UpcomingOccurrence, upcomingBillsTotal, upcomingOccurrences } from "../lib/recurring";
 
-const input = "min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100";
+const input = "budget-field w-full";
 const button = "min-h-11 rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold disabled:opacity-50 dark:border-slate-600";
 
 export default function UpcomingBills({ series, occurrences, accounts, today, locale, currency, busy, onResolve, onUpdate, onDelete }: {
@@ -49,7 +49,7 @@ export default function UpcomingBills({ series, occurrences, accounts, today, lo
     if (saved) setEditing(null);
   }
 
-  return <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-700 dark:bg-slate-800" aria-labelledby="upcoming-title">
+  return <section className="budget-panel rounded-md border border-[#283a60] bg-[#111a2e] p-5" aria-labelledby="upcoming-title">
     <h3 id="upcoming-title" className="text-lg font-semibold">Upcoming bills and recurring income</h3>
     <p className="mt-1 text-sm">Upcoming 30-day bills total: <strong>{formatCurrency(total, currency, locale)}</strong></p>
     <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">Confirm an occurrence to add it to your transactions. The earliest overdue item is shown until resolved.</p>
