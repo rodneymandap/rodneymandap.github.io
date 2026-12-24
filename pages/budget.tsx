@@ -8,6 +8,7 @@ import {
   accountBalance, categoryAvailable, categorySpendingStatus, dashboardSummary, isLiability, monthlyCashflow, monthlyNetWorth, readyToAssign, savingsGoalMetrics, spendingInsights,
 } from "../lib/budget";
 import LoanScheduleEditor from "../components/loan-schedule-editor";
+import DebtPayoffPlanner from "../components/debt-payoff-planner";
 import TransactionList from "../components/transaction-list";
 import UpcomingBills from "../components/upcoming-bills";
 import { RecurringOccurrence, RecurringSeries, UpcomingOccurrence } from "../lib/recurring";
@@ -1376,6 +1377,7 @@ export default function BudgetPage() {
               </div>
             </dl>
             <dl className={`${panel} p-4 sm:p-5`}><dt className="text-sm font-medium text-slate-600 dark:text-slate-400">Cashflow</dt><dd className="mt-2 text-lg font-semibold tabular-nums">{money(dashboard.cashflow)}</dd><p className="mt-1 text-xs text-slate-600 dark:text-slate-400">Income minus expenses</p></dl>
+            <DebtPayoffPlanner key={session.user.id} userId={session.user.id} accounts={accounts} transactions={transactions} schedules={loanSchedules} currency={preferences.default_currency} locale={preferences.locale} startMonth={today().slice(0, 7)} />
             {insights.length > 0 && <section className={`${panel} p-5`} aria-labelledby="insights-title"><h3 id="insights-title" className="text-lg font-semibold">Insights</h3><ul className="mt-3 space-y-2 text-sm text-slate-700 dark:text-slate-300">{insights.map(insight => <li key={insight}>{insight}</li>)}</ul></section>}
             <section className={`${panel} min-w-0 p-5`}><h3 className="text-lg font-semibold tracking-tight">Net worth over time</h3><p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Historical transaction-date conversions are used; today’s manual account rates affect current balances only. Older entries without recorded rates use an estimate based on rates available during migration.</p><NetWorthChart months={netWorthMonths} money={money} compactMoney={compactMoney} locale={preferences.locale} /></section>
             <div className={`${panel} min-w-0 p-5`}>
