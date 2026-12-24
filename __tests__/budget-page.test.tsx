@@ -622,11 +622,11 @@ test("records income, assignments, spending, transfers, and corrections", async 
   await screen.findByText("Reserve", { selector: "strong" });
 
   fireEvent.click(screen.getByRole("button", { name: "budget" }));
-  expect(screen.getByLabelText("Category name for Groceries")).toHaveValue("Groceries");
+  expect(screen.getByRole("button", { name: "Edit category name: Groceries" })).toHaveTextContent("Groceries");
   fireEvent.click(screen.getByRole("button", { name: "Add a category" }));
   fireEvent.change(screen.getByLabelText("New category name"), { target: { value: "Travel" } });
   fireEvent.click(screen.getByRole("button", { name: "Add category" }));
-  await screen.findByLabelText("Category name for Travel");
+  await screen.findByRole("button", { name: "Edit category name: Travel" });
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: "accounts" }));
@@ -780,43 +780,53 @@ test("saves inline category names and month assignments on Enter, cancels with E
   fireEvent.click(screen.getByRole("button", { name: "budget" }));
   chooseMonth("Budget month", "2026-01");
 
+  fireEvent.click(screen.getByRole("button", { name: "Edit category name: Groceries" }));
   const nameInput = screen.getByLabelText("Category name for Groceries");
   fireEvent.change(nameInput, { target: { value: "Market" } });
   fireEvent.keyDown(nameInput, { key: "Enter" });
   await waitFor(() => expect(rows.budget_categories.find(category => category.id === "food")?.name).toBe("Market"));
-  const renamedInput = screen.getByLabelText("Category name for Market");
-  expect(renamedInput).toHaveValue("Market");
-
+  await waitFor(() => expect(screen.getByRole("button", { name: "Edit assignment for Market" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "Edit assignment for Market" }));
   const assignmentInput = screen.getByRole("textbox", { name: /Assignment \(PHP\) for Market/ });
   fireEvent.change(assignmentInput, { target: { value: "80" } });
   fireEvent.keyDown(assignmentInput, { key: "Enter" });
   await waitFor(() => expect(rows.budget_assignments).toContainEqual(expect.objectContaining({ category_id: "food", month: "2026-01-01", amount: 8000 })));
   await waitFor(() => expect(screen.getByRole("progressbar", { name: "Market target progress" })).toHaveAttribute("value", "6000"));
 
+  await waitFor(() => expect(screen.getByRole("button", { name: "Edit assignment for Market" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "Edit assignment for Market" }));
   const savedAssignment = screen.getByRole("textbox", { name: /Assignment \(PHP\) for Market/ });
   nextError = "Assignment save failed";
   fireEvent.change(savedAssignment, { target: { value: "90" } });
   fireEvent.keyDown(savedAssignment, { key: "Enter" });
   expect(await screen.findByRole("alert")).toHaveTextContent("Assignment save failed");
   expect(rows.budget_assignments.find(assignment => assignment.category_id === "food")?.amount).toBe(8000);
-  expect(savedAssignment).toHaveValue("90");
-  fireEvent.keyDown(savedAssignment, { key: "Escape" });
-  expect(savedAssignment).toHaveValue("80.00");
+  fireEvent.click(screen.getByRole("button", { name: "Edit assignment for Market" }));
+  const failedAssignment = screen.getByRole("textbox", { name: /Assignment \(PHP\) for Market/ });
+  expect(failedAssignment).toHaveValue("90");
+  fireEvent.keyDown(failedAssignment, { key: "Escape" });
+  expect(screen.getByRole("button", { name: "Edit assignment for Market" })).toHaveTextContent("80.00");
 
+  fireEvent.click(screen.getByRole("button", { name: "Edit category name: Market" }));
+  const renamedInput = screen.getByLabelText("Category name for Market");
   fireEvent.change(renamedInput, { target: { value: "Housing" } });
   fireEvent.blur(renamedInput);
   expect(await screen.findByRole("alert")).toHaveTextContent("already exists");
   expect(rows.budget_categories.find(category => category.id === "food")?.name).toBe("Market");
 
-  fireEvent.change(renamedInput, { target: { value: "Discard this" } });
-  fireEvent.keyDown(renamedInput, { key: "Escape" });
-  expect(screen.getByLabelText("Category name for Market")).toHaveValue("Market");
+  fireEvent.click(screen.getByRole("button", { name: "Edit category name: Market" }));
+  expect(screen.getByLabelText("Category name for Market")).toHaveValue("Housing");
+  fireEvent.change(screen.getByLabelText("Category name for Market"), { target: { value: "Discard this" } });
+  fireEvent.keyDown(screen.getByLabelText("Category name for Market"), { key: "Escape" });
+  expect(screen.getByRole("button", { name: "Edit category name: Market" })).toHaveTextContent("Market");
 
   nextError = "Network unavailable";
+  fireEvent.click(screen.getByRole("button", { name: "Edit category name: Market" }));
   fireEvent.change(screen.getByLabelText("Category name for Market"), { target: { value: "Unsaved" } });
   fireEvent.keyDown(screen.getByLabelText("Category name for Market"), { key: "Enter" });
   expect(await screen.findByRole("alert")).toHaveTextContent("Network unavailable");
   expect(rows.budget_categories.find(category => category.id === "food")?.name).toBe("Market");
+  fireEvent.click(screen.getByRole("button", { name: "Edit category name: Market" }));
   expect(screen.getByLabelText("Category name for Market")).toHaveValue("Unsaved");
 });
 
@@ -1033,6 +1043,7 @@ test("does not overwrite an assignment changed elsewhere", async () => {
   await screen.findByRole("heading", { name: "Dashboard" });
   fireEvent.click(screen.getByRole("button", { name: "budget" }));
   chooseMonth("Budget month", "2026-01");
+  fireEvent.click(screen.getByRole("button", { name: "Edit assignment for Groceries" }));
   const assignment = screen.getByRole("textbox", { name: /Assignment \(PHP\) for Groceries/ });
   fireEvent.change(assignment, { target: { value: "70" } });
   rows.budget_assignments[0] = { ...rows.budget_assignments[0], amount: 6500 };
@@ -1040,7 +1051,8 @@ test("does not overwrite an assignment changed elsewhere", async () => {
   await waitFor(() => expect(mockClient.rpc).toHaveBeenCalledWith("set_budget_assignment", expect.objectContaining({ p_expected_amount: 5000 })));
   expect(await screen.findByRole("alert")).toHaveTextContent("changed elsewhere");
   expect(rows.budget_assignments[0].amount).toBe(6500);
-  expect(assignment).toHaveValue("70");
+  fireEvent.click(screen.getByRole("button", { name: "Edit assignment for Groceries" }));
+  expect(screen.getByRole("textbox", { name: /Assignment \(PHP\) for Groceries/ })).toHaveValue("70");
 });
 
 test("navigates and dismisses the month picker with keyboard and pointer", async () => {
