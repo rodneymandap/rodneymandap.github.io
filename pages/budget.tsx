@@ -42,6 +42,7 @@ const button = "inline-flex min-h-11 items-center justify-center gap-2 rounded-m
 const secondaryButton = "inline-flex min-h-11 items-center justify-center gap-2 rounded-md border border-[#34466a] bg-[#141f33] px-3 py-2 text-sm font-semibold text-[#d7e2f5] transition-colors hover:bg-[#1a2943] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#75a7ff] disabled:cursor-not-allowed disabled:opacity-50";
 const panel = "budget-panel rounded-md border border-[#283a60] bg-[#111a2e]";
 const themeKey = "budget-tracker-theme";
+const viewStorageKey = "budget-tracker-view";
 const visualColorStyles: Record<BudgetColor, { fill: string; dot: string; badge: string; swatch: string }> = {
   blue: { fill: "fill-blue-700 dark:fill-blue-400", dot: "bg-blue-700 dark:bg-blue-400", badge: "bg-blue-100 text-blue-900 dark:bg-blue-900/50 dark:text-blue-200", swatch: "bg-blue-700" },
   emerald: { fill: "fill-emerald-700 dark:fill-emerald-400", dot: "bg-emerald-700 dark:bg-emerald-400", badge: "bg-emerald-100 text-emerald-900 dark:bg-emerald-900/50 dark:text-emerald-200", swatch: "bg-emerald-700" },
@@ -69,6 +70,21 @@ function SectionIcon({ name }: { name: keyof typeof sectionPaths }) {
 type ChartEntry = { id: string; label: string; amount: number; icon: BudgetIcon; color: BudgetColor };
 type BudgetDrag = { kind: "group"; id: string } | { kind: "category"; id: string; groupId: string };
 type PendingBudgetDrag = { item: BudgetDrag; pointerId: number; x: number; y: number; currentX: number; currentY: number; started: boolean };
+const isBudgetView = (value: unknown): value is BudgetView =>
+  value === "dashboard" || value === "reports" || value === "goals" || value === "budget"
+  || value === "accounts" || value === "transactions" || value === "settings";
+function initialBudgetView(): BudgetView {
+  if (typeof window === "undefined") return "dashboard";
+  const requested = new URLSearchParams(window.location.search).get("view");
+  if (requested === "transactions" || requested === "reports") return requested;
+  if (isBudgetView(window.history.state?.budgetView)) return window.history.state.budgetView;
+  try {
+    const saved = window.sessionStorage.getItem(viewStorageKey);
+    return isBudgetView(saved) ? saved : "dashboard";
+  } catch {
+    return "dashboard";
+  }
+}
 const iconEmoji = (icon: BudgetIcon | undefined) => BUDGET_ICONS.find(item => item.value === icon)?.emoji ?? BUDGET_ICONS[0].emoji;
 const colorValue = (color: string | undefined, fallback: BudgetColor = "blue"): BudgetColor =>
   BUDGET_COLORS.some(item => item.value === color) ? color as BudgetColor : fallback;
@@ -343,7 +359,7 @@ export default function BudgetPage() {
   const transactionDialogWasOpen = useRef(false);
   const [assignAmount, setAssignAmount] = useState("");
   const [busy, setBusy] = useState(false);
-  const [view, setView] = useState<BudgetView>("dashboard");
+  const [view, setView] = useState<BudgetView>(initialBudgetView);
   const [reconcileAccount, setReconcileAccount] = useState("");
   const [actualBalance, setActualBalance] = useState("");
   const [reconcileCategory, setReconcileCategory] = useState("");
@@ -359,6 +375,9 @@ export default function BudgetPage() {
   const [editAccountRate, setEditAccountRate] = useState("1");
   const [editingCurrency, setEditingCurrency] = useState(false);
   const [settingsNotice, setSettingsNotice] = useState("");
+  const [viewStorageError, setViewStorageError] = useState("");
+  const previousUserId = useRef<string | null | undefined>(undefined);
+  const userId = session?.user.id ?? "";
 
   const money = (amount: number, currency = preferences.default_currency) => formatCurrency(amount, currency, preferences.locale);
   const compactMoney = (amount: number) => formatCompactCurrency(amount, preferences.default_currency, preferences.locale);
@@ -378,13 +397,20 @@ export default function BudgetPage() {
       const saved = window.history.state?.budgetView;
       const requested = new URLSearchParams(window.location.search).get("view");
       setView(requested === "transactions" || requested === "reports" ? requested
-        : saved === "reports" || saved === "goals" || saved === "budget" || saved === "accounts" || saved === "settings" ? saved : "dashboard");
+        : isBudgetView(saved) ? saved : "dashboard");
     };
-    const requested = new URLSearchParams(window.location.search).get("view");
-    if (requested === "transactions" || requested === "reports") setView(requested);
     window.addEventListener("popstate", sync);
     return () => window.removeEventListener("popstate", sync);
   }, []);
+
+  useEffect(() => {
+    try {
+      window.sessionStorage.setItem(viewStorageKey, view);
+      setViewStorageError("");
+    } catch {
+      setViewStorageError("The active section could not be saved for this tab; it will not be restored after a reload.");
+    }
+  }, [view]);
 
   useEffect(() => {
     try {
@@ -447,7 +473,7 @@ export default function BudgetPage() {
   }, []);
 
   const load = useCallback(async () => {
-    if (!client || !session) return;
+    if (!client || !userId) return;
     const { data: allowed, error: accessError } = await client.rpc("is_budget_owner");
     if (accessError || !allowed) {
       setAuthorized(false);
@@ -475,7 +501,7 @@ export default function BudgetPage() {
     }
     if (loadedCategories.length === 0) {
       const { error: seedError } = await client.from("budget_categories").upsert(
-        DEFAULT_CATEGORIES.map((name, sort_order) => ({ user_id: session.user.id, name, sort_order })),
+        DEFAULT_CATEGORIES.map((name, sort_order) => ({ user_id: userId, name, sort_order })),
         { onConflict: "user_id,name", ignoreDuplicates: true },
       );
       if (seedError) { setError(seedError.message); return; }
@@ -509,9 +535,22 @@ export default function BudgetPage() {
     setAssignments(loadedAssignments);
     setLoanSchedules(loadedSchedules);
     setAuthorized(true);
-  }, [session]);
+  }, [userId]);
 
   useEffect(() => {
+    if (checking) return;
+    const previous = previousUserId.current;
+    const userChanged = previous !== undefined && previous !== userId;
+    previousUserId.current = userId;
+
+    if (!userChanged) {
+      if (userId) {
+        setLoadingBudget(true);
+        void load().finally(() => setLoadingBudget(false));
+      }
+      return;
+    }
+
     setAuthorized(false);
     setAccounts([]); setCategories([]); setGoals([]); setGroups([]); setTransactions([]); setAssignments([]); setLoanSchedules([]); setRecurringSeries([]); setRecurringOccurrences([]);
     setPreferences(DEFAULT_BUDGET_PREFERENCES); setNewAccountCurrency(DEFAULT_BUDGET_PREFERENCES.default_currency); setNewAccountRate("1");
@@ -526,11 +565,13 @@ export default function BudgetPage() {
     accountDialogWasOpen.current = false;
     setTransactionOpen(false); setAmount(""); setDescription(""); setPayee(""); setDate(today()); setKind("expense"); setDestination(""); setBudgetEffect("none"); setCategory(""); setFrequency(""); setRecurringEnd("");
     transactionDialogWasOpen.current = false;
-    if (session) {
+    if (userId) {
       setLoadingBudget(true);
       void load().finally(() => setLoadingBudget(false));
+    } else {
+      setLoadingBudget(false);
     }
-  }, [session, load]);
+  }, [checking, userId, load]);
 
   useEffect(() => {
     if (selectedCategory && typeof window.matchMedia === "function" && window.matchMedia("(max-width: 1279px)").matches) {
@@ -1402,6 +1443,7 @@ export default function BudgetPage() {
         <div className="flex items-center gap-3"><span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md border border-[#4f66a3] bg-[#273c72] text-white"><SectionIcon name="accounts" /></span><div><h1 className="text-lg font-semibold tracking-tight text-[#edf3ff]">Budget tracker</h1><p className="mt-0.5 text-xs text-[#93a3bd]">Give your money a purpose.</p></div></div>
       </header>
       {themeError && <p role="status" className="mt-5 text-sm text-[#d7e2f5]">{themeError}</p>}
+      {viewStorageError && <p role="status" className="mt-5 text-sm text-[#d7e2f5]">{viewStorageError}</p>}
       {error && !createCategoryForm && !createAccountOpen && !transactionOpen && !goalFormOpen && <p role="alert" className="mt-5 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-900 dark:border-red-800 dark:bg-red-900/30 dark:text-red-200">{error}</p>}
       {!client ? <p className="mt-8">Supabase is not configured. Set the project URL and public key before using the tracker.</p>
         : checking ? <DashboardSkeleton />
