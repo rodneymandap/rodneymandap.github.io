@@ -140,10 +140,23 @@ progress[value]::-moz-progress-bar {
   color-scheme: dark;
 }
 
+.budget-app[data-budget-redesign="true"] {
+  --budget-canvas: #0d0e22;
+  --budget-panel: #111227;
+  --budget-line: #2b2c47;
+  --budget-muted: #aeb0c5;
+  --budget-blue: #8588ff;
+  background: var(--budget-canvas);
+}
+
 .budget-app .budget-panel {
   background: var(--budget-panel);
   border-color: var(--budget-line);
   box-shadow: none;
+}
+
+.budget-app[data-budget-redesign="true"] .budget-panel {
+  border-radius: 0.75rem;
 }
 
 .budget-app .budget-drop-before::before,
@@ -163,6 +176,21 @@ progress[value]::-moz-progress-bar {
 
 .budget-app .budget-drop-after::after {
   bottom: 0;
+}
+
+.budget-app[data-budget-redesign="true"] .budget-table-drop-before > *,
+.budget-app[data-budget-redesign="true"] .budget-table-group-drop-before > tr:first-child > * {
+  box-shadow: inset 0 3px var(--budget-blue);
+}
+
+.budget-app[data-budget-redesign="true"] .budget-table-drop-after > *,
+.budget-app[data-budget-redesign="true"] .budget-table-group-drop-after > tr:last-child > * {
+  box-shadow: inset 0 -3px var(--budget-blue);
+}
+
+.budget-app[data-budget-redesign="true"] .budget-table-drop-inside > * {
+  background-color: #292a50;
+  box-shadow: inset 0 -3px var(--budget-blue);
 }
 
 .budget-app .budget-field {
