@@ -42,6 +42,7 @@ GRANT USAGE ON SCHEMA auth TO authenticated;
 \ir ../../drizzle/0018_sharp_galactus.sql
 \ir ../../drizzle/0019_yielding_jack_power.sql
 \ir ../../drizzle/0020_mcp_write_rpcs.sql
+\ir ../../drizzle/0025_mcp_update_transactions.sql
 
 INSERT INTO auth.users VALUES
   ('00000000-0000-4000-8000-000000000001'),
@@ -54,13 +55,16 @@ INSERT INTO budget_accounts (id, user_id, name) VALUES
   ('10000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000001', 'Owner account'),
   ('10000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000002', 'Other account');
 INSERT INTO budget_mcp_write_grants (user_id, client_id, operation, resource_type, resource_id)
-VALUES ('00000000-0000-4000-8000-000000000001', 'test-client', 'create_transaction', 'account', '10000000-0000-4000-8000-000000000001');
+VALUES
+  ('00000000-0000-4000-8000-000000000001', 'test-client', 'create_transaction', 'account', '10000000-0000-4000-8000-000000000001'),
+  ('00000000-0000-4000-8000-000000000001', 'test-client', 'update_transaction', 'account', '10000000-0000-4000-8000-000000000001');
 
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-000000000001","client_id":"test-client"}', true);
 DO $$
 DECLARE payload jsonb := '{"account_id":"10000000-0000-4000-8000-000000000001","date":"2026-12-24","amount":123,"kind":"income","description":"Test"}';
   preview jsonb; result jsonb; replay jsonb;
+  update_payload jsonb; update_preview jsonb; update_result jsonb;
 BEGIN
   IF (SELECT count(*) FROM budget_accounts) <> 1 THEN RAISE EXCEPTION 'owner isolation failed'; END IF;
   BEGIN
@@ -87,6 +91,25 @@ BEGIN
   END IF;
   IF public.preview_budget_mcp_create_transaction(payload || '{"account_id":"10000000-0000-4000-8000-000000000002"}')->'error'->>'code' <> 'conflict' THEN
     RAISE EXCEPTION 'cross-owner write not rejected';
+  END IF;
+  update_payload := jsonb_build_object(
+    'transaction_id', result->'result'->>'transaction_id',
+    'account_id', '10000000-0000-4000-8000-000000000001',
+    'currency', 'PHP',
+    'date', '2026-12-25',
+    'amount', 456,
+    'kind', 'income',
+    'description', 'Updated test',
+    'payee', 'Example income source'
+  );
+  update_preview := public.preview_budget_mcp_update_transaction(update_payload);
+  IF update_preview->>'ok' <> 'true' THEN
+    RAISE EXCEPTION 'update preview failed: %', update_preview;
+  END IF;
+  update_result := public.execute_budget_mcp_update_transaction((update_preview->>'confirmation_token')::uuid, 'update-key-001', update_payload);
+  replay := public.execute_budget_mcp_update_transaction((update_preview->>'confirmation_token')::uuid, 'update-key-001', update_payload);
+  IF update_result->>'ok' <> 'true' OR replay->>'idempotent_replay' <> 'true' THEN
+    RAISE EXCEPTION 'update or idempotent replay failed: %, %', update_result, replay;
   END IF;
 END $$;
 SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-000000000003","client_id":"test-client"}', true);
