@@ -1,8 +1,17 @@
 -- Run only against a disposable PostgreSQL database. All fixtures are rolled back.
 BEGIN;
-CREATE ROLE authenticated;
-CREATE ROLE anon;
-CREATE ROLE service_role;
+DO $$ BEGIN
+  CREATE ROLE authenticated;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+DO $$ BEGIN
+  CREATE ROLE anon;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+DO $$ BEGIN
+  CREATE ROLE service_role;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 CREATE SCHEMA auth;
 CREATE TABLE auth.users (id uuid PRIMARY KEY);
 CREATE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql STABLE AS $$
