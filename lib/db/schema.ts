@@ -120,7 +120,7 @@ export const budgetCategories = pgTable("budget_categories", {
   unique("budget_categories_user_id_id_key").on(t.userId, t.id),
   uniqueIndex("budget_categories_user_id_credit_card_account_id_key").on(t.userId, t.creditCardAccountId).where(sql`${t.creditCardAccountId} is not null`),
   foreignKey({ name: "budget_category_group_fk", columns: [t.userId, t.groupId], foreignColumns: [budgetCategoryGroups.userId, budgetCategoryGroups.id] }),
-  foreignKey({ name: "budget_category_credit_card_account_fk", columns: [t.userId, t.creditCardAccountId], foreignColumns: [budgetAccounts.userId, budgetAccounts.id] }),
+  foreignKey({ name: "budget_category_credit_card_account_fk", columns: [t.userId, t.creditCardAccountId], foreignColumns: [budgetAccounts.userId, budgetAccounts.id] }).onDelete("restrict"),
   check("budget_categories_name_check", sql`length(trim(${t.name})) between 1 and 100`),
   check("budget_categories_icon_check", sql`${t.icon} in ('tag', 'home', 'cart', 'car', 'heart', 'leaf', 'star', 'wallet', 'bank')`),
   check("budget_categories_color_check", sql`${t.color} in ('blue', 'emerald', 'amber', 'violet', 'rose', 'cyan', 'orange')`),
