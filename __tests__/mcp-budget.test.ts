@@ -90,6 +90,50 @@ describe("budget MCP tools", () => {
     await expect(mockTools.list_accounts({} as never)).rejects.toThrow("Could not load budget_transactions.");
   });
 
+  it("uses preview confirmation and idempotency contracts for transaction writes", async () => {
+    const rpcCalls: Array<{ name: string; args: unknown }> = [];
+    const writeClient = {
+      rpc: async (name: string, args: unknown) => {
+        rpcCalls.push({ name, args });
+        if (name === "preview_budget_mcp_create_transaction") {
+          return { data: { ok: true, confirmation_required: true, confirmation_token: "00000000-0000-4000-8000-000000000001" }, error: null };
+        }
+        return { data: { ok: true, result: { transaction_id: "00000000-0000-4000-8000-000000000002" }, idempotent_replay: false }, error: null };
+      },
+    } as unknown as SupabaseClient;
+    createBudgetMcpServer(writeClient);
+    const payload = {
+      account_id: "00000000-0000-4000-8000-000000000003",
+      category_id: "00000000-0000-4000-8000-000000000004",
+      date: "2026-12-24",
+      description: "Groceries",
+      amount: 1500,
+      kind: "expense",
+    };
+    expect(mockToolConfigs.preview_create_transaction.annotations).toMatchObject({ readOnlyHint: true });
+    expect(mockToolConfigs.confirm_create_transaction.annotations).toMatchObject({ readOnlyHint: false });
+    expect(mockToolConfigs.preview_create_transaction.inputSchema.safeParse(payload).success).toBe(true);
+    expect(mockToolConfigs.preview_create_transaction.inputSchema.safeParse({ ...payload, kind: "income", category_id: payload.category_id }).success).toBe(false);
+
+    await mockTools.preview_create_transaction(payload as never);
+    await mockTools.confirm_create_transaction({
+      confirmation_token: "00000000-0000-4000-8000-000000000001",
+      idempotency_key: "create-grocery-001",
+      payload,
+    } as never);
+    expect(rpcCalls).toEqual([
+      { name: "preview_budget_mcp_create_transaction", args: { p_payload: payload } },
+      {
+        name: "execute_budget_mcp_create_transaction",
+        args: {
+          p_confirmation_token: "00000000-0000-4000-8000-000000000001",
+          p_idempotency_key: "create-grocery-001",
+          p_payload: payload,
+        },
+      },
+    ]);
+  });
+
   it("returns transfer-safe financial facts in the configured currency for monthly review", async () => {
     createBudgetMcpServer(clientWith());
     const result = JSON.parse((await mockTools.get_financial_summary({

@@ -256,3 +256,68 @@ export const budgetSavingsGoals = pgTable("budget_savings_goals", {
   ownerPolicy(t.userId),
   ...oauthReadOnlyPolicies(),
 ]).enableRLS();
+
+export const budgetMcpWriteGrants = pgTable("budget_mcp_write_grants", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  userId: userId(),
+  clientId: text("client_id").notNull(),
+  operation: text("operation").notNull(),
+  resourceType: text("resource_type").notNull(),
+  resourceId: uuid("resource_id"),
+  expiresAt: timestamp("expires_at", { withTimezone: true }),
+  revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, t => [
+  check("budget_mcp_write_grants_operation_check", sql`${t.operation} in ('create_transaction')`),
+  check("budget_mcp_write_grants_resource_check", sql`${t.resourceType} in ('budget','account') and (${t.resourceType} = 'budget' or ${t.resourceId} is not null)`),
+  ownerPolicy(t.userId),
+]).enableRLS();
+
+export const budgetMcpConfirmationTokens = pgTable("budget_mcp_confirmation_tokens", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  userId: userId(),
+  clientId: text("client_id").notNull(),
+  operation: text("operation").notNull(),
+  resourceId: uuid("resource_id").notNull(),
+  payload: jsonb("payload").notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  consumedAt: timestamp("consumed_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, t => [
+  check("budget_mcp_confirmation_operation_check", sql`${t.operation} in ('create_transaction')`),
+  ownerPolicy(t.userId),
+]).enableRLS();
+
+export const budgetMcpIdempotency = pgTable("budget_mcp_idempotency", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  userId: userId(),
+  clientId: text("client_id").notNull(),
+  operation: text("operation").notNull(),
+  idempotencyKey: text("idempotency_key").notNull(),
+  requestPayload: jsonb("request_payload").notNull(),
+  status: text("status").notNull(),
+  result: jsonb("result").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  completedAt: timestamp("completed_at", { withTimezone: true }),
+}, t => [
+  check("budget_mcp_idempotency_status_check", sql`${t.status} in ('processing','completed','failed')`),
+  unique("budget_mcp_idempotency_scope_key").on(t.userId, t.clientId, t.operation, t.idempotencyKey),
+  ownerPolicy(t.userId),
+]).enableRLS();
+
+export const budgetMcpAuditLog = pgTable("budget_mcp_audit_log", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  userId: userId(),
+  clientId: text("client_id").notNull(),
+  operation: text("operation").notNull(),
+  resourceType: text("resource_type").notNull(),
+  resourceId: text("resource_id"),
+  result: text("result").notNull(),
+  before: jsonb("before"),
+  after: jsonb("after"),
+  errorCode: text("error_code"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, t => [
+  check("budget_mcp_audit_result_check", sql`${t.result} in ('success','denied','failed','conflict')`),
+  ownerPolicy(t.userId),
+]).enableRLS();
