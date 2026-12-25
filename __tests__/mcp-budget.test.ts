@@ -254,6 +254,44 @@ describe("budget MCP tools", () => {
     ]);
   });
 
+  it("returns actionable authorization errors when transaction write grants are missing or revoked", async () => {
+    const writeClient = {
+      rpc: async (name: string) => ({
+        data: {
+          ok: false,
+          error: {
+            code: "authentication",
+            message: name.startsWith("preview_")
+              ? "This OAuth client is not authorized for the resource."
+              : "The write grant is missing or revoked.",
+          },
+        },
+        error: null,
+      }),
+    } as unknown as SupabaseClient;
+    createBudgetMcpServer(writeClient);
+    const payload = {
+      account_id: "00000000-0000-4000-8000-000000000003",
+      date: "2026-12-24",
+      amount: 1500,
+      kind: "income",
+    };
+    const preview = JSON.parse((await mockTools.preview_create_transaction(payload as never)).content[0].text);
+    expect(preview).toEqual({
+      ok: false,
+      error: {
+        code: "authorization",
+        message: "Ask the budget owner to enable transaction creation for this app in Budget connections, then reconnect.",
+      },
+    });
+    const confirmation = JSON.parse((await mockTools.confirm_create_transaction({
+      confirmation_token: "00000000-0000-4000-8000-000000000001",
+      idempotency_key: "create-grocery-002",
+      payload,
+    } as never)).content[0].text);
+    expect(confirmation.error).toEqual(preview.error);
+  });
+
   it("returns transfer-safe financial facts in the configured currency for monthly review", async () => {
     createBudgetMcpServer(clientWith());
     const result = JSON.parse((await mockTools.get_financial_summary({

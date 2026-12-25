@@ -20,6 +20,7 @@ export default function ConsentPage() {
   const [checking, setChecking] = useState(true);
   const [details, setDetails] = useState<OAuthAuthorizationDetails | null>(null);
   const [grants, setGrants] = useState<OAuthGrant[]>([]);
+  const [transactionWriteAccess, setTransactionWriteAccess] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [email, setEmail] = useState("");
@@ -79,6 +80,36 @@ export default function ConsentPage() {
         setBusy(false);
         return;
       }
+      const writeGrants = client.from("budget_mcp_write_grants");
+      const { error: revokeError } = await writeGrants.update({ revoked_at: new Date().toISOString() })
+        .eq("client_id", details?.client.id).eq("operation", "create_transaction").is("revoked_at", null);
+      if (revokeError) {
+        setError("Could not update transaction-write authorization.");
+        setBusy(false);
+        return;
+      }
+      if (transactionWriteAccess) {
+        const { data: existing, error: lookupError } = await writeGrants.select("id")
+          .eq("client_id", details?.client.id).eq("operation", "create_transaction")
+          .eq("resource_type", "budget").limit(1);
+        if (lookupError) {
+          setError("Could not update transaction-write authorization.");
+          setBusy(false);
+          return;
+        }
+        const { error: grantError } = existing?.length
+          ? await writeGrants.update({ revoked_at: null, expires_at: null }).eq("id", existing[0].id)
+          : await writeGrants.insert({
+            client_id: details?.client.id,
+            operation: "create_transaction",
+            resource_type: "budget",
+          });
+        if (grantError) {
+          setError("Could not update transaction-write authorization.");
+          setBusy(false);
+          return;
+        }
+      }
     }
     const result = approve
       ? await client.auth.oauth.approveAuthorization(id, { skipBrowserRedirect: true })
@@ -94,6 +125,13 @@ export default function ConsentPage() {
   async function revoke(clientId: string) {
     if (!client) return;
     setBusy(true); setError("");
+    const { error: writeError } = await client.from("budget_mcp_write_grants")
+      .update({ revoked_at: new Date().toISOString() }).eq("client_id", clientId).is("revoked_at", null);
+    if (writeError) {
+      setError("Could not revoke transaction-write authorization.");
+      setBusy(false);
+      return;
+    }
     const { error: revokeError } = await client.auth.oauth.revokeGrant({ clientId });
     if (revokeError) setError(revokeError.message);
     else setGrants(current => current.filter(grant => grant.client.id !== clientId));
@@ -116,8 +154,17 @@ export default function ConsentPage() {
           <p><strong className="break-words">{details.client.name}</strong> wants to connect as <strong className="break-all">{details.user.email}</strong>.</p>
           <div className="rounded-lg bg-blue-50 p-4 text-sm text-blue-950">
             <p className="font-semibold">Access to your budget</p>
-            <p className="mt-1">This application can read your budget data, including accounts, transactions, categories, goals and recurring entries. It cannot change your budget through an OAuth token. Information it receives may be stored or shared by the application.</p>
+            <p className="mt-1">This application can read your budget data, including accounts, transactions, categories, goals and recurring entries. Transaction creation is a separate permission, and every transaction still requires your explicit confirmation. Information it receives may be stored or shared by the application.</p>
           </div>
+          <label className="flex gap-3 rounded-lg border border-slate-200 p-4 text-sm">
+            <input
+              className="mt-1"
+              type="checkbox"
+              checked={transactionWriteAccess}
+              onChange={event => setTransactionWriteAccess(event.target.checked)}
+            />
+            <span><strong>Allow transaction creation</strong><br />This application can preview and create transactions in any budget account. You must confirm each transaction before it is created.</span>
+          </label>
           <div className="space-y-2 break-all text-sm text-slate-700">
             <p><strong>Client ID:</strong> {details.client.id}</p>
             <p><strong>Redirect:</strong> {details.redirect_uri}</p>

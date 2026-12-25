@@ -34,6 +34,22 @@ function jsonResult(value: unknown) {
   return { content: [{ type: "text" as const, text: JSON.stringify(value) }] };
 }
 
+function writeResult(value: unknown) {
+  const result = value as { error?: { code?: string; message?: string } } | null;
+  if (result?.error?.code === "authentication"
+    && ["This OAuth client is not authorized for the resource.", "The write grant is missing or revoked."]
+      .includes(result.error.message ?? "")) {
+    return jsonResult({
+      ...result,
+      error: {
+        code: "authorization",
+        message: "Ask the budget owner to enable transaction creation for this app in Budget connections, then reconnect.",
+      },
+    });
+  }
+  return jsonResult(value);
+}
+
 type FinancialData = {
   accounts: Account[];
   categories: Category[];
@@ -1267,7 +1283,7 @@ export function createBudgetMcpServer(client: SupabaseClient): McpServer {
       ok: false,
       error: { code: "server", message: "The write preview could not be completed." },
     });
-    return jsonResult(data);
+    return writeResult(data);
   });
 
   server.registerTool("confirm_create_transaction", {
@@ -1288,7 +1304,7 @@ export function createBudgetMcpServer(client: SupabaseClient): McpServer {
       ok: false,
       error: { code: "retryable", message: "The write result is uncertain. Retry with the same idempotency key." },
     });
-    return jsonResult(data);
+    return writeResult(data);
   });
 
   server.registerTool("preview_update_transaction", {
@@ -1301,7 +1317,7 @@ export function createBudgetMcpServer(client: SupabaseClient): McpServer {
       ok: false,
       error: { code: "server", message: "The write preview could not be completed." },
     });
-    return jsonResult(data);
+    return writeResult(data);
   });
 
   server.registerTool("confirm_update_transaction", {
@@ -1322,7 +1338,7 @@ export function createBudgetMcpServer(client: SupabaseClient): McpServer {
       ok: false,
       error: { code: "retryable", message: "The write result is uncertain. Query list_transactions, then retry with the same idempotency key." },
     });
-    return jsonResult(data);
+    return writeResult(data);
   });
 
   server.registerTool("list_recurring", {
