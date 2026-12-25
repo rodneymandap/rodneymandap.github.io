@@ -394,9 +394,12 @@ progress[value]::-moz-progress-bar {
 
   .budget-mobile-month {
     grid-column: 2;
-    border: 0;
-    background: transparent;
+    width: 160px;
+    border: 1px solid #4b4d72;
+    border-radius: 999px;
+    background: #17182e;
     color: #f2f1fb;
+    padding: 8px 10px;
     font-size: 23px;
     font-weight: 700;
   }
@@ -581,6 +584,52 @@ progress[value]::-moz-progress-bar {
     color: #8588ff;
   }
 
+  .budget-mobile-category-detail {
+    position: sticky;
+    z-index: 30;
+    bottom: 100px;
+    margin: 12px 0 104px;
+    border: 1px solid #515680;
+    border-radius: 24px;
+    background: #17182e;
+    padding: 18px;
+    box-shadow: 0 16px 32px rgba(0, 0, 0, 0.42);
+  }
+
+  .budget-mobile-category-detail > div {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .budget-mobile-category-detail h3 {
+    font-size: 20px;
+    font-weight: 800;
+  }
+
+  .budget-mobile-category-detail dl {
+    margin: 16px 0 8px;
+  }
+
+  .budget-mobile-category-detail dl > div {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    align-items: center;
+    min-height: 58px;
+  }
+
+  .budget-mobile-category-detail dd {
+    text-align: right;
+  }
+
+  .budget-mobile-category-detail dd.positive {
+    color: #7ac51f;
+  }
+
+  .budget-mobile-category-detail dd.negative {
+    color: #ff8790;
+  }
+
   .budget-mobile-category-group {
     border-bottom: 1px solid #242a43;
   }
@@ -661,8 +710,11 @@ progress[value]::-moz-progress-bar {
     padding: 0;
   }
 
-  .budget-mobile-view-transactions section[aria-label="Transaction register"] > div:first-child,
-  .budget-mobile-view-transactions section[aria-label="Transaction register"] > details {
+  .budget-mobile-view-transactions section[aria-label="Transaction register"] > div:first-child {
+    display: flex;
+  }
+
+  .budget-mobile-view-transactions section[aria-label="Transaction register"] > div:first-child > button {
     display: none;
   }
 
