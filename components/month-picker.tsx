@@ -6,10 +6,11 @@ type MonthPickerProps = {
   onChange: (month: string) => void;
   locale?: string;
   disabled?: boolean;
-  align?: "start" | "end";
+  align?: "start" | "center" | "end";
+  hideLabel?: boolean;
 };
 
-export default function MonthPicker({ label, value, onChange, disabled = false, align = "start", locale = "en-PH" }: MonthPickerProps) {
+export default function MonthPicker({ label, value, onChange, disabled = false, align = "start", hideLabel = false, locale = "en-PH" }: MonthPickerProps) {
   const months = Array.from({ length: 12 }, (_, index) =>
     new Intl.DateTimeFormat(locale, { month: "long", timeZone: "UTC" }).format(new Date(Date.UTC(2020, index, 1))),
   );
@@ -55,14 +56,14 @@ export default function MonthPicker({ label, value, onChange, disabled = false, 
   }} onKeyDown={event => {
     if (open && event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(); }
   }}>
-    <span id={`${id}-label`} className="mb-2 block text-sm font-medium">{label}</span>
+    <span id={`${id}-label`} className={hideLabel ? "sr-only" : "mb-2 block text-sm font-medium"}>{label}</span>
     <button ref={triggerRef} type="button" disabled={disabled} aria-labelledby={`${id}-label ${id}-value`} aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? `${id}-picker` : undefined}
       onClick={() => { if (!open) setYear(value.slice(0, 4)); setOpen(!open); }}
       className="budget-field flex w-full items-center justify-between gap-3 text-left font-medium hover:border-[#75a7ff]">
-      <span id={`${id}-value`} className="whitespace-nowrap">{currentLabel}</span>
+      <span id={`${id}-value`} className="min-w-0 truncate">{currentLabel}</span>
       <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" className="h-5 w-5 shrink-0 text-[#aab9d1]"><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M7 3v4M17 3v4M3 10h18" strokeLinecap="round" /></svg>
     </button>
-    {open && <div ref={pickerRef} id={`${id}-picker`} role="dialog" aria-label={`${label} picker`} className={`absolute top-full z-30 mt-2 max-h-[calc(100vh-2rem)] w-72 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-md border border-[#34466a] bg-[#111a2e] p-4 text-[#edf3ff] shadow-xl ${align === "end" ? "left-1/2 -translate-x-1/2 sm:left-auto sm:right-0 sm:translate-x-0" : "left-0"}`}>
+    {open && <div ref={pickerRef} id={`${id}-picker`} role="dialog" aria-label={`${label} picker`} className={`absolute top-full z-30 mt-2 max-h-[calc(100vh-2rem)] w-72 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-md border border-[#34466a] bg-[#111a2e] p-4 text-[#edf3ff] shadow-xl ${align === "center" ? "left-1/2 -translate-x-1/2" : align === "end" ? "left-1/2 -translate-x-1/2 sm:left-auto sm:right-0 sm:translate-x-0" : "left-0"}`}>
       <div className="flex items-center justify-between gap-2">
         <button type="button" aria-label="Previous year" disabled={!validYear || yearNumber <= 1} onClick={() => setYear(String(yearNumber - 1))} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-xl hover:bg-[#1a2943] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#75a7ff] disabled:opacity-40">‹</button>
         <label className="flex items-center gap-2 text-sm font-semibold">Year <input type="text" inputMode="numeric" maxLength={4} aria-invalid={!validYear} aria-describedby={!validYear ? `${id}-year-error` : undefined} value={year} onChange={event => setYear(event.target.value)} className="budget-field w-20 text-center tabular-nums" /></label>

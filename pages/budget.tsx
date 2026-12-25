@@ -10,6 +10,7 @@ import {
 import LoanScheduleEditor from "../components/loan-schedule-editor";
 import DebtPayoffPlanner from "../components/debt-payoff-planner";
 import TransactionList from "../components/transaction-list";
+import BudgetActionIcon from "../components/budget-action-icon";
 import UpcomingBills from "../components/upcoming-bills";
 import { RecurringOccurrence, RecurringSeries, UpcomingOccurrence } from "../lib/recurring";
 import { LoanSchedule } from "../lib/loan-schedule";
@@ -53,6 +54,7 @@ const visualColorStyles: Record<BudgetColor, { fill: string; dot: string; badge:
   orange: { fill: "fill-orange-700 dark:fill-orange-400", dot: "bg-orange-700 dark:bg-orange-400", badge: "bg-orange-100 text-orange-900 dark:bg-orange-900/50 dark:text-orange-200", swatch: "bg-orange-700" },
 };
 const sectionPaths = {
+  home: "M3 10.5 12 3l9 7.5 M5 9v11h14V9 M9 20v-6h6v6",
   dashboard: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
   reports: "M4 19V5m0 14h16M8 15v-4m4 4V7m4 8V9",
   goals: "M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.1 2.1m8.6 8.6 2.1 2.1m0-12.8-2.1 2.1m-8.6 8.6-2.1 2.1 M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z",
@@ -79,8 +81,8 @@ const redesignedNavigation: { section: BudgetView; label: string }[] = [
   { section: "settings", label: "Settings" },
 ];
 
-function SectionIcon({ name }: { name: keyof typeof sectionPaths }) {
-  return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" className="h-5 w-5 shrink-0"><path d={sectionPaths[name]} /></svg>;
+function SectionIcon({ name, className = "h-5 w-5" }: { name: keyof typeof sectionPaths; className?: string }) {
+  return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" className={`${className} shrink-0`}><path d={sectionPaths[name]} /></svg>;
 }
 
 type ChartEntry = { id: string; label: string; amount: number; icon: BudgetIcon; color: BudgetColor };
@@ -798,7 +800,9 @@ export function BudgetApp({ redesign = false }: { redesign?: boolean } = {}) {
   function showAccountsForTransactions() {
     setSelectedAccountId(""); setEditingAccount(false); setRenameAccount("");
     setReconcileAccount(""); setActualBalance(""); setReconcileCategory(""); setReconcileNotice(""); setError("");
-    navigate(redesign ? "budget" : "accounts");
+    const mobile = redesign && typeof window.matchMedia === "function" && window.matchMedia("(max-width: 767px)").matches;
+    navigate(redesign && !mobile ? "budget" : "accounts");
+    if (mobile) window.scrollTo({ top: 0, behavior: "auto" });
   }
   async function deleteTransaction(transaction: Transaction) {
     if (!client) return;
@@ -1415,8 +1419,9 @@ export function BudgetApp({ redesign = false }: { redesign?: boolean } = {}) {
     const account = accounts.find(item => item.id === id);
     setEditAccountIcon(account?.icon ?? "wallet"); setEditAccountColor(colorValue(account?.color, "emerald")); setEditingAppearance(false);
     setReconcileAccount(""); setActualBalance(""); setReconcileCategory(""); setReconcileNotice(""); setError("");
-    if (typeof window.matchMedia === "function" && window.matchMedia("(max-width: 1279px)").matches) {
-      accountDetailsRef.current?.scrollIntoView({ block: "start" });
+    if (typeof window.matchMedia === "function") {
+      if (redesign && window.matchMedia("(max-width: 767px)").matches) window.scrollTo({ top: 0, behavior: "auto" });
+      else if (window.matchMedia("(max-width: 1279px)").matches) accountDetailsRef.current?.scrollIntoView({ block: "start" });
     }
   }
   async function saveAccountName(event: FormEvent) {
@@ -1607,14 +1612,12 @@ export function BudgetApp({ redesign = false }: { redesign?: boolean } = {}) {
       <span className="min-w-0"><span className="block truncate text-sm font-semibold">{draggedCategory?.name ?? draggedGroup?.name}</span><span className="block text-xs text-[#b8c8e2]">Moving {draggedCategory ? "category" : "group"}</span></span>
     </div>}
     {redesign && <div className="budget-mobile-chrome md:hidden">
-      <div className="budget-mobile-status"><span>9:13</span><span className="budget-mobile-status-icons" aria-hidden="true">•••  ◉  27</span></div>
-      <div className="budget-mobile-appbar">
-        {view === "dashboard" ? <span className="budget-mobile-mark" aria-hidden="true">✤</span> : view === "budget" ? <div className="budget-mobile-toolbar"><button type="button" aria-label="Add category" onClick={e => { createTriggerRef.current = e.currentTarget; setError(""); setCreateCategoryForm("category"); }} className="budget-mobile-icon">＋</button><button type="button" aria-label="Plan menu" onClick={() => changeBudgetFilter("all")} className="budget-mobile-icon">☰</button></div> : view === "transactions" ? <button type="button" aria-label="Add transaction" onClick={startFirstTransaction} className="budget-mobile-icon">＋</button> : <span aria-hidden="true" />}
-        {view === "budget" && <input type="month" aria-label="Choose month" value={month} onChange={event => changeMonth(event.target.value)} className="budget-mobile-month" />}
-        {view === "transactions" && <button type="button" aria-label="Add transaction" onClick={startFirstTransaction} className="budget-mobile-pill">Transaction</button>}
+      {view !== "transactions" && view !== "dashboard" && view !== "reports" && <div className="budget-mobile-appbar">
+        {view === "accounts" && activeAccount ? <button type="button" className="min-h-11 rounded px-2 text-sm font-semibold text-[#c4c6ff] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#aaaaff]" onClick={() => { setSelectedAccountId(""); navigate("accounts"); window.scrollTo({ top: 0, behavior: "auto" }); }}>‹ All accounts</button> : view !== "budget" && <span aria-hidden="true" />}
+        {view === "budget" && <div className="budget-mobile-month"><MonthPicker label="Choose month" value={month} onChange={changeMonth} disabled={busy} align="center" hideLabel locale={preferences.locale} /></div>}
         {view === "accounts" && <button type="button" aria-label="Add account" onClick={event => { accountTriggerRef.current = event.currentTarget; openAccountDialog(); }} className="budget-mobile-icon">＋</button>}
-      </div>
-      {view === "dashboard" && <h1 className="budget-mobile-heading">MyBudget</h1>}
+      </div>}
+      {view === "dashboard" && <h1 className="budget-mobile-heading">Dashboard</h1>}
       {view === "budget" && <h1 className="budget-mobile-heading sr-only">Plan</h1>}
       {view === "transactions" && <h1 className="budget-mobile-heading">Spending</h1>}
       {view === "accounts" && <h1 className="budget-mobile-heading">Accounts</h1>}
@@ -1689,8 +1692,10 @@ export function BudgetApp({ redesign = false }: { redesign?: boolean } = {}) {
           </details>}
           </aside>
           <div className="min-w-0">
-          {view === "transactions" && <>{redesign ? <div className="mb-5"><h2 className="text-2xl font-semibold tracking-tight">All Accounts</h2><p className="mt-1 text-sm text-[#b6b7c9]">Review transactions across your accounts.</p>{reconcileNotice && <p role="status" className="mt-3 text-sm text-emerald-300">{reconcileNotice}</p>}</div> : <div className="mb-4 flex justify-end"><button type="button" className={button} disabled={busy} aria-haspopup="dialog" aria-controls="add-transaction-dialog" onClick={startFirstTransaction}>Add transaction</button></div>}<TransactionList transactions={transactions} accounts={accounts} categories={categories} busy={busy} locale={preferences.locale} defaultCurrency={preferences.default_currency} firstDayOfWeek={preferences.first_day_of_week} redesign={redesign} onAdd={trigger => openTransactionDialog(trigger)} onDelete={transaction => void deleteTransaction(transaction)} onCategoryChange={(transaction, categoryId) => void recategorize(transaction, categoryId)} onEdit={(transaction, trigger) => openTransactionDialog(trigger, "", transaction)} /></>}
-          {view === "reports" && <BudgetReports accounts={accounts} categories={categories} transactions={transactions} currency={preferences.default_currency} locale={preferences.locale} money={money} compactMoney={compactMoney} />}
+          {view === "transactions" && <>{redesign ? <div className="mb-5"><h2 className="hidden text-2xl font-semibold tracking-tight md:block">All Accounts</h2><p className="mt-1 text-sm text-[#b6b7c9]">Review transactions across your accounts.</p>{reconcileNotice && <p role="status" className="mt-3 text-sm text-emerald-300">{reconcileNotice}</p>}</div> : <div className="mb-4 flex justify-end"><button type="button" className={button} disabled={busy} aria-haspopup="dialog" aria-controls="add-transaction-dialog" onClick={startFirstTransaction}>Add transaction</button></div>}<TransactionList transactions={transactions} accounts={accounts} categories={categories} busy={busy} locale={preferences.locale} defaultCurrency={preferences.default_currency} firstDayOfWeek={preferences.first_day_of_week} redesign={redesign} onAdd={trigger => openTransactionDialog(trigger)} onDelete={transaction => void deleteTransaction(transaction)} onCategoryChange={(transaction, categoryId) => void recategorize(transaction, categoryId)} onEdit={(transaction, trigger) => openTransactionDialog(trigger, "", transaction)} />{redesign && <button type="button" className="budget-mobile-add-transaction md:hidden" aria-haspopup="dialog" aria-controls="add-transaction-dialog" disabled={busy} onClick={startFirstTransaction}>
+            <span aria-hidden="true">＋</span> Add transaction
+          </button>}</>}
+          {view === "reports" && <BudgetReports accounts={accounts} categories={categories} transactions={transactions} currency={preferences.default_currency} locale={preferences.locale} money={money} compactMoney={compactMoney} redesign={redesign} />}
           {view === "settings" && <section className="space-y-5">
             <div><h2 className="text-2xl font-semibold tracking-tight">Settings</h2><p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Choose your appearance and how amounts and dates are displayed.</p></div>
             <div className={`${panel} flex max-w-2xl flex-wrap items-center justify-between gap-4 p-5 sm:p-6`}>
@@ -1706,21 +1711,12 @@ export function BudgetApp({ redesign = false }: { redesign?: boolean } = {}) {
               <div><button className={button} disabled={busy}>{busy ? "Saving…" : "Save settings"}</button></div>
             </form>
           </section>}
-          {view === "dashboard" && <section className="space-y-4">
-            {redesign && <div className="budget-mobile-dashboard md:hidden">
-              <div className="budget-mobile-welcome">
-                <p>Top o&apos; the morning, {session.user.user_metadata?.full_name?.split(" ")[0] || "Rodney"}</p>
-                <span>Just a few things to do</span>
-              </div>
-              <button type="button" onClick={() => navigate("transactions", undefined, true)} className="budget-mobile-summary-row"><b>{transactions.filter(transaction => !transaction.protected_reason).length}</b><span>New transactions</span><strong>Review</strong></button>
-              <button type="button" onClick={() => { changeBudgetFilter("overspent"); navigate("budget"); }} className="budget-mobile-summary-row"><b>{categories.filter(category => categorySpendingStatus(category, month, assignments, transactions, accounts, preferences.default_currency, categories).state === "overspent").length}</b><span>Overspent categories</span><strong>Cover</strong></button>
-              <button type="button" onClick={() => navigate("budget")} className="budget-mobile-ready-row"><strong>{money(ready)}</strong><span>Ready to assign</span><em>Assign</em></button>
-            </div>}
+          {view === "dashboard" && <section className={`space-y-4 ${redesign ? "budget-dashboard" : ""}`}>
             <div className="flex flex-wrap items-end justify-between gap-4">
-              <div><h2 className="text-2xl font-semibold tracking-tight">Dashboard</h2><p className="mt-1 text-sm text-slate-600 dark:text-slate-400">See where your money stands.</p></div>
+              <div><h2 className={`${redesign ? "hidden md:block " : ""}text-2xl font-semibold tracking-tight`}>Dashboard</h2><p className="mt-1 text-sm text-slate-600 dark:text-slate-400">See where your money stands.</p></div>
               <div className="flex w-full flex-wrap items-end gap-3 sm:w-auto">
-              <div className="min-w-0 flex-1 basis-40 sm:w-48 sm:flex-none sm:basis-auto"><MonthPicker label="Dashboard month" value={dashboardMonth} onChange={setDashboardMonth} locale={preferences.locale} /></div>
-              <button type="button" className={button} disabled={busy} aria-haspopup="dialog" aria-controls="add-transaction-dialog" onClick={startFirstTransaction}><span aria-hidden="true" className="text-lg leading-none">+</span>Add transaction</button>
+              <div className={`min-w-0 flex-1 sm:w-48 sm:flex-none sm:basis-auto ${redesign ? "basis-full md:basis-auto" : "basis-40"}`}><MonthPicker label="Dashboard month" value={dashboardMonth} onChange={setDashboardMonth} locale={preferences.locale} /></div>
+              <button type="button" className={`${button} ${redesign ? "budget-mobile-add-transaction" : ""}`} disabled={busy} aria-haspopup="dialog" aria-controls="add-transaction-dialog" onClick={startFirstTransaction}><span aria-hidden="true" className="text-lg leading-none">{redesign ? "＋" : "+"}</span>Add transaction</button>
               </div>
             </div>
             {onboardingUser === session.user.id && !onboardingDismissed && <section aria-labelledby="welcome-checklist-title" className={`${panel} p-5`}>
@@ -1735,7 +1731,7 @@ export function BudgetApp({ redesign = false }: { redesign?: boolean } = {}) {
                 </li>)}
               </ol>
             </section>}
-            <dl className={`${panel} grid grid-cols-1 min-[400px]:grid-cols-2 xl:grid-cols-5 [&>div]:min-w-0`}>
+            <dl className={`${panel} ${redesign ? "budget-dashboard-metrics" : ""} grid grid-cols-1 min-[400px]:grid-cols-2 xl:grid-cols-5 [&>div]:min-w-0`}>
               <div className="p-4 sm:p-5">
                 <dt className="text-sm font-medium text-slate-600 dark:text-slate-400">Net worth</dt>
                 <dd className="mt-2 break-words text-lg font-semibold tracking-tight tabular-nums sm:text-2xl">{money(monthEndSummary.balance)}</dd>
@@ -1869,6 +1865,9 @@ export function BudgetApp({ redesign = false }: { redesign?: boolean } = {}) {
                   <button type="button" onClick={() => setSelectedCategory("")} className="budget-mobile-clear-filter">Close details</button>
                 </section>;
               })()}
+              <button type="button" className="budget-mobile-add-transaction" aria-haspopup="dialog" aria-controls="add-transaction-dialog" disabled={busy} onClick={startFirstTransaction}>
+                <span aria-hidden="true">＋</span> Add transaction
+              </button>
             </div>}
             <div className="flex flex-wrap items-end justify-between gap-5">
               <div><h2 className="text-2xl font-semibold tracking-tight">{redesign ? "Plan your budget" : "Your budget"}</h2><p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Plan what your money needs to do this month.</p></div>
@@ -2194,13 +2193,13 @@ export function BudgetApp({ redesign = false }: { redesign?: boolean } = {}) {
                 </div>
               </div>
           </section>}
-            {view === "accounts" && <section><div className="flex flex-wrap items-start justify-between gap-4"><div><h2 className="text-2xl font-semibold tracking-tight">{redesign && activeAccount ? activeAccount.name : "Accounts"}</h2><p className="mt-1 max-w-2xl text-sm leading-relaxed text-slate-600 dark:text-slate-400">{redesign ? "Review transactions, manage this account, and reconcile its balance." : "Review your balances, manage accounts, and reconcile them with your records."}</p></div>{!redesign && <button ref={accountTriggerRef} type="button" className={button} disabled={busy} aria-haspopup="dialog" aria-controls="create-account-dialog" onClick={openAccountDialog}>Add account</button>}</div>
+            {view === "accounts" && <section><div className={`flex flex-wrap items-start justify-between gap-4 ${redesign ? "hidden md:flex" : ""}`}><div><h2 className="text-2xl font-semibold tracking-tight">{redesign && activeAccount ? activeAccount.name : "Accounts"}</h2><p className="mt-1 max-w-2xl text-sm leading-relaxed text-slate-600 dark:text-slate-400">{redesign ? "Review transactions, manage this account, and reconcile its balance." : "Review your balances, manage accounts, and reconcile them with your records."}</p></div>{!redesign && <button ref={accountTriggerRef} type="button" className={button} disabled={busy} aria-haspopup="dialog" aria-controls="create-account-dialog" onClick={openAccountDialog}>Add account</button>}</div>
               {redesign && <div className={`budget-mobile-accounts md:hidden ${activeAccount ? "hidden" : ""}`}>
                 {accountSidebarGroups.map(group => <section key={group.id}>
                   <button type="button" aria-expanded={!collapsedAccountGroups.has(group.id)} onClick={() => setCollapsedAccountGroups(current => { const next = new Set(current); if (next.has(group.id)) next.delete(group.id); else next.add(group.id); return next; })} className="budget-mobile-account-heading"><span>{collapsedAccountGroups.has(group.id) ? "›" : "⌄"}</span><strong>{group.label}</strong><em>{money(accountGroupBalance(group.accounts))}</em></button>
                   {!collapsedAccountGroups.has(group.id) && <div>{group.accounts.map(account => <button key={account.id} type="button" onClick={() => { navigate("accounts", account.id, true); selectAccount(account.id); }} className="budget-mobile-account-row">
                     <span className="budget-mobile-account-dot" aria-hidden="true" />
-                    <VisualMark icon={account.icon ?? "wallet"} color={colorValue(account.color, "emerald")} className="h-12 w-12 rounded-full" />
+                    <VisualMark icon={account.icon ?? "wallet"} color={colorValue(account.color, "emerald")} className="h-10 w-10 rounded-full" />
                     <span>{account.name}</span>
                     <strong className={accountBalanceFor(account.id) < 0 ? "negative" : "positive"}>{accountBalanceLabel(account, accountBalanceFor(account.id), preferences.locale)}</strong>
                     <b aria-hidden="true">›</b>
@@ -2212,7 +2211,7 @@ export function BudgetApp({ redesign = false }: { redesign?: boolean } = {}) {
                 <div><h3 className="font-semibold">Net worth</h3><p className="mt-1 text-sm text-slate-600 dark:text-slate-300">Assets {money(dashboard.assets)} · Debts {money(dashboard.liabilities)}</p></div>
                 <p className={`break-words text-2xl font-semibold tabular-nums ${dashboard.balance < 0 ? "text-red-800 dark:text-red-300" : ""}`}>{money(dashboard.balance)}</p>
               </div>}
-              <div className={`mt-6 grid items-start gap-6 ${redesign ? "" : "xl:grid-cols-[minmax(18rem,0.8fr)_minmax(0,1.2fr)]"}`}>
+              <div className={`mt-6 grid items-start gap-6 ${redesign ? !activeAccount && accounts.length ? "hidden md:grid" : "" : "xl:grid-cols-[minmax(18rem,0.8fr)_minmax(0,1.2fr)]"}`}>
               {!redesign && <div className={`${panel} overflow-hidden`}><h3 className="border-b border-slate-200 px-5 py-4 font-semibold dark:border-slate-700">Your accounts</h3>
                 {accounts.length === 0 ? <p className="p-5 text-sm text-slate-600 dark:text-slate-300">Add your first account to start tracking a balance.</p> : <ul className="divide-y divide-slate-100 dark:divide-slate-700">{accounts.map(a => <li key={a.id}>
                   <button type="button" disabled={busy} aria-label={`View ${a.name}`} aria-pressed={activeAccount?.id === a.id} aria-controls="account-details" onClick={() => selectAccount(a.id)} className={`flex min-h-16 w-full flex-wrap items-center justify-between gap-3 px-5 py-4 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-50 dark:focus-visible:outline-blue-400 ${activeAccount?.id === a.id ? "bg-blue-50 dark:bg-blue-900/30" : "hover:bg-slate-50 dark:hover:bg-slate-700"}`}>
@@ -2267,8 +2266,8 @@ export function BudgetApp({ redesign = false }: { redesign?: boolean } = {}) {
                     return <li key={t.id} className="flex flex-wrap items-start justify-between gap-3 py-3"><div className="min-w-0"><p className="break-words text-sm font-semibold">{transactionTitle(t)}</p><p className="mt-1 break-words text-xs text-slate-600 dark:text-slate-300">{dateLabel(t.date)} · {t.kind === "transfer" ? `${incoming ? "Transfer from" : "Transfer to"} ${counterpart ?? "unknown account"}${t.budget_effect === "loan_repayment" ? ` · Principal payment · ${categories.find(c => c.id === t.category_id)?.name ?? "Unknown category"}` : t.budget_effect === "loan_disbursement" ? " · Loan funding" : ""}` : t.kind === "expense" ? `Expense · ${categories.find(c => c.id === t.category_id)?.name ?? "Unknown category"}` : t.kind === "adjustment" ? "Balance adjustment" : "Income"}{t.payee ? ` · ${t.kind === "income" ? "From" : "To"} ${t.payee}` : ""}</p>{t.exchange_rate_snapshot !== null && t.exchange_rate_snapshot !== undefined && <p className="mt-1 break-words text-xs text-slate-600 dark:text-slate-400">{t.conversion_source === "legacy_estimate" ? "Estimated legacy conversion" : "Recorded conversion"}: 1 {sourceAccount?.currency_code ?? "PHP"} = {formatExchangeRate(Number(t.exchange_rate_snapshot), preferences.locale)} {preferences.default_currency}{t.exchange_rate_date ? ` · rate date ${dateLabel(t.exchange_rate_date)}` : ""}{t.destination_exchange_rate_snapshot !== null && t.destination_exchange_rate_snapshot !== undefined && destinationAccount ? ` · received at 1 ${destinationAccount.currency_code ?? "PHP"} = ${formatExchangeRate(Number(t.destination_exchange_rate_snapshot), preferences.locale)} ${preferences.default_currency}${t.destination_exchange_rate_date ? ` · rate date ${dateLabel(t.destination_exchange_rate_date)}` : ""}` : ""}</p>}
                       {protectedEntry && <p className="mt-2 text-xs text-amber-800 dark:text-amber-300">Balance entries cannot be edited. Reconcile to correct one; delete only if intentionally removing the balance entry.</p>}</div>
                       <div className="flex flex-wrap items-center gap-2"><span className={`text-sm font-semibold tabular-nums ${incoming ? "text-emerald-700 dark:text-emerald-400" : ""}`}>{incoming ? "+" : "−"}{money(shownAmount, shownCurrency)}</span>
-                        {!protectedEntry && <button type="button" aria-label={`Edit ${transactionTitle(t)}`} aria-haspopup="dialog" aria-controls="add-transaction-dialog" className="min-h-11 rounded-lg px-3 text-sm font-semibold text-blue-800 underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-50 dark:text-blue-300" disabled={busy} onClick={event => openTransactionDialog(event.currentTarget, "", t)}>Edit</button>}
-                        <button type="button" aria-label={`Delete ${transactionTitle(t)}`} className="min-h-11 rounded-lg px-3 text-xs font-medium text-red-800 underline decoration-red-300 underline-offset-4 hover:bg-red-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-600 disabled:opacity-50 dark:text-red-300 dark:hover:bg-red-900/30" disabled={busy} onClick={() => void deleteTransaction(t)}>Delete</button>
+                        {!protectedEntry && <button type="button" aria-label={`Edit ${transactionTitle(t)}`} title="Edit transaction" aria-haspopup="dialog" aria-controls="add-transaction-dialog" className="inline-grid h-11 w-11 place-items-center rounded-lg bg-blue-50 text-blue-800 hover:bg-blue-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-50 dark:bg-blue-900/30 dark:text-blue-300 dark:hover:bg-blue-900/50" disabled={busy} onClick={event => openTransactionDialog(event.currentTarget, "", t)}><BudgetActionIcon action="edit" /></button>}
+                        <button type="button" aria-label={`Delete ${transactionTitle(t)}`} title="Delete transaction" className="inline-grid h-11 w-11 place-items-center rounded-lg bg-red-50 text-red-800 hover:bg-red-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-600 disabled:opacity-50 dark:bg-red-900/30 dark:text-red-300 dark:hover:bg-red-900/50" disabled={busy} onClick={() => void deleteTransaction(t)}><BudgetActionIcon action="delete" /></button>
                       </div></li>;
                   })}</ul>}
                 </div>}
@@ -2278,13 +2277,13 @@ export function BudgetApp({ redesign = false }: { redesign?: boolean } = {}) {
             </section>}
           {redesign && <nav aria-label="Budget mobile navigation" className="budget-mobile-bottom md:hidden">
             {([
-              ["dashboard", "Home", "⌂"],
-              ["budget", "Plan", "▱"],
-              ["transactions", "Spending", "▣"],
-              ["accounts", "Accounts", "▥"],
-              ["reports", "Reflect", "▥"],
+              ["dashboard", "Home", "home"],
+              ["budget", "Plan", "budget"],
+              ["transactions", "Spending", "transactions"],
+              ["accounts", "Accounts", "accounts"],
+              ["reports", "Reflect", "reports"],
             ] as const).map(([section, label, icon]) => <button key={section} type="button" aria-label={`Mobile ${label}`} aria-current={view === section ? "page" : undefined} onClick={() => { setSelectedAccountId(""); navigate(section, undefined, section === "transactions"); }} className={view === section ? "active" : ""}>
-              <span aria-hidden="true" className="budget-mobile-nav-icon">{icon}</span>
+              <span className="budget-mobile-nav-icon"><SectionIcon name={icon} className="h-6 w-6" /></span>
               <span>{label}</span>
             </button>)}
           </nav>}
