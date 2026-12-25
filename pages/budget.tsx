@@ -71,12 +71,11 @@ const budgetFilterOptions: { value: BudgetFilter; label: string }[] = [
   { value: "to-fill", label: "To fill" },
 ];
 const redesignedNavigation: { section: BudgetView; label: string }[] = [
+  { section: "dashboard", label: "Home" },
   { section: "budget", label: "Plan" },
-  { section: "dashboard", label: "Reflect" },
-  { section: "transactions", label: "All Accounts" },
-  { section: "reports", label: "Reports" },
-  { section: "goals", label: "Goals" },
-  { section: "settings", label: "Settings" },
+  { section: "transactions", label: "Spending" },
+  { section: "accounts", label: "Accounts" },
+  { section: "reports", label: "Reflect" },
 ];
 
 function SectionIcon({ name }: { name: keyof typeof sectionPaths }) {
@@ -1596,7 +1595,7 @@ export function BudgetApp({ redesign = false }: { redesign?: boolean } = {}) {
   const draggedGroup = groups.find(group => group.id === draggingItem);
   const AccountSettingsContainer = redesign ? "details" : "div";
 
-  return <div className={theme === "dark" ? "dark" : ""}><main data-budget-redesign={redesign ? "true" : undefined} className={`budget-app min-h-screen antialiased dark:[color-scheme:dark] ${redesign ? "bg-[#0d0e22] text-[#f2f1fb]" : "bg-[#080f20] text-[#edf3ff]"}`}>
+  return <div className={theme === "dark" ? "dark" : ""}><main data-budget-redesign={redesign ? "true" : undefined} className={`budget-app min-h-screen antialiased dark:[color-scheme:dark] budget-mobile-view-${redesign ? view : "desktop"} ${redesign ? "bg-[#0d0e22] text-[#f2f1fb]" : "bg-[#080f20] text-[#edf3ff]"}`}>
     <Head><title>{redesign ? "Budget planner" : "Budget tracker"}</title><meta name="robots" content="noindex, nofollow" /></Head>
     {(draggedCategory || draggedGroup) && <div ref={element => {
       dragPreview.current = element;
@@ -1605,6 +1604,22 @@ export function BudgetApp({ redesign = false }: { redesign?: boolean } = {}) {
       <span className="text-lg text-[#9baac2]">⠿</span>
       {draggedCategory && <VisualMark icon={draggedCategory.icon ?? "tag"} color={colorValue(draggedCategory.color)} className="h-9 w-9 shrink-0 rounded-lg text-base" />}
       <span className="min-w-0"><span className="block truncate text-sm font-semibold">{draggedCategory?.name ?? draggedGroup?.name}</span><span className="block text-xs text-[#b8c8e2]">Moving {draggedCategory ? "category" : "group"}</span></span>
+    </div>}
+    {redesign && <div className="budget-mobile-chrome md:hidden">
+      <div className="budget-mobile-status"><span>9:13</span><span className="budget-mobile-status-icons" aria-hidden="true">•••  ◉  27</span></div>
+      <div className="budget-mobile-appbar">
+        {view === "dashboard" ? <span className="budget-mobile-mark" aria-hidden="true">✤</span> : view === "budget" ? <div className="budget-mobile-toolbar"><button type="button" aria-label="Edit plan" className="budget-mobile-icon">✎</button><button type="button" aria-label="Plan menu" className="budget-mobile-icon">☰</button></div> : view === "transactions" ? <button type="button" aria-label="Search spending" className="budget-mobile-icon">⌕</button> : <span aria-hidden="true" />}
+        {view === "dashboard" && <button type="button" aria-label="Plan options" className="budget-mobile-appbar-action">•••</button>}
+        {view === "budget" && <button type="button" aria-label="Choose month" onClick={() => changeMonth(month === today().slice(0, 7) ? month : today().slice(0, 7))} className="budget-mobile-month">{monthLabel(month, preferences.locale)}⌄</button>}
+        {view === "transactions" && <><button type="button" aria-label="Select transactions" className="budget-mobile-pill">Select</button><button type="button" aria-label="Spending options" className="budget-mobile-appbar-action">•••</button></>}
+        {view === "accounts" && <><button type="button" aria-label="Add account" onClick={event => { accountTriggerRef.current = event.currentTarget; openAccountDialog(); }} className="budget-mobile-icon">＋</button><button type="button" aria-label="Account options" className="budget-mobile-appbar-action">•••</button></>}
+        {view === "reports" && <button type="button" aria-label="Reflect options" className="budget-mobile-appbar-action">•••</button>}
+      </div>
+      {view === "dashboard" && <h1 className="budget-mobile-heading">MyBudget</h1>}
+      {view === "budget" && <h1 className="budget-mobile-heading sr-only">Plan</h1>}
+      {view === "transactions" && <h1 className="budget-mobile-heading">Spending</h1>}
+      {view === "accounts" && <h1 className="budget-mobile-heading">Accounts</h1>}
+      {view === "reports" && <h1 className="budget-mobile-heading">Reflect</h1>}
     </div>}
     <div className="w-full px-3 py-3 sm:px-5 lg:px-6">
       <header className={`flex flex-wrap items-center justify-between gap-4 border-b pb-4 ${redesign ? "border-[#2b2c47]" : "border-[#26385c]"}`}>
@@ -1693,6 +1708,15 @@ export function BudgetApp({ redesign = false }: { redesign?: boolean } = {}) {
             </form>
           </section>}
           {view === "dashboard" && <section className="space-y-4">
+            {redesign && <div className="budget-mobile-dashboard md:hidden">
+              <div className="budget-mobile-welcome">
+                <p>Top o&apos; the morning, {session.user.user_metadata?.full_name?.split(" ")[0] || "Rodney"}</p>
+                <span>Just a few things to do</span>
+              </div>
+              <button type="button" onClick={() => navigate("transactions", undefined, true)} className="budget-mobile-summary-row"><b>{transactions.filter(transaction => !transaction.protected_reason).length}</b><span>New transactions</span><strong>Review</strong></button>
+              <button type="button" onClick={() => { changeBudgetFilter("overspent"); navigate("budget"); }} className="budget-mobile-summary-row"><b>{categories.filter(category => categorySpendingStatus(category, month, assignments, transactions, accounts, preferences.default_currency, categories).state === "overspent").length}</b><span>Overspent categories</span><strong>Cover</strong></button>
+              <button type="button" onClick={() => navigate("budget")} className="budget-mobile-ready-row"><strong>{money(ready)}</strong><span>Ready to assign</span><em>Assign</em></button>
+            </div>}
             <div className="flex flex-wrap items-end justify-between gap-4">
               <div><h2 className="text-2xl font-semibold tracking-tight">Dashboard</h2><p className="mt-1 text-sm text-slate-600 dark:text-slate-400">See where your money stands.</p></div>
               <div className="flex w-full flex-wrap items-end gap-3 sm:w-auto">
@@ -1805,6 +1829,36 @@ export function BudgetApp({ redesign = false }: { redesign?: boolean } = {}) {
             </details>}
           </section>}
           {view === "budget" && <section>
+            {redesign && <div className="budget-mobile-plan md:hidden">
+              <button type="button" onClick={() => navigate("budget")} className="budget-mobile-ready-banner">
+                <strong>{money(ready)}</strong>
+                <span>Ready to assign</span>
+                <em>›</em>
+              </button>
+              {budgetFilter !== "all" && <button type="button" onClick={() => changeBudgetFilter("all")} className="budget-mobile-clear-filter">Showing {budgetFilterOptions.find(option => option.value === budgetFilter)?.label ?? "filtered"} categories · Show all</button>}
+              {categories.filter(category => categorySpendingStatus(category, month, assignments, transactions, accounts, preferences.default_currency, categories).state === "overspent").length > 0 && <button type="button" onClick={() => changeBudgetFilter("overspent")} className="budget-mobile-overspent">
+                <b>{categories.filter(category => categorySpendingStatus(category, month, assignments, transactions, accounts, preferences.default_currency, categories).state === "overspent").length}</b>
+                <span>Overspent categories</span><strong>Cover</strong>
+              </button>}
+              {[...groups].sort(compareBudgetOrder).map(group => {
+                const groupCategories = categories.filter(category => category.group_id === group.id && matchesBudgetFilter(category)).sort(compareBudgetOrder);
+                if (!groupCategories.length) return null;
+                const collapsed = collapsedGroups.has(group.id);
+                return <section key={group.id} className="budget-mobile-category-group">
+                  <button type="button" aria-expanded={!collapsed} onClick={() => setCollapsedGroups(current => { const next = new Set(current); next.has(group.id) ? next.delete(group.id) : next.add(group.id); return next; })} className="budget-mobile-category-heading">
+                    <span>{collapsed ? "›" : "⌄"}</span><strong>{group.name}</strong>
+                  </button>
+                  {!collapsed && <div>{groupCategories.map(category => {
+                    const status = categorySpendingStatus(category, month, assignments, transactions, accounts, preferences.default_currency, categories);
+                    return <button key={category.id} type="button" onClick={() => { selectCategory(category); }} className="budget-mobile-category-row">
+                      <VisualMark icon={category.icon ?? "tag"} color={colorValue(category.color)} className="h-10 w-10 rounded-full" />
+                      <span>{category.name}</span>
+                      <strong className={status.available < 0 ? "negative" : status.available > 0 ? "positive" : ""}>{money(status.available)}</strong>
+                    </button>;
+                  })}</div>}
+                </section>;
+              })}
+            </div>}
             <div className="flex flex-wrap items-end justify-between gap-5">
               <div><h2 className="text-2xl font-semibold tracking-tight">{redesign ? "Plan your budget" : "Your budget"}</h2><p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Plan what your money needs to do this month.</p></div>
               <div className="flex items-end gap-2">
@@ -2130,6 +2184,18 @@ export function BudgetApp({ redesign = false }: { redesign?: boolean } = {}) {
               </div>
           </section>}
             {view === "accounts" && <section><div className="flex flex-wrap items-start justify-between gap-4"><div><h2 className="text-2xl font-semibold tracking-tight">{redesign && activeAccount ? activeAccount.name : "Accounts"}</h2><p className="mt-1 max-w-2xl text-sm leading-relaxed text-slate-600 dark:text-slate-400">{redesign ? "Review transactions, manage this account, and reconcile its balance." : "Review your balances, manage accounts, and reconcile them with your records."}</p></div>{!redesign && <button ref={accountTriggerRef} type="button" className={button} disabled={busy} aria-haspopup="dialog" aria-controls="create-account-dialog" onClick={openAccountDialog}>Add account</button>}</div>
+              {redesign && <div className={`budget-mobile-accounts md:hidden ${activeAccount ? "hidden" : ""}`}>
+                {accountSidebarGroups.map(group => <section key={group.id}>
+                  <button type="button" className="budget-mobile-account-heading"><span>⌄</span><strong>{group.label}</strong><em>{money(accountGroupBalance(group.accounts))}</em></button>
+                  <div>{group.accounts.map(account => <button key={account.id} type="button" onClick={() => { navigate("accounts", account.id, true); selectAccount(account.id); }} className="budget-mobile-account-row">
+                    <span className="budget-mobile-account-dot" aria-hidden="true" />
+                    <VisualMark icon={account.icon ?? "wallet"} color={colorValue(account.color, "emerald")} className="h-12 w-12 rounded-full" />
+                    <span>{account.name}</span>
+                    <strong className={accountBalanceFor(account.id) < 0 ? "negative" : "positive"}>{accountBalanceLabel(account, accountBalanceFor(account.id), preferences.locale)}</strong>
+                    <b aria-hidden="true">›</b>
+                  </button>)}</div>
+                </section>)}
+              </div>}
               {reconcileNotice && <p role="status" className="mt-5 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900 dark:border-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-200">{reconcileNotice}</p>}
               {!redesign && <div className={`${panel} mt-6 flex flex-wrap items-baseline justify-between gap-3 px-5 py-4 sm:px-6`}>
                 <div><h3 className="font-semibold">Net worth</h3><p className="mt-1 text-sm text-slate-600 dark:text-slate-300">Assets {money(dashboard.assets)} · Debts {money(dashboard.liabilities)}</p></div>
@@ -2199,6 +2265,18 @@ export function BudgetApp({ redesign = false }: { redesign?: boolean } = {}) {
               </aside>
               </div>
             </section>}
+          {redesign && <nav aria-label="Budget mobile navigation" className="budget-mobile-bottom md:hidden">
+            {([
+              ["dashboard", "Home", "⌂"],
+              ["budget", "Plan", "▱"],
+              ["transactions", "Spending", "▣"],
+              ["accounts", "Accounts", "▥"],
+              ["reports", "Reflect", "▥"],
+            ] as const).map(([section, label, icon]) => <button key={section} type="button" aria-current={view === section ? "page" : undefined} onClick={() => { setSelectedAccountId(""); navigate(section, undefined, section === "transactions"); }} className={view === section ? "active" : ""}>
+              <span aria-hidden="true" className="budget-mobile-nav-icon">{icon}</span>
+              <span>{label}</span>
+            </button>)}
+          </nav>}
           </div>
           {(view === "accounts" || createAccountOpen) && <dialog ref={accountDialogRef} id="create-account-dialog" aria-modal="true" aria-labelledby="create-account-title" onCancel={e => { e.preventDefault(); closeAccountDialog(); }} className="fixed inset-0 m-auto max-h-[calc(100vh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-y-auto rounded-2xl border border-slate-200 bg-white p-5 text-slate-900 shadow-xl dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 sm:p-6 [&::backdrop]:bg-slate-900/60">
             <div className="flex items-start justify-between gap-4"><h3 id="create-account-title" className="text-xl font-bold">Add an account</h3><button type="button" aria-label="Close dialog" disabled={busy} onClick={closeAccountDialog} className={`${secondaryButton} h-11 w-11 shrink-0 text-xl`}>×</button></div>
