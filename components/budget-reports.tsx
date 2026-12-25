@@ -7,7 +7,8 @@ import { Account, AccountType, ACCOUNT_TYPES, BudgetReportData, Category, Transa
 const button = "inline-flex min-h-11 items-center justify-center rounded-md border border-[#5e87d8] bg-[#4f73ba] px-3 py-2 text-sm font-semibold text-white hover:bg-[#6488d1] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#75a7ff]";
 const input = "budget-field w-full";
 const panel = "budget-panel min-w-0 rounded-md border border-[#283a60] bg-[#111a2e] p-5";
-const chartColors = ["#1d4ed8", "#047857", "#b45309", "#7e22ce", "#be123c", "#0e7490", "#c2410c", "#4f46e5", "#15803d", "#a21caf"];
+const chartColors = ["#1d4ed8", "#047857", "#b45309", "#7e22ce", "#be123c", "#0e7490", "#c2410c", "#4f46e5", "#15803d", "#a21caf"]
+  .map((color, index) => `var(--budget-report-color-${index}, ${color})`);
 const chartAxis = { axisLine: false, tickLine: false, tick: { fill: "#64748b", fontSize: 12 } };
 const chartGrid = { stroke: "#cbd5e1", strokeOpacity: 0.65 };
 const tooltipStyle = {
@@ -48,7 +49,7 @@ function ChartTable({ data, caption, headers, locale, cells }: {
   </table></div></details>;
 }
 
-export default function BudgetReports({ accounts, categories, transactions, currency, locale, money, compactMoney }: {
+export default function BudgetReports({ accounts, categories, transactions, currency, locale, money, compactMoney, redesign = false }: {
   accounts: Account[];
   categories: Category[];
   transactions: Transaction[];
@@ -56,6 +57,7 @@ export default function BudgetReports({ accounts, categories, transactions, curr
   locale: string;
   money: (amount: number) => string;
   compactMoney: (amount: number) => string;
+  redesign?: boolean;
 }) {
   const currentMonth = new Date().toISOString().slice(0, 7);
   const [range, setRange] = useState<"3" | "6" | "12" | "ytd" | "custom">("12");
@@ -96,8 +98,8 @@ export default function BudgetReports({ accounts, categories, transactions, curr
       .budget-reports-print .recharts-legend-item-text { color: #475569; }
       .dark .budget-reports-print .recharts-legend-item-text { color: #cbd5e1; }
     `}</style>
-    <div className="budget-reports-no-print flex flex-wrap items-end justify-between gap-4">
-      <div><h2 id="reports-title" className="text-2xl font-semibold tracking-tight">Reports</h2>
+    <div className="budget-reports-no-print budget-reports-header flex flex-wrap items-end justify-between gap-4">
+      <div><h2 id="reports-title" className={`${redesign ? "sr-only md:not-sr-only " : ""}text-2xl font-semibold tracking-tight`}>Reports</h2>
         <details className="text-sm">
           <summary className="min-h-11 cursor-pointer py-3 font-medium text-[#b8d5ff] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#75a7ff]">How reports are calculated</summary>
           <p className="max-w-3xl text-[#aab9d1]">Spending, cashflow, and historical net worth use each transaction side’s recorded conversion; changing today’s manual rates does not restate them. Existing entries without known historical rates use an estimate based on rates available when snapshots were added, not actual historical rates. Current account balances use today’s rates. Transfers are excluded from spending and cashflow reports.</p>
@@ -105,7 +107,7 @@ export default function BudgetReports({ accounts, categories, transactions, curr
       </div>
       <button type="button" className={button} onClick={() => window.print()}>Print or save report as PDF</button>
     </div>
-    <div className={`${panel} budget-reports-no-print flex flex-wrap items-end gap-3`}>
+    <div className={`${panel} budget-reports-no-print budget-reports-filters flex flex-wrap items-end gap-3`}>
       <label className="grid min-w-48 flex-1 gap-1.5 text-sm font-medium">Date range
         <select className={input} value={range} onChange={event => setRange(event.target.value as typeof range)}>
           <option value="3">Last 3 months</option><option value="6">Last 6 months</option><option value="12">Last 12 months</option><option value="ytd">Year to date</option><option value="custom">Custom range</option>
@@ -154,7 +156,7 @@ export default function BudgetReports({ accounts, categories, transactions, curr
                 <XAxis type="number" tickFormatter={compactMoney} {...chartAxis} dy={8} />
                 <YAxis type="category" dataKey="payee" width={112} {...chartAxis} tick={{ fill: "#64748b", fontSize: 12 }} />
                 <Tooltip formatter={(value: number) => [money(value), "Expenses"]} contentStyle={tooltipStyle} cursor={{ fill: "rgba(148, 163, 184, 0.12)" }} />
-                <Bar dataKey="amount" name="Expenses" fill="#1d4ed8" radius={[0, 4, 4, 0]} maxBarSize={20} />
+                <Bar dataKey="amount" name="Expenses" fill={chartColors[0]} radius={[0, 4, 4, 0]} maxBarSize={20} />
               </BarChart>
             </ResponsiveContainer>}
             <details className="mt-4 text-sm"><summary className="min-h-11 cursor-pointer py-3 font-semibold text-blue-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 dark:text-blue-300">View data table</summary><div className="overflow-x-auto"><table className="w-full text-left"><caption className="text-left font-semibold">Top payees by expense</caption><thead><tr><th scope="col">Payee</th><th scope="col">Expenses</th></tr></thead>
@@ -172,8 +174,8 @@ export default function BudgetReports({ accounts, categories, transactions, curr
                 <YAxis width={64} tickFormatter={compactMoney} {...chartAxis} />
                 <Tooltip labelFormatter={value => monthLabel(String(value), locale)} formatter={(value: number) => money(value)} contentStyle={tooltipStyle} cursor={{ fill: "rgba(148, 163, 184, 0.12)" }} />
                 <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 12, paddingTop: 12 }} />
-                <Bar dataKey="income" name="Income" fill="#047857" radius={[3, 3, 0, 0]} maxBarSize={32} />
-                <Bar dataKey="expenses" name="Expenses" fill="#be123c" radius={[3, 3, 0, 0]} maxBarSize={32} />
+                <Bar dataKey="income" name="Income" fill={chartColors[1]} radius={[3, 3, 0, 0]} maxBarSize={32} />
+                <Bar dataKey="expenses" name="Expenses" fill={chartColors[4]} radius={[3, 3, 0, 0]} maxBarSize={32} />
               </BarChart>
             </ResponsiveContainer>}
             <details className="mt-4 text-sm"><summary className="min-h-11 cursor-pointer py-3 font-semibold text-blue-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 dark:text-blue-300">View data table</summary><div className="overflow-x-auto"><table className="w-full text-left"><caption className="text-left font-semibold">Monthly income, expenses, and cashflow</caption><thead><tr><th scope="col">Month</th><th scope="col">Income</th><th scope="col">Expenses</th><th scope="col">Cashflow</th></tr></thead>

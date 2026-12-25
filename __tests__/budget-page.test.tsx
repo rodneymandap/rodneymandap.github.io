@@ -295,6 +295,148 @@ test("keeps all tracker sections available in navigation", async () => {
   }
 });
 
+test("mobile Home uses the dashboard metrics, charts, and transaction entry", async () => {
+  rows.budget_accounts = [{ id: "bank", name: "Bank" }];
+  rows.budget_categories = [{ id: "food", name: "Food" }];
+  rows.budget_transactions = [
+    { id: "income", account_id: "bank", destination_account_id: null, category_id: null, date: "2026-01-01", kind: "income", amount: 10000, description: "Salary" },
+    { id: "expense", account_id: "bank", destination_account_id: null, category_id: "food", date: "2026-01-02", kind: "expense", amount: 2500, description: "Lunch" },
+  ];
+  render(<BudgetApp redesign />);
+  const nav = await screen.findByRole("navigation", { name: "Budget mobile navigation" });
+  fireEvent.click(within(nav).getByRole("button", { name: "Mobile Home" }));
+  const dashboard = document.querySelector<HTMLElement>(".budget-dashboard")!;
+  chooseMonth("Dashboard month", "2026-01");
+  expect(within(dashboard).getByText("Monthly income").parentElement).toHaveTextContent("₱100.00");
+  expect(within(dashboard).getByText("Monthly expense").parentElement).toHaveTextContent("₱25.00");
+  expect(within(dashboard).getByRole("figure", { name: "Net worth by month" })).toBeInTheDocument();
+  expect(within(dashboard).getByRole("figure", { name: "Cashflow by month" })).toBeInTheDocument();
+  expect(within(dashboard).getByRole("figure", { name: "Spending by category" })).toBeInTheDocument();
+  expect(within(dashboard).getByRole("heading", { name: "Upcoming bills and recurring income" })).toBeInTheDocument();
+  expect(within(dashboard).getByRole("heading", { name: "Debt payoff planner" })).toBeInTheDocument();
+  expect(within(dashboard).getByRole("heading", { name: "Savings goals" })).toBeInTheDocument();
+  expect(within(dashboard).getByRole("heading", { name: "Recent transactions" })).toBeInTheDocument();
+  const trigger = within(dashboard).getByRole("button", { name: "Add transaction" });
+  expect(trigger).toHaveClass("budget-mobile-add-transaction");
+  fireEvent.click(trigger);
+  const dialog = screen.getByRole("dialog", { name: "Add transaction" });
+  expect(within(dialog).getByLabelText("Source account")).toHaveValue("bank");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(trigger).toHaveFocus());
+  fireEvent.click(within(dashboard).getByRole("button", { name: "View all goals" }));
+  expect(screen.getByRole("button", { name: "Add a goal" })).toBeInTheDocument();
+  fireEvent.click(within(nav).getByRole("button", { name: "Mobile Home" }));
+  const originalMatchMedia = window.matchMedia;
+  const scrollTo = jest.spyOn(window, "scrollTo").mockImplementation(() => {});
+  Object.defineProperty(window, "matchMedia", { configurable: true, writable: true, value: () => ({ matches: true }) });
+  fireEvent.click(within(document.querySelector<HTMLElement>(".budget-dashboard")!).getByRole("button", { name: "View accounts" }));
+  expect(within(nav).getByRole("button", { name: "Mobile Accounts" })).toHaveAttribute("aria-current", "page");
+  expect(document.querySelector(".budget-mobile-accounts")).toBeInTheDocument();
+  Object.defineProperty(window, "matchMedia", { configurable: true, writable: true, value: originalMatchMedia });
+  scrollTo.mockRestore();
+});
+
+test("redesign mobile navigation uses distinct decorative icons and keeps sections selectable", async () => {
+  render(<BudgetApp redesign />);
+  const nav = await screen.findByRole("navigation", { name: "Budget mobile navigation" });
+  const paths = new Set<string>();
+
+  for (const label of ["Home", "Plan", "Spending", "Accounts", "Reflect"]) {
+    const item = within(nav).getByRole("button", { name: `Mobile ${label}` });
+    const icon = item.querySelector("svg");
+    expect(icon).toHaveAttribute("aria-hidden", "true");
+    const path = icon?.querySelector("path")?.getAttribute("d");
+    expect(path).toBeTruthy();
+    paths.add(path!);
+    fireEvent.click(item);
+    expect(item).toHaveAttribute("aria-current", "page");
+  }
+  expect(paths.size).toBe(5);
+});
+
+test.each([true, false])("mobile plan opens transaction entry and restores focus with account available: %s", async hasAccount => {
+  if (hasAccount) rows.budget_accounts = [{ id: "bank", name: "Bank" }];
+  render(<BudgetApp redesign />);
+  await screen.findByRole("navigation", { name: "Budget mobile navigation" });
+  const plan = document.querySelector<HTMLElement>(".budget-mobile-plan")!;
+  const trigger = within(plan).getByRole("button", { name: "Add transaction" });
+  const appbar = document.querySelector<HTMLElement>(".budget-mobile-appbar")!;
+  expect(within(appbar).queryByRole("button", { name: "Add category" })).not.toBeInTheDocument();
+  expect(within(appbar).queryByRole("button", { name: "Plan menu" })).not.toBeInTheDocument();
+  expect(within(appbar).getByRole("button", { name: /^Choose month/ })).toBeInTheDocument();
+  expect(trigger).toHaveAttribute("aria-controls", "add-transaction-dialog");
+  fireEvent.click(trigger);
+  const dialog = screen.getByRole("dialog", { name: "Add transaction" });
+  if (hasAccount) expect(within(dialog).getByLabelText("Source account")).toHaveValue("bank");
+  else expect(within(dialog).getByText("Add an account before recording a transaction.")).toBeVisible();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(trigger).toHaveFocus());
+  fireEvent.click(screen.getByRole("button", { name: "Mobile Spending" }));
+  expect(document.querySelector(".budget-mobile-appbar")).not.toBeInTheDocument();
+  const spendingTrigger = document.querySelector<HTMLButtonElement>(".budget-mobile-add-transaction")!;
+  expect(spendingTrigger).toHaveAttribute("aria-controls", "add-transaction-dialog");
+  fireEvent.click(spendingTrigger);
+  const spendingDialog = screen.getByRole("dialog", { name: "Add transaction" });
+  if (hasAccount) expect(within(spendingDialog).getByLabelText("Source account")).toHaveValue("bank");
+  else expect(within(spendingDialog).getByText("Add an account before recording a transaction.")).toBeVisible();
+  fireEvent.click(within(spendingDialog).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(spendingTrigger).toHaveFocus());
+  fireEvent.click(screen.getByRole("button", { name: "Mobile Home" }));
+  const homeTrigger = document.querySelector<HTMLButtonElement>(".budget-dashboard .budget-mobile-add-transaction")!;
+  fireEvent.click(homeTrigger);
+  const homeDialog = screen.getByRole("dialog", { name: "Add transaction" });
+  if (hasAccount) expect(within(homeDialog).getByLabelText("Source account")).toHaveValue("bank");
+  else expect(within(homeDialog).getByText("Add an account before recording a transaction.")).toBeVisible();
+  fireEvent.click(within(homeDialog).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(homeTrigger).toHaveFocus());
+});
+
+test("mobile plan month picker selects a budget month", async () => {
+  render(<BudgetApp redesign />);
+  await screen.findByRole("navigation", { name: "Budget mobile navigation" });
+  const appbar = document.querySelector<HTMLElement>(".budget-mobile-appbar")!;
+  const trigger = within(appbar).getByRole("button", { name: /^Choose month/ });
+  fireEvent.click(trigger);
+  const picker = within(appbar).getByRole("dialog", { name: "Choose month picker" });
+  fireEvent.change(within(picker).getByLabelText("Year"), { target: { value: "2020" } });
+  fireEvent.click(within(picker).getByRole("button", { name: "January 2020" }));
+  expect(trigger).toHaveAccessibleName("Choose month January 2020");
+  expect(trigger).toHaveFocus();
+});
+
+test("redesigned transaction actions use accessible icons and respect protected entries", async () => {
+  rows.budget_accounts = [{ id: "bank", name: "Bank" }];
+  rows.budget_transactions = [
+    { id: "expense", account_id: "bank", category_id: null, destination_account_id: null, kind: "expense", date: "2026-01-15", amount: 1000, description: "Lunch" },
+    { id: "opening", account_id: "bank", category_id: null, destination_account_id: null, kind: "income", date: "2026-01-14", amount: 1000, description: "Opening balance", protected_reason: "opening_balance" },
+  ];
+  render(<BudgetApp redesign />);
+  fireEvent.click(await screen.findByRole("button", { name: "Mobile Spending" }));
+  const nav = await screen.findByRole("region", { name: "Transaction register" });
+  for (const name of ["Edit Lunch", "Delete Lunch", "Delete Opening balance"]) {
+    const action = within(nav).getByRole("button", { name });
+    expect(action.textContent).toBe("");
+    expect(action.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+  }
+  expect(within(nav).queryByRole("button", { name: "Edit Opening balance" })).not.toBeInTheDocument();
+  fireEvent.click(within(nav).getByRole("button", { name: "Edit Lunch" }));
+  expect(screen.getByRole("dialog", { name: "Edit transaction" })).toBeVisible();
+});
+
+test("classic account activity uses accessible edit and delete icons", async () => {
+  rows.budget_accounts = [{ id: "bank", name: "Bank" }];
+  rows.budget_transactions = [{ id: "expense", account_id: "bank", category_id: null, destination_account_id: null, kind: "expense", date: "2026-01-15", amount: 1000, description: "Lunch" }];
+  render(<BudgetPage />);
+  await screen.findByRole("heading", { name: "Dashboard" });
+  fireEvent.click(screen.getByRole("button", { name: "transactions" }));
+  expect(screen.getByRole("button", { name: "Edit Lunch" }).querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+  fireEvent.click(screen.getByRole("button", { name: "accounts" }));
+  fireEvent.click(screen.getByRole("button", { name: "View Bank" }));
+  for (const name of ["Edit Lunch", "Delete Lunch"]) {
+    expect(screen.getByRole("button", { name }).querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+  }
+});
+
 test("serves the redesigned plan and account register on the budget route", async () => {
   rows.budget_accounts = [{ id: "bank", name: "Bank", type: "checking", currency_code: "PHP", exchange_rate: 1 }];
   rows.budget_category_groups = [{ id: "general", name: "General", sort_order: 0 }];
@@ -1050,6 +1192,34 @@ test("redesign opens an account register from the sidebar and returns to the pla
   expect(new URLSearchParams(window.location.search).has("budgetAccount")).toBe(false);
 });
 
+test("mobile accounts open details and return to the account list", async () => {
+  const scrollTo = jest.spyOn(window, "scrollTo").mockImplementation(() => {});
+  rows.budget_accounts = [{ id: "bank", name: "Bank", type: "checking" }];
+  render(<BudgetApp redesign />);
+  const nav = await screen.findByRole("navigation", { name: "Budget mobile navigation" });
+  fireEvent.click(within(nav).getByRole("button", { name: "Mobile Accounts" }));
+  const list = document.querySelector<HTMLElement>(".budget-mobile-accounts")!;
+  const account = within(list).getByRole("button", { name: /Bank/ });
+  const emptyDetails = screen.getByRole("complementary", { name: "Account details" });
+  expect(emptyDetails.parentElement).toHaveClass("hidden", "md:grid");
+
+  const group = within(list).getByRole("button", { name: /Cash/ });
+  fireEvent.click(group);
+  expect(group).toHaveAttribute("aria-expanded", "false");
+  expect(within(list).queryByRole("button", { name: /Bank/ })).not.toBeInTheDocument();
+  fireEvent.click(group);
+  fireEvent.click(within(list).getByRole("button", { name: /Bank/ }));
+  expect(account).not.toBeInTheDocument();
+  expect(new URLSearchParams(window.location.search).get("budgetAccount")).toBe("bank");
+  expect(screen.getByRole("complementary", { name: "Account details" })).toHaveTextContent("Bank");
+
+  fireEvent.click(screen.getByRole("button", { name: "‹ All accounts" }));
+  expect(scrollTo).toHaveBeenCalledWith({ top: 0, behavior: "auto" });
+  expect(new URLSearchParams(window.location.search).has("budgetAccount")).toBe(false);
+  expect(within(document.querySelector<HTMLElement>(".budget-mobile-accounts")!).getByRole("button", { name: /Bank/ })).toBeInTheDocument();
+  scrollTo.mockRestore();
+});
+
 test("redesign account groups remain collapsible and selectable", async () => {
   rows.budget_accounts = [{ id: "bank", name: "Bank", type: "checking" }];
   render(<BudgetApp redesign />);
@@ -1101,6 +1271,32 @@ test("redesign prioritizes explicit account links and handles a saved account wi
   window.history.replaceState(null, "", "/");
   render(<BudgetApp redesign />);
   expect(await screen.findByRole("heading", { name: "Plan your budget" })).toBeVisible();
+});
+
+test("redesign mobile transaction card opens the editor and keeps protected entries read-only", async () => {
+  rows.budget_accounts = [{ id: "bank", name: "Bank", type: "checking" }];
+  rows.budget_categories = [{ id: "food", name: "Food", group_id: "general", target_amount: null, target_period: null }];
+  rows.budget_transactions = [
+    { id: "expense", account_id: "bank", category_id: "food", destination_account_id: null, kind: "expense", date: "2026-01-15", amount: 1000, description: "Lunch", payee: "Market" },
+    { id: "balance", account_id: "bank", category_id: null, destination_account_id: null, kind: "adjustment", adjustment_direction: "increase", date: "2026-01-14", amount: 500, description: "Balance", payee: null },
+  ];
+  render(<BudgetApp redesign />);
+  const nav = await screen.findByRole("navigation", { name: "Budget planner sections" });
+  fireEvent.click(within(nav).getByRole("button", { name: "All Accounts" }));
+
+  const card = screen.getByRole("button", { name: "Open Lunch transaction" });
+  const row = card.closest("tr")!;
+  expect(within(row).getByText("Food", { selector: "span.md\\:hidden" })).toBeInTheDocument();
+  expect(within(row).getByLabelText("Category for Lunch on 2026-01-15")).toHaveClass("hidden", "md:block");
+  expect(within(row).getByRole("button", { name: "Edit Lunch" })).toHaveClass("hidden", "md:inline-grid");
+  expect(within(row).getByRole("button", { name: "Delete Lunch" })).toHaveClass("hidden", "md:inline-grid");
+  fireEvent.click(card);
+  const dialog = screen.getByRole("dialog", { name: "Edit transaction" });
+  expect(within(dialog).getByLabelText("Category")).toHaveValue("food");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Close dialog" }));
+  await waitFor(() => expect(card).toHaveFocus());
+  expect(screen.queryByRole("button", { name: "Open Balance transaction" })).not.toBeInTheDocument();
+  expect(screen.getByText("Protected balance entry")).toBeInTheDocument();
 });
 
 test("redesign consolidates all and individual account registers with scoped filters and transfers", async () => {
@@ -2356,6 +2552,30 @@ test("opens transaction entry from the transaction list and restores focus on Es
   expect(screen.getByLabelText("Source account")).toHaveFocus();
   fireEvent(screen.getByRole("dialog"), new Event("cancel", { bubbles: false, cancelable: true }));
   expect(trigger).toHaveFocus();
+});
+
+test("mobile Reflect keeps report filters, details, and data tables usable", async () => {
+  rows.budget_accounts = [{ id: "bank", name: "Bank", type: "checking" }];
+  rows.budget_categories = [{ id: "food", name: "Groceries" }];
+  rows.budget_transactions = [
+    { id: "expense", account_id: "bank", date: "2026-01-02", kind: "expense", category_id: "food", amount: 2500, payee: "Market", description: "Groceries" },
+  ];
+  render(<BudgetApp redesign />);
+  const nav = await screen.findByRole("navigation", { name: "Budget mobile navigation" });
+  fireEvent.click(within(nav).getByRole("button", { name: "Mobile Reflect" }));
+  expect(document.querySelector(".budget-mobile-view-reports")).toBeInTheDocument();
+  expect(document.querySelector(".budget-mobile-appbar")).not.toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Reports" })).toHaveClass("sr-only", "md:not-sr-only");
+  fireEvent.click(screen.getByText("How reports are calculated"));
+  expect(screen.getByText(/Existing entries without known historical rates/)).toBeVisible();
+  fireEvent.change(screen.getByLabelText("Date range"), { target: { value: "custom" } });
+  fireEvent.change(screen.getByLabelText("Start date"), { target: { value: "2026-01-01" } });
+  fireEvent.change(screen.getByLabelText("End date"), { target: { value: "2026-01-31" } });
+  const figure = screen.getByRole("figure", { name: "Top payees by expense" });
+  fireEvent.click(within(figure).getByText("View data table"));
+  expect(within(figure).getByRole("table", { name: "Top payees by expense" })).toHaveTextContent("Market");
+  fireEvent.change(screen.getByLabelText("End date"), { target: { value: "2025-12-31" } });
+  expect(screen.getByRole("alert")).toHaveTextContent("Choose a valid start date");
 });
 
 test("shows selectable reports with accessible tables and transfer-free cashflow", async () => {

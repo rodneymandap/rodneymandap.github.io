@@ -315,11 +315,18 @@ progress[value]::-moz-progress-bar {
   .budget-app[data-budget-redesign="true"] .budget-mobile-chrome {
     position: relative;
     z-index: 20;
-    height: 172px;
+    height: 142px;
   }
 
   .budget-app[data-budget-redesign="true"].budget-mobile-view-budget .budget-mobile-chrome {
-    height: 96px;
+    height: 66px;
+  }
+
+  .budget-app[data-budget-redesign="true"].budget-mobile-view-transactions .budget-mobile-chrome,
+  .budget-app[data-budget-redesign="true"].budget-mobile-view-dashboard .budget-mobile-chrome,
+  .budget-app[data-budget-redesign="true"].budget-mobile-view-reports .budget-mobile-chrome {
+    display: flow-root;
+    height: auto;
   }
 
   .budget-mobile-clear-filter {
@@ -334,40 +341,21 @@ progress[value]::-moz-progress-bar {
     font-weight: 700;
   }
 
-  .budget-mobile-status {
-    display: flex;
-    height: 38px;
-    align-items: center;
-    justify-content: space-between;
-    padding: 0 20px 0 32px;
-    font-size: 17px;
-    font-weight: 800;
-  }
-
-  .budget-mobile-status-icons {
-    font-size: 12px;
-    letter-spacing: 2px;
-  }
-
   .budget-mobile-appbar {
-    display: grid;
-    grid-template-columns: 1fr auto 1fr;
-    height: 58px;
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    height: 66px;
     align-items: center;
-    padding: 0 16px;
+    padding: 8px 16px 0;
   }
 
-  .budget-mobile-appbar > :first-child {
-    justify-self: start;
-  }
-
-  .budget-mobile-appbar > :last-child {
-    justify-self: end;
+  .budget-mobile-view-budget .budget-mobile-appbar {
+    justify-content: center;
   }
 
   .budget-mobile-appbar-action,
-  .budget-mobile-icon,
-  .budget-mobile-pill {
+  .budget-mobile-icon {
     display: inline-grid;
     min-height: 52px;
     min-width: 52px;
@@ -379,40 +367,21 @@ progress[value]::-moz-progress-bar {
     box-shadow: inset 0 1px rgba(255, 255, 255, 0.04);
   }
 
-  .budget-mobile-toolbar {
-    display: flex;
-  }
-
-  .budget-mobile-toolbar .budget-mobile-icon + .budget-mobile-icon {
-    margin-left: 7px;
-  }
-
-  .budget-mobile-pill {
-    min-width: 112px;
-    font-size: 19px;
-  }
-
   .budget-mobile-month {
-    grid-column: 2;
-    width: 160px;
+    min-width: 0;
+    width: 208px;
+    max-width: 100%;
+  }
+
+  .budget-app .budget-mobile-month > div > button {
+    height: 52px;
     border: 1px solid #4b4d72;
     border-radius: 999px;
     background: #17182e;
     color: #f2f1fb;
     padding: 8px 10px;
-    font-size: 23px;
+    font-size: 16px;
     font-weight: 700;
-  }
-
-  .budget-mobile-mark {
-    display: grid;
-    height: 52px;
-    width: 52px;
-    place-items: center;
-    border-radius: 50%;
-    background: #525cbd;
-    color: white;
-    font-size: 24px;
   }
 
   .budget-mobile-heading {
@@ -466,93 +435,109 @@ progress[value]::-moz-progress-bar {
     line-height: 1;
   }
 
-  .budget-mobile-view-dashboard section > .budget-mobile-dashboard ~ *,
   .budget-mobile-view-budget section > .budget-mobile-plan ~ * {
     display: none;
   }
 
-  .budget-mobile-dashboard,
   .budget-mobile-plan,
   .budget-mobile-accounts {
     padding: 0 16px 104px;
   }
 
-  .budget-mobile-welcome,
-  .budget-mobile-ready-banner,
-  .budget-mobile-summary-row,
-  .budget-mobile-ready-row {
-    width: 100%;
+  .budget-mobile-plan {
+    padding-top: 16px;
+    padding-bottom: calc(180px + env(safe-area-inset-bottom, 0px));
   }
 
-  .budget-mobile-welcome {
-    display: grid;
-    gap: 8px;
-    border-radius: 30px;
-    background: linear-gradient(135deg, #172347, #1a6d70);
-    padding: 24px;
+  .budget-mobile-view-dashboard > div.w-full > div.grid {
+    padding: 0 16px calc(110px + env(safe-area-inset-bottom, 0px));
   }
 
-  .budget-mobile-welcome p {
-    font-size: 19px;
-    font-weight: 800;
+  .budget-app[data-budget-redesign="true"].budget-mobile-view-goals .budget-mobile-chrome {
+    display: none;
   }
 
-  .budget-mobile-welcome span {
-    color: #cbd4ee;
+  .budget-mobile-view-goals > div.w-full > div.grid {
+    padding: 18px 16px calc(110px + env(safe-area-inset-bottom, 0px));
   }
 
-  .budget-mobile-summary-row,
-  .budget-mobile-ready-row {
-    display: grid;
-    grid-template-columns: 52px 1fr auto;
+  .budget-dashboard-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .budget-dashboard-metrics > div:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .budget-dashboard-metrics > div:last-child {
+    grid-column: auto;
+  }
+
+  .budget-dashboard-metrics > div:nth-child(-n + 3) {
+    border-bottom: 1px solid #283a60;
+  }
+
+  .budget-dashboard-metrics > div:nth-child(2),
+  .budget-dashboard-metrics > div:nth-child(4) {
+    border-right: 1px solid #283a60;
+  }
+
+  .budget-dashboard-metrics dd {
+    overflow-wrap: anywhere;
+  }
+
+  .budget-mobile-add-transaction {
+    position: fixed;
+    z-index: 35;
+    right: 24px;
+    bottom: calc(106px + env(safe-area-inset-bottom, 0px));
+    display: inline-flex;
+    min-height: 52px;
     align-items: center;
-    min-height: 72px;
-    border: 0;
-    border-bottom: 1px solid #242a43;
-    background: transparent;
-    color: #f2f1fb;
-    text-align: left;
+    gap: 8px;
+    border: 1px solid #9295e4;
+    border-radius: 999px;
+    background: #5357a3;
+    color: #fff;
+    padding: 0 18px;
+    font-size: 14px;
+    font-weight: 700;
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
   }
 
-  .budget-mobile-summary-row b,
-  .budget-mobile-ready-row strong {
-    color: #f2f1fb;
+  .budget-mobile-add-transaction span {
+    font-size: 22px;
+    line-height: 1;
   }
 
-  .budget-mobile-summary-row b {
-    display: grid;
-    height: 38px;
-    width: 38px;
-    place-items: center;
-    border-radius: 12px;
-    background: #24275e;
+  .budget-mobile-add-transaction:focus-visible {
+    outline: 2px solid #c4c6ff;
+    outline-offset: 3px;
   }
 
-  .budget-mobile-summary-row strong,
-  .budget-mobile-ready-row em {
-    color: #8588ff;
-    font-style: normal;
-  }
-
-  .budget-mobile-ready-row {
-    grid-template-columns: 112px 1fr auto;
+  .budget-mobile-add-transaction:disabled {
+    opacity: 0.5;
   }
 
   .budget-mobile-ready-banner {
     display: grid;
-    grid-template-columns: auto 1fr auto;
+    width: 100%;
+    grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto;
     align-items: center;
-    min-height: 96px;
+    gap: 12px;
+    min-height: 80px;
     border: 0;
     border-radius: 999px;
     background: #79c820;
     color: #101400;
-    padding: 0 28px;
+    padding: 16px 20px;
+    text-align: left;
   }
 
   .budget-mobile-ready-banner strong {
-    margin-right: 12px;
-    font-size: 20px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-size: clamp(16px, 5vw, 20px);
   }
 
   .budget-mobile-ready-banner em {
@@ -564,11 +549,12 @@ progress[value]::-moz-progress-bar {
     display: grid;
     grid-template-columns: 44px 1fr auto;
     width: 100%;
-    min-height: 72px;
+    min-height: 64px;
     align-items: center;
     border: 0;
     background: transparent;
     color: #f2f1fb;
+    text-align: left;
   }
 
   .budget-mobile-overspent b {
@@ -587,7 +573,7 @@ progress[value]::-moz-progress-bar {
   .budget-mobile-category-detail {
     position: sticky;
     z-index: 30;
-    bottom: 100px;
+    bottom: calc(170px + env(safe-area-inset-bottom, 0px));
     margin: 12px 0 104px;
     border: 1px solid #515680;
     border-radius: 24px;
@@ -653,9 +639,20 @@ progress[value]::-moz-progress-bar {
     min-height: 64px;
   }
 
+  .budget-mobile-category-heading {
+    min-height: 56px;
+  }
+
   .budget-mobile-category-row {
-    grid-template-columns: 52px 1fr auto;
-    min-height: 68px;
+    grid-template-columns: 52px minmax(0, 1fr) auto;
+    gap: 4px;
+    min-height: 60px;
+    padding: 6px 0;
+  }
+
+  .budget-mobile-category-row > span:nth-child(2) {
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
 
   .budget-mobile-category-row strong,
@@ -678,17 +675,36 @@ progress[value]::-moz-progress-bar {
   }
 
   .budget-mobile-account-heading {
+    grid-template-columns: 28px minmax(0, 1fr) auto;
+    gap: 8px;
     padding: 0 4px;
   }
 
   .budget-mobile-account-heading em {
+    max-width: 42vw;
     color: #bfc1d3;
     font-style: normal;
+    overflow-wrap: anywhere;
+    text-align: right;
   }
 
   .budget-mobile-account-row {
-    grid-template-columns: 12px 52px 1fr auto 18px;
-    min-height: 74px;
+    grid-template-columns: 8px 40px minmax(0, 1fr) minmax(0, 40%) 12px;
+    gap: 8px;
+    min-height: 64px;
+    padding: 8px 0;
+  }
+
+  .budget-mobile-account-row > span:nth-child(3),
+  .budget-mobile-account-row strong {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .budget-mobile-account-row strong {
+    justify-self: end;
+    max-width: 100%;
+    text-align: right;
   }
 
   .budget-mobile-account-dot {
@@ -703,7 +719,7 @@ progress[value]::-moz-progress-bar {
   }
 
   .budget-mobile-view-transactions > div.w-full > div.grid {
-    padding: 0 16px 104px;
+    padding: 0 16px calc(180px + env(safe-area-inset-bottom, 0px));
   }
 
   .budget-mobile-view-transactions section[aria-label="Transaction register"] {
@@ -723,11 +739,56 @@ progress[value]::-moz-progress-bar {
     background: transparent;
   }
 
-  .budget-mobile-view-reflect > div.w-full > div.grid {
-    padding: 0 16px 104px;
+  .budget-mobile-view-reports > div.w-full > div.grid {
+    padding: 0 16px calc(110px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .budget-mobile-view-reports .budget-reports-header {
+    align-items: flex-start;
+    gap: 8px;
+  }
+
+  .budget-mobile-view-reports .budget-reports-filters {
+    padding: 16px;
+  }
+
+  .budget-mobile-view-reports .budget-reports-filters label {
+    min-width: 0;
+    flex-basis: 100%;
+  }
+
+  .budget-mobile-view-reports .budget-reports-filters input {
+    max-width: 100%;
   }
 
   .budget-mobile-view-accounts > div.w-full > div.grid {
-    padding-bottom: 104px;
+    padding: 0 16px calc(104px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .budget-mobile-accounts {
+    padding: 0;
+  }
+}
+
+@media screen and (max-width: 767px) {
+  .budget-mobile-view-reports .budget-reports-print {
+    --budget-report-color-0: #75a7ff;
+    --budget-report-color-1: #34d399;
+    --budget-report-color-2: #fbbf24;
+    --budget-report-color-3: #c084fc;
+    --budget-report-color-4: #fb7185;
+    --budget-report-color-5: #22d3ee;
+    --budget-report-color-6: #fb923c;
+    --budget-report-color-7: #818cf8;
+    --budget-report-color-8: #4ade80;
+    --budget-report-color-9: #e879f9;
+  }
+
+  .budget-mobile-view-reports .recharts-cartesian-axis-tick-value {
+    fill: #b8c5da !important;
+  }
+
+  .budget-mobile-view-reports .recharts-legend-item-text {
+    color: #d7e2f5 !important;
   }
 }
