@@ -43,6 +43,7 @@ GRANT USAGE ON SCHEMA auth TO authenticated;
 \ir ../../drizzle/0019_yielding_jack_power.sql
 \ir ../../drizzle/0020_mcp_write_rpcs.sql
 \ir ../../drizzle/0025_mcp_update_transactions.sql
+\ir ../../drizzle/0027_mcp_write_grant_permissions.sql
 
 INSERT INTO auth.users VALUES
   ('00000000-0000-4000-8000-000000000001'),
@@ -53,6 +54,7 @@ INSERT INTO budget_owners VALUES
   ('00000000-0000-4000-8000-000000000002');
 INSERT INTO budget_accounts (id, user_id, name) VALUES
   ('10000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000001', 'Owner account'),
+  ('10000000-0000-4000-8000-000000000003', '00000000-0000-4000-8000-000000000001', 'Unapproved account'),
   ('10000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000002', 'Other account');
 INSERT INTO budget_mcp_write_grants (user_id, client_id, operation, resource_type, resource_id)
 VALUES
@@ -66,7 +68,8 @@ DECLARE payload jsonb := '{"account_id":"10000000-0000-4000-8000-000000000001","
   preview jsonb; result jsonb; replay jsonb;
   update_payload jsonb; update_preview jsonb; update_result jsonb;
 BEGIN
-  IF (SELECT count(*) FROM budget_accounts) <> 1 THEN RAISE EXCEPTION 'owner isolation failed'; END IF;
+  IF (SELECT count(*) FROM budget_accounts) <> 2 THEN RAISE EXCEPTION 'owner isolation failed'; END IF;
+  IF (SELECT count(*) FROM budget_mcp_write_grants) <> 0 THEN RAISE EXCEPTION 'OAuth client can inspect write grants'; END IF;
   BEGIN
     INSERT INTO budget_accounts (name) VALUES ('Forbidden direct OAuth write');
     RAISE EXCEPTION 'OAuth insert unexpectedly succeeded';
@@ -92,6 +95,23 @@ BEGIN
   IF public.preview_budget_mcp_create_transaction(payload || '{"account_id":"10000000-0000-4000-8000-000000000002"}')->'error'->>'code' <> 'conflict' THEN
     RAISE EXCEPTION 'cross-owner write not rejected';
   END IF;
+  PERFORM set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-000000000001","client_id":"read-only-client"}', true);
+  IF (SELECT count(*) FROM budget_accounts) <> 2 THEN
+    RAISE EXCEPTION 'read-only client lost account access';
+  END IF;
+  preview := public.preview_budget_mcp_create_transaction(payload);
+  IF preview->'error'->>'code' <> 'authentication'
+     OR preview->'error'->>'message' <> 'This OAuth client is not authorized for the resource.'
+     OR (SELECT count(*) FROM budget_transactions) <> 1 THEN
+    RAISE EXCEPTION 'client without a transaction-write grant was not denied: %', preview;
+  END IF;
+  PERFORM set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-000000000001","client_id":"test-client"}', true);
+  preview := public.preview_budget_mcp_create_transaction(payload || '{"account_id":"10000000-0000-4000-8000-000000000003"}');
+  IF preview->'error'->>'code' <> 'authentication'
+     OR preview->'error'->>'message' <> 'This OAuth client is not authorized for the resource.'
+     OR (SELECT count(*) FROM budget_transactions) <> 1 THEN
+    RAISE EXCEPTION 'client without a grant for the selected account was not denied: %', preview;
+  END IF;
   update_payload := jsonb_build_object(
     'transaction_id', result->'result'->>'transaction_id',
     'account_id', '10000000-0000-4000-8000-000000000001',
@@ -110,6 +130,14 @@ BEGIN
   replay := public.execute_budget_mcp_update_transaction((update_preview->>'confirmation_token')::uuid, 'update-key-001', update_payload);
   IF update_result->>'ok' <> 'true' OR replay->>'idempotent_replay' <> 'true' THEN
     RAISE EXCEPTION 'update or idempotent replay failed: %, %', update_result, replay;
+  END IF;
+  PERFORM set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-000000000001"}', true);
+  UPDATE budget_mcp_write_grants SET revoked_at = now()
+  WHERE user_id = auth.uid() AND client_id = 'test-client' AND operation = 'create_transaction';
+  PERFORM set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-000000000001","client_id":"test-client"}', true);
+  preview := public.preview_budget_mcp_create_transaction(payload);
+  IF preview->'error'->>'code' <> 'authentication' THEN
+    RAISE EXCEPTION 'revoked transaction-write grant was not denied: %', preview;
   END IF;
 END $$;
 SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-000000000003","client_id":"test-client"}', true);

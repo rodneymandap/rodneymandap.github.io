@@ -8,7 +8,11 @@ import { createBudgetMcpServer } from "../lib/mcp-budget";
 import { GET, POST } from "../app/api/mcp/[[...path]]/route";
 
 jest.mock("std-env", () => ({ runtime: "node" }));
-jest.mock("jose", () => ({ createRemoteJWKSet: jest.fn(), jwtVerify: jest.fn() }));
+jest.mock("jose", () => ({
+  createRemoteJWKSet: jest.fn(),
+  decodeProtectedHeader: jest.fn(() => ({ alg: "RS256", kid: "test-key" })),
+  jwtVerify: jest.fn(),
+}));
 
 const accountId = "10000000-0000-4000-8000-000000000001";
 const rows: Record<string, Record<string, unknown>[]> = {
@@ -149,5 +153,29 @@ describe("MCP resource authentication", () => {
     expect(response.status).toBe(401);
     expect(response.headers.get("location")).toBeNull();
     expect((await GET(new Request("http://localhost:3000/api/mcp/"))).status).toBe(404);
+  });
+
+  it("rejects a token whose audience does not match the authenticated Supabase resource", async () => {
+    const { jwtVerify } = require("jose") as { jwtVerify: jest.Mock };
+    jwtVerify.mockRejectedValueOnce(Object.assign(new Error("Unexpected JWT audience"), {
+      code: "ERR_JWT_CLAIM_VALIDATION_FAILED",
+    }));
+    const response = await POST(new Request("http://localhost:3000/api/mcp", {
+      method: "POST",
+      headers: { authorization: ["Bearer", "test-audience-token"].join(" "), "content-type": "application/json" },
+      body: "{}",
+    }));
+    expect(response.status).toBe(401);
+    expect(jwtVerify).toHaveBeenCalledWith(
+      "test-audience-token",
+      undefined,
+      expect.objectContaining({ audience: "authenticated", issuer: "https://example.test/auth/v1" }),
+    );
+  });
+
+  it("rejects an MCP resource URL that does not identify the canonical endpoint", async () => {
+    process.env.MCP_RESOURCE_URL = "https://example.test/api/other";
+    const response = await GET(new Request("http://localhost:3000/api/mcp"));
+    expect(response.status).toBe(503);
   });
 });

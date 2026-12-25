@@ -1,0 +1,2 @@
+CREATE POLICY "oauth_read_only_select" ON "budget_mcp_write_grants" AS RESTRICTIVE FOR SELECT TO "authenticated" USING ((auth.jwt() ->> 'client_id') is null);--> statement-breakpoint
+GRANT SELECT, INSERT, UPDATE ON TABLE "budget_mcp_write_grants" TO "authenticated";
