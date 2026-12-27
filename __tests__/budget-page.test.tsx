@@ -453,6 +453,77 @@ test("serves the redesigned plan and account register on the budget route", asyn
   expect(new URLSearchParams(window.location.search).get("view")).toBe("transactions");
 });
 
+test("removes decorative icons from account and category rows while keeping status indicators", async () => {
+  rows.budget_accounts = [{ id: "bank", name: "Bank", type: "checking", currency_code: "PHP", exchange_rate: 1 }];
+  rows.budget_category_groups = [{ id: "general", name: "General", sort_order: 0 }];
+  rows.budget_categories = [{ id: "food", name: "🛒 Groceries", group_id: "general", sort_order: 0 }];
+  const { container, unmount } = render(<BudgetApp redesign />);
+  const nav = await screen.findByRole("navigation", { name: "Budget mobile navigation" });
+
+  fireEvent.click(within(nav).getByRole("button", { name: "Mobile Plan" }));
+  const mobileCategory = container.querySelector(".budget-mobile-category-row");
+  expect(mobileCategory).toHaveTextContent("🛒 Groceries");
+  expect(mobileCategory?.querySelector(".h-10.w-10")).not.toBeInTheDocument();
+
+  fireEvent.click(within(nav).getByRole("button", { name: "Mobile Accounts" }));
+  const mobileAccount = container.querySelector(".budget-mobile-account-row");
+  expect(mobileAccount).toHaveTextContent("Bank");
+  expect(mobileAccount?.querySelector(".budget-mobile-account-dot")).toBeInTheDocument();
+  expect(mobileAccount?.querySelector(".h-10.w-10")).not.toBeInTheDocument();
+
+  unmount();
+  window.history.replaceState(null, "", "/");
+  window.localStorage.clear();
+  window.sessionStorage.clear();
+  render(<BudgetPage />);
+  await screen.findByRole("heading", { name: "Dashboard" });
+  fireEvent.click(screen.getByRole("button", { name: "budget" }));
+  const classicCategory = document.querySelector('[data-budget-category="food"]');
+  expect(classicCategory).toHaveTextContent("🛒 Groceries");
+  expect(classicCategory?.querySelector(".h-9.w-9")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "accounts" }));
+  const classicAccount = screen.getByRole("button", { name: "View Bank" });
+  expect(classicAccount.querySelector(".h-10.w-10")).not.toBeInTheDocument();
+});
+
+test("creates, edits, and reloads category names with emoji and text emoticons", async () => {
+  rows.budget_category_groups = [{ id: "general", name: "General", sort_order: 0 }];
+  const { unmount } = render(<BudgetPage />);
+  await screen.findByRole("heading", { name: "Dashboard" });
+  fireEvent.click(screen.getByRole("button", { name: "budget" }));
+
+  fireEvent.click(screen.getByRole("button", { name: "Add a category" }));
+  fireEvent.change(screen.getByLabelText("New category name"), { target: { value: "🛒 Groceries" } });
+  fireEvent.click(screen.getByRole("button", { name: "Add category" }));
+  await screen.findByRole("button", { name: "Edit category name: 🛒 Groceries" });
+  const category = rows.budget_categories.find(row => row.name === "🛒 Groceries")!;
+  const categoryId = category.id;
+
+  fireEvent.click(screen.getByRole("button", { name: "Edit category name: 🛒 Groceries" }));
+  const emojiName = screen.getByRole("textbox", { name: "Category name for 🛒 Groceries" });
+  fireEvent.change(emojiName, { target: { value: ":) Fun" } });
+  fireEvent.keyDown(emojiName, { key: "Enter" });
+  await screen.findByRole("button", { name: "Edit category name: :) Fun" });
+  expect(rows.budget_categories.find(row => row.id === categoryId)?.name).toBe(":) Fun");
+
+  unmount();
+  window.history.replaceState(null, "", "/");
+  window.localStorage.clear();
+  window.sessionStorage.clear();
+  render(<BudgetPage />);
+  await screen.findByRole("heading", { name: "Dashboard" });
+  fireEvent.click(screen.getByRole("button", { name: "budget" }));
+  await screen.findByRole("button", { name: "Edit category name: :) Fun" });
+  expect(rows.budget_categories.find(row => row.id === categoryId)?.name).toBe(":) Fun");
+
+  fireEvent.click(screen.getByRole("button", { name: "Edit category name: :) Fun" }));
+  const emoticonName = screen.getByRole("textbox", { name: "Category name for :) Fun" });
+  fireEvent.change(emoticonName, { target: { value: "Fun" } });
+  fireEvent.keyDown(emoticonName, { key: "Enter" });
+  await screen.findByRole("button", { name: "Edit category name: Fun" });
+  expect(rows.budget_categories.find(row => row.id === categoryId)?.name).toBe("Fun");
+});
+
 test("retains the active section and unsaved settings through tab returns and same-user token refreshes", async () => {
   render(<BudgetPage />);
   await screen.findByRole("heading", { name: "Dashboard" });
