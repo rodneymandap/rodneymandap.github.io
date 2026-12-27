@@ -497,6 +497,49 @@ test("resets the active section when signing out", async () => {
   await waitFor(() => expect(window.sessionStorage.getItem("budget-tracker-view")).toBe("dashboard"));
 });
 
+test("shows readable card payment names across Plan and transaction filters without changing stored data", async () => {
+  const firstId = "11111111-1111-4111-8111-111111111111";
+  const secondId = "22222222-2222-4222-8222-222222222222";
+  rows.budget_accounts = [
+    { id: firstId, name: "Example CC", type: "credit_card" },
+    { id: secondId, name: "Example CC", type: "credit_card" },
+  ];
+  rows.budget_category_groups = [{ id: "cards", name: "Credit Card Payments", sort_order: 0, system_key: "credit_card_payments" }];
+  rows.budget_categories = [
+    { id: "payment-1", name: `Example CC payment ${firstId}`, group_id: "cards", sort_order: 0, target_amount: null, target_period: null, credit_card_account_id: firstId },
+    { id: "payment-2", name: `Example CC payment ${secondId}`, group_id: "cards", sort_order: 1, target_amount: null, target_period: null, credit_card_account_id: secondId },
+  ];
+  const originalCategories = rows.budget_categories.map(category => ({ ...category }));
+  const month = `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, "0")}-01`;
+  rows.budget_assignments = [{ category_id: "payment-1", month, amount: 5000 }];
+
+  render(<BudgetApp redesign />);
+  const mobilePlan = await waitFor(() => {
+    const plan = document.querySelector<HTMLElement>(".budget-mobile-plan");
+    expect(plan).toBeInTheDocument();
+    expect(within(plan!).getAllByText("Example CC Payment")).toHaveLength(2);
+    return plan!;
+  });
+  fireEvent.click(within(mobilePlan).getAllByRole("button", { name: /Example CC Payment/ })[0]);
+  const details = within(mobilePlan).getByRole("region", { name: "Example CC Payment details" });
+  expect(within(details).getByLabelText("Assignment for Example CC Payment")).toHaveValue("50.00");
+  expect(screen.getAllByRole("row", { name: "Category Example CC Payment" })).toHaveLength(2);
+  expect(screen.getAllByRole("button", { name: "Edit assignment for Example CC Payment" })).toHaveLength(2);
+  for (const id of [firstId, secondId]) {
+    expect(document.body).not.toHaveTextContent(id);
+    expect(document.querySelector(`[aria-label*="${id}"]`)).not.toBeInTheDocument();
+  }
+
+  fireEvent.click(screen.getByRole("button", { name: "Mobile Spending" }));
+  const filter = screen.getByLabelText("Filter category");
+  expect(within(filter).getAllByRole("option", { name: "Example CC Payment" })).toHaveLength(2);
+  expect(filter).not.toHaveTextContent(firstId);
+  expect(filter).not.toHaveTextContent(secondId);
+  expect(rows.budget_categories).toEqual(originalCategories);
+  expect(rows.budget_assignments).toEqual([{ category_id: "payment-1", month, amount: 5000 }]);
+  expect(rows.budget_transactions).toEqual([]);
+});
+
 test("shows linked card reserves, debt and unfunded amounts in the budget", async () => {
   rows.budget_accounts = [
     { id: "bank", name: "Checking", type: "checking" },
