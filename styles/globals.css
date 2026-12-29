@@ -420,7 +420,7 @@ progress[value]::-moz-progress-bar {
     border-radius: 999px;
     background: transparent;
     color: #edf1ff;
-    font-size: 12px;
+    font-size: clamp(10px, 3.2vw, 12px);
     line-height: 1.1;
   }
 
