@@ -1063,15 +1063,17 @@ export function BudgetApp({ redesign = false }: { redesign?: boolean } = {}) {
     const focusLabel = focused?.getAttribute("aria-label");
     setBusy(true);
     setError("");
+    let saved = false;
     try {
       const result = await client.rpc(action, args);
       if (result.error) throw new Error(result.error.message);
+      saved = true;
       await load();
       onSuccess?.();
       setReorderAnnouncement(announcement);
     } catch (reorderError) {
-      setError(reorderError instanceof Error ? reorderError.message : "The order could not be saved.");
-      setReorderAnnouncement("The order was not changed.");
+      setError(saved ? "The order was saved, but the plan could not be refreshed. Reload to confirm the order." : reorderError instanceof Error ? reorderError.message : "The order could not be saved.");
+      setReorderAnnouncement(saved ? "Reload to confirm the saved order." : "The order was not changed.");
     } finally {
       setBusy(false);
       if (focusId) requestAnimationFrame(() => {

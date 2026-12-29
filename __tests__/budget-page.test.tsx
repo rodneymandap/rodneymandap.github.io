@@ -581,6 +581,34 @@ test("mobile drag handles move a category into an empty group", async () => {
   expect(mockClient.rpc).toHaveBeenCalledWith("move_budget_category", expect.objectContaining({ p_category_id: "food", p_expected_target_ids: [] }));
 });
 
+test("mobile reorder auto-scrolls long lists while dragging", async () => {
+  rows.budget_category_groups = [{ id: "needs", name: "Needs", sort_order: 0 }];
+  rows.budget_categories = Array.from({ length: 30 }, (_, index) => ({ id: `c${index}`, name: `Category ${index}`, group_id: "needs", sort_order: index }));
+  render(<BudgetApp redesign />);
+  await screen.findByRole("navigation", { name: "Budget mobile navigation" });
+  fireEvent.click(screen.getByRole("button", { name: "Plan actions" }));
+  fireEvent.click(screen.getByRole("button", { name: "Reorder categories" }));
+  const dialog = screen.getByRole("dialog", { name: "Reorder categories" });
+  const scroll = dialog.querySelector<HTMLElement>(".budget-mobile-plan-dialog-scroll")!;
+  jest.spyOn(scroll, "getBoundingClientRect").mockReturnValue({ top: 100, bottom: 500, height: 400 } as DOMRect);
+  const scrollBy = jest.fn();
+  scroll.scrollBy = scrollBy;
+  const original = document.elementFromPoint;
+  Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => null });
+  const pointer = (target: Node | Window, type: string, y: number) => {
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: 20, clientY: y });
+    Object.defineProperty(event, "pointerId", { value: 1 });
+    fireEvent(target, event);
+  };
+  pointer(within(dialog).getByRole("button", { name: "Drag category Category 0" }), "pointerdown", 200);
+  pointer(window, "pointermove", 490);
+  await waitFor(() => expect(scrollBy).toHaveBeenCalledWith(0, 12));
+  pointer(window, "pointercancel", 490);
+  if (original) Object.defineProperty(document, "elementFromPoint", { configurable: true, value: original });
+  else delete (document as Partial<Document>).elementFromPoint;
+  expect(within(dialog).getByText("The order was not changed.")).toBeInTheDocument();
+});
+
 test("mobile category details preserve drafts, show spending insights, and return focus to the plan", async () => {
   rows.budget_category_groups = [{ id: "general", name: "General" }];
   rows.budget_categories = [{ id: "food", name: "🛒 Food", group_id: "general", description: "", notes: "", target_amount: null, target_period: null, warning_threshold: 75 }];
