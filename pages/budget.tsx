@@ -349,6 +349,11 @@ export function BudgetApp({ redesign = false }: { redesign?: boolean } = {}) {
   const createTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [selectedCategory, setSelectedCategory] = useState("");
   const categoryDetailsRef = useRef<HTMLElement>(null);
+  const mobileCategoryDialogRef = useRef<HTMLDialogElement>(null);
+  const mobileCategoryTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const mobileTargetWasOpen = useRef(false);
+  const [mobileCategoryOpen, setMobileCategoryOpen] = useState(false);
+  const [mobileTargetOpen, setMobileTargetOpen] = useState(false);
   const [detailName, setDetailName] = useState("");
   const [detailIcon, setDetailIcon] = useState<BudgetIcon>("tag");
   const [detailColor, setDetailColor] = useState<BudgetColor>("blue");
@@ -625,10 +630,32 @@ export function BudgetApp({ redesign = false }: { redesign?: boolean } = {}) {
   }, [checking, userId, load, redesign]);
 
   useEffect(() => {
-    if (selectedCategory && typeof window.matchMedia === "function" && window.matchMedia("(max-width: 1279px)").matches) {
+    if (selectedCategory && !mobileCategoryOpen && typeof window.matchMedia === "function" && window.matchMedia("(max-width: 1279px)").matches) {
       categoryDetailsRef.current?.scrollIntoView({ block: "start" });
     }
-  }, [selectedCategory]);
+  }, [selectedCategory, mobileCategoryOpen]);
+
+  useEffect(() => {
+    const dialog = mobileCategoryDialogRef.current;
+    if (!dialog) return;
+    if (mobileCategoryOpen && !dialog.open) {
+      dialog.showModal();
+      dialog.querySelector<HTMLButtonElement>("button")?.focus();
+    } else if (!mobileCategoryOpen && dialog.open) {
+      dialog.close();
+      mobileCategoryTriggerRef.current?.focus({ preventScroll: true });
+      mobileCategoryTriggerRef.current = null;
+    }
+  }, [mobileCategoryOpen]);
+
+  useEffect(() => {
+    if (mobileCategoryOpen && mobileTargetOpen) {
+      mobileCategoryDialogRef.current?.querySelector<HTMLInputElement>("form input")?.focus();
+    } else if (mobileCategoryOpen && mobileTargetWasOpen.current) {
+      mobileCategoryDialogRef.current?.querySelector<HTMLButtonElement>("[data-mobile-target-trigger]")?.focus();
+    }
+    mobileTargetWasOpen.current = mobileTargetOpen;
+  }, [mobileCategoryOpen, mobileTargetOpen]);
 
   useEffect(() => {
     const dialog = createDialogRef.current;
@@ -1181,9 +1208,9 @@ export function BudgetApp({ redesign = false }: { redesign?: boolean } = {}) {
     if (nextYear < 1 || nextYear > 9999) return;
     changeMonth(`${String(nextYear).padStart(4, "0")}-${String(index % 12 + 1).padStart(2, "0")}`);
   }
-  function selectCategory(item: Category) {
+  function selectCategory(item: Category, force = false) {
     if (redesign) setSelectedAccountId("");
-    if (selectedCategory === item.id) { setSelectedCategory(""); return; }
+    if (!force && selectedCategory === item.id) { setSelectedCategory(""); return; }
     setSelectedCategory(item.id);
     setDetailName(item.name);
     setDetailIcon(item.icon ?? "tag");
@@ -1197,6 +1224,39 @@ export function BudgetApp({ redesign = false }: { redesign?: boolean } = {}) {
     setCoverSource("");
     setAssignAmount(assignmentValue(item.id, month));
     setError("");
+  }
+  function openMobileCategory(item: Category, trigger: HTMLButtonElement) {
+    selectCategory(item, true);
+    mobileCategoryTriggerRef.current = trigger;
+    setMobileTargetOpen(false);
+    setMobileCategoryOpen(true);
+  }
+  function closeMobileCategory() {
+    setMobileCategoryOpen(false);
+    setMobileTargetOpen(false);
+    setSelectedCategory("");
+    setError("");
+  }
+  function cancelMobileTarget() {
+    const category = categories.find(item => item.id === selectedCategory);
+    if (category) {
+      setDetailTarget(category.target_amount === null ? "" : formatCurrencyInput(category.target_amount, preferences.default_currency, preferences.locale));
+      setDetailPeriod(category.target_period || "monthly");
+    }
+    setMobileTargetOpen(false);
+    setError("");
+  }
+  async function saveMobileTarget(event: FormEvent) {
+    event.preventDefault();
+    if (!client || !selectedCategory || categories.some(category => category.id === selectedCategory && category.credit_card_account_id)) return;
+    const target = detailTarget.trim() === "" ? null : parseCurrencyAmount(detailTarget.trim(), preferences.default_currency, preferences.locale);
+    if (detailTarget.trim() !== "" && (target === null || target <= 0)) {
+      setError("Enter a positive target amount, or clear the amount to remove the target.");
+      return;
+    }
+    await perform(() => client!.from("budget_categories").update({
+      target_amount: target, target_period: target === null ? null : detailPeriod,
+    }).eq("id", selectedCategory), () => setMobileTargetOpen(false));
   }
   function openCategoryActivity(categoryId: string) {
     const [year, selectedMonth] = month.split("-").map(Number);
@@ -1846,25 +1906,69 @@ export function BudgetApp({ redesign = false }: { redesign?: boolean } = {}) {
                   </button>
                   {!collapsed && <div>{groupCategories.map(category => {
                     const status = categorySpendingStatus(category, month, assignments, transactions, accounts, preferences.default_currency, categories);
-                    return <button key={category.id} type="button" onClick={() => { selectCategory(category); }} className="budget-mobile-category-row">
+                    return <button key={category.id} type="button" onClick={event => openMobileCategory(category, event.currentTarget)} className="budget-mobile-category-row">
                       <span>{displayCategoryName(category)}</span>
                       <strong className={status.available < 0 ? "negative" : status.available > 0 ? "positive" : ""}>{money(status.available)}</strong>
                     </button>;
                   })}</div>}
                 </section>;
               })}
-              {redesign && selectedCategory && (() => {
+              {redesign && <dialog ref={mobileCategoryDialogRef} className="budget-mobile-category-detail" aria-labelledby="mobile-category-title" onCancel={event => { event.preventDefault(); if (!busy) { if (mobileTargetOpen) cancelMobileTarget(); else closeMobileCategory(); } }}>
+              {mobileCategoryOpen && selectedCategory && (() => {
                 const selected = categories.find(category => category.id === selectedCategory);
                 if (!selected) return null;
                 const status = categorySpendingStatus(selected, month, assignments, transactions, accounts, preferences.default_currency, categories);
                 const assignmentKey = `assignment:${selected.id}:${month}`;
                 const assigned = assignments.find(item => item.category_id === selected.id && item.month === `${month}-01`)?.amount ?? 0;
-                return <section className="budget-mobile-category-detail" aria-label={`${displayCategoryName(selected)} details`}>
-                  <div><VisualMark icon={selected.icon ?? "tag"} color={colorValue(selected.color)} className="h-12 w-12 rounded-full" /><h3>{displayCategoryName(selected)}</h3></div>
-                  <dl><div><dt>Assigned</dt><dd><input aria-label={`Assignment for ${displayCategoryName(selected)}`} inputMode="decimal" className="budget-field w-full text-right" value={inlineDrafts[assignmentKey] ?? formatCurrencyInput(assigned, preferences.default_currency, preferences.locale)} onChange={event => updateInlineDraft(assignmentKey, event.target.value)} onBlur={event => { setActiveInlineEdit(""); void saveInlineAssignment(selected.id, month, event.currentTarget.value); }} /></dd></div><div><dt>Available</dt><dd className={status.available < 0 ? "negative" : status.available > 0 ? "positive" : ""}>{money(status.available)}</dd></div></dl>
-                  <button type="button" onClick={() => setSelectedCategory("")} className="budget-mobile-clear-filter">Close details</button>
+                const [year, selectedMonth] = month.split("-").map(Number);
+                const previousMonths = Array.from({ length: 6 }, (_, index) => {
+                  const date = new Date(Date.UTC(year, selectedMonth - 2 - index, 1));
+                  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`;
+                });
+                const hasHistory = transactions.some(transaction => transaction.category_id === selected.id && (transaction.kind === "expense" || transaction.budget_effect === "loan_repayment") && previousMonths.includes(transaction.date.slice(0, 7)));
+                const history = previousMonths.map(previous => categorySpendingStatus(selected, previous, assignments, transactions, accounts, preferences.default_currency, categories).spent);
+                const average = Math.round(history.reduce((sum, value) => sum + value, 0) / history.length);
+                const card = cardPaymentsByCategory.get(selected.id);
+                return <section aria-label={`${displayCategoryName(selected)} details`}>
+                  <button type="button" className={secondaryButton} disabled={busy} onClick={mobileTargetOpen ? cancelMobileTarget : closeMobileCategory}>← {mobileTargetOpen ? "Back to details" : "Back to plan"}</button>
+                  <h3 id="mobile-category-title" className="mt-4 break-words">{displayCategoryName(selected)}</h3>
+                  <p className="mt-1 text-sm text-[#b6b7c9]">{monthLabel(month, preferences.locale)} · {groups.find(group => group.id === selected.group_id)?.name}</p>
+                  {error && <p role="alert" className="mt-4 rounded-md border border-red-300 bg-red-950 p-3 text-sm text-red-100">{error}</p>}
+                  {mobileTargetOpen ? <form onSubmit={saveMobileTarget} className="mt-5 grid gap-4">
+                    <h4 className="font-semibold">Edit target</h4>
+                    {field(`Target amount (${preferences.default_currency})`, <input className={input} inputMode="decimal" value={detailTarget} onChange={event => setDetailTarget(event.target.value)} placeholder="No target" />)}
+                    {field("Target period", <select className={input} value={detailPeriod} onChange={event => setDetailPeriod(event.target.value as TargetPeriod)} disabled={!detailTarget.trim()}><option value="weekly">Weekly</option><option value="monthly">Monthly</option><option value="one-time">One-time</option></select>)}
+                    <p className="text-xs text-[#b6b7c9]">Progress compares available balance with the target. Weekly amounts are not converted to monthly amounts. Clear the amount to remove the target.</p>
+                    <button className={button} disabled={busy}>Save target</button>
+                    <button type="button" className={secondaryButton} disabled={busy} onClick={cancelMobileTarget}>Cancel</button>
+                  </form> : <>
+                  <dl><div><dt>Assigned</dt><dd><input aria-label={`Assignment for ${displayCategoryName(selected)}`} inputMode="decimal" className="budget-field w-full text-right" value={inlineDrafts[assignmentKey] ?? formatCurrencyInput(assigned, preferences.default_currency, preferences.locale)} onChange={event => updateInlineDraft(assignmentKey, event.target.value)} onBlur={event => { setActiveInlineEdit(""); void saveInlineAssignment(selected.id, month, event.currentTarget.value); }} />{inlineErrors[assignmentKey] && <span role="alert" className="block text-xs text-red-300">{inlineErrors[assignmentKey]}</span>}</dd></div><div><dt>Activity (spent)</dt><dd>{money(status.spent)}</dd></div><div><dt>Available</dt><dd className={status.available < 0 ? "negative" : status.available > 0 ? "positive" : ""}>{money(status.available)}</dd></div></dl>
+                  {status.available < 0 && <p role="status" className="text-red-300">Overspent by {money(-status.available)}</p>}
+                  {status.state === "warning" && <p role="status" className="text-amber-300">Spending has reached this category’s warning threshold.</p>}
+                  {selected.credit_card_account_id ? <div className="grid gap-2 border-t border-[#35364d] py-4 text-sm">{card ? <><p>Reserved: {money(card.reserved)}</p><p>Current amount owed: {money(card.owed)}</p><p>Unfunded remainder: {money(card.unfunded)}</p></> : <p>Card payment metrics are unavailable.</p>}<p>This linked payment category is managed by its credit card account.</p></div> : <>
+                    <section className="grid gap-2 border-t border-[#35364d] py-4">
+                      <h4 className="font-semibold">Target</h4>
+                      {selected.target_amount === null ? <p>No target set.</p> : <><p>{money(selected.target_amount)} · {selected.target_period}</p>{selected.target_amount > 0 && <progress aria-label="Target progress" className="w-full" max={selected.target_amount} value={Math.max(0, Math.min(status.available, selected.target_amount))} />}<p>{status.available >= selected.target_amount ? "Funded" : `${money(selected.target_amount - status.available)} needed`}</p></>}
+                      <button type="button" data-mobile-target-trigger className={secondaryButton} onClick={() => { setError(""); setMobileTargetOpen(true); }}>{selected.target_amount === null ? "Set target" : "Edit target"}</button>
+                    </section>
+                    <section className="grid gap-2 border-t border-[#35364d] py-4">
+                      <h4 className="font-semibold">Spending insights</h4>
+                      {hasHistory ? <><p>Last month: {money(history[0])}</p><p>Monthly average: {money(average)}</p><p className="text-xs text-[#b6b7c9]">Average over the six complete months before {monthLabel(month, preferences.locale)}, including months with no spending.</p>{average > 0 && <button type="button" className={secondaryButton} onClick={() => { setDetailTarget(formatCurrencyInput(average, preferences.default_currency, preferences.locale)); setDetailPeriod("monthly"); setError(""); setMobileTargetOpen(true); }}>Use average as target</button>}</> : <p>No spending history in the six complete months before {monthLabel(month, preferences.locale)}.</p>}
+                    </section>
+                    <form onSubmit={saveCategory} className="grid gap-4 border-t border-[#35364d] py-4">
+                      <h4 className="font-semibold">Category details</h4>
+                      {field("Category name", <input className={input} value={detailName} onChange={event => setDetailName(event.target.value)} required maxLength={100} />)}
+                      {field("Category group", <select className={input} value={detailGroup} onChange={event => setDetailGroup(event.target.value)} required>{groups.filter(group => !group.system_key).map(group => <option key={group.id} value={group.id}>{group.name}</option>)}</select>)}
+                      {field("Category description", <textarea className={input} rows={2} value={detailDescription} onChange={event => setDetailDescription(event.target.value)} />)}
+                      {field("Spending warning threshold (%)", <input className={input} type="number" min="1" max="100" step="1" value={detailThreshold} onChange={event => setDetailThreshold(event.target.value)} required />)}
+                      {field("Category notes", <textarea className={input} rows={3} value={detailNotes} onChange={event => setDetailNotes(event.target.value)} />)}
+                      <button className={button} disabled={busy}>Save category details</button>
+                    </form>
+                  </>}
+                  </>}
                 </section>;
               })()}
+              </dialog>}
               <button type="button" className="budget-mobile-add-transaction" aria-haspopup="dialog" aria-controls="add-transaction-dialog" disabled={busy} onClick={startFirstTransaction}>
                 <span aria-hidden="true">＋</span> Add transaction
               </button>
