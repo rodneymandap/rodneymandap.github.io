@@ -317,6 +317,19 @@ export const budgetMcpIdempotency = pgTable("budget_mcp_idempotency", {
   ownerPolicy(t.userId),
 ]).enableRLS();
 
+export const budgetImportBatches = pgTable("budget_import_batches", {
+  userId: uuid("user_id").notNull().default(sql`auth.uid()`).references(() => authUsers.id, { onDelete: "cascade" }),
+  idempotencyKey: text("idempotency_key").notNull(),
+  source: text("source").notNull(),
+  payloadHash: text("payload_hash").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, t => [
+  primaryKey({ columns: [t.userId, t.idempotencyKey] }),
+  check("budget_import_batches_key_check", sql`length(${t.idempotencyKey}) between 1 and 128`),
+  check("budget_import_batches_source_check", sql`${t.source} in ('native', 'csv', 'ynab')`),
+  check("budget_import_batches_hash_check", sql`${t.payloadHash} ~ '^[0-9a-f]{32}$'`),
+]).enableRLS();
+
 export const budgetMcpAuditLog = pgTable("budget_mcp_audit_log", {
   id: uuid("id").defaultRandom().primaryKey(),
   userId: userId(),

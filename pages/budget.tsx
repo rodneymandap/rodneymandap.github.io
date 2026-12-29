@@ -16,6 +16,7 @@ import { RecurringOccurrence, RecurringSeries, UpcomingOccurrence } from "../lib
 import { LoanSchedule } from "../lib/loan-schedule";
 import { LIQUID_ACCOUNT_TYPES } from "../lib/cashflow";
 import BudgetReports from "../components/budget-reports";
+import BudgetDataTransfer from "../components/budget-data-transfer";
 import {
   BudgetPreferences, CURRENCIES, DEFAULT_BUDGET_PREFERENCES, LOCALES, convertCurrencyAmount, formatCompactCurrency,
   formatCurrency, formatCurrencyInput, formatDate, formatExchangeRate, parseCurrencyAmount, parseCurrencyBalance, parseCurrencyExpression, parseExchangeRate,
@@ -547,7 +548,7 @@ export function BudgetApp({ redesign = false }: { redesign?: boolean } = {}) {
       setError(loadError instanceof Error ? loadError.message : "Could not load the budget.");
       return;
     }
-    if (loadedCategories.length === 0) {
+    if (loadedCategories.length === 0 && loadedAccounts.length === 0 && loadedTransactions.length === 0) {
       const { error: seedError } = await client.from("budget_categories").upsert(
         DEFAULT_CATEGORIES.map((name, sort_order) => ({ user_id: userId, name, sort_order })),
         { onConflict: "user_id,name", ignoreDuplicates: true },
@@ -1698,7 +1699,7 @@ export function BudgetApp({ redesign = false }: { redesign?: boolean } = {}) {
           </button>}</>}
           {view === "reports" && <BudgetReports accounts={accounts} categories={displayCategories} transactions={transactions} currency={preferences.default_currency} locale={preferences.locale} money={money} compactMoney={compactMoney} redesign={redesign} />}
           {view === "settings" && <section className="space-y-5">
-            <div><h2 className="text-2xl font-semibold tracking-tight">Settings</h2><p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Choose your appearance and how amounts and dates are displayed.</p></div>
+            <div><h2 className="text-2xl font-semibold tracking-tight">Settings</h2><p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Choose your appearance, number and date formats, and data backup options.</p></div>
             <div className={`${panel} flex max-w-2xl flex-wrap items-center justify-between gap-4 p-5 sm:p-6`}>
               <div><h3 className="text-base font-semibold">Appearance</h3><p className="mt-1 text-sm text-[#aab9d1]">Current theme: {theme === "dark" ? "Dark" : "Light"}</p></div>
               <button type="button" className={secondaryButton} onClick={toggleTheme}>Switch to {theme === "light" ? "dark" : "light"} mode</button>
@@ -1711,6 +1712,23 @@ export function BudgetApp({ redesign = false }: { redesign?: boolean } = {}) {
               <p className="text-sm text-slate-600 dark:text-slate-300">{defaultCurrencyLocked ? "Default currency is locked because existing budget amounts have no separate currency metadata." : "Choose the default currency before adding accounts, budgets, or goals."}</p>
               <div><button className={button} disabled={busy}>{busy ? "Saving…" : "Save settings"}</button></div>
             </form>
+            {session && client && <BudgetDataTransfer
+              client={client}
+              userId={session.user.id}
+              preferences={preferences}
+              accounts={accounts}
+              categories={categories}
+              groups={groups}
+              assignments={assignments}
+              transactions={transactions}
+              goals={goals}
+              recurringSeries={recurringSeries}
+              recurringOccurrences={recurringOccurrences}
+              loanSchedules={loanSchedules}
+              budgetEmpty={!accounts.length && !transactions.length && !assignments.length && !goals.length
+                && !recurringSeries.length && !recurringOccurrences.length && !loanSchedules.length}
+              onImported={load}
+            />}
           </section>}
           {view === "dashboard" && <section className={`space-y-4 ${redesign ? "budget-dashboard" : ""}`}>
             <div className="flex flex-wrap items-end justify-between gap-4">

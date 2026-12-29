@@ -1,4 +1,4 @@
-import type { Account, Category, CategoryGroup, Transaction } from "./budget";
+import type { Account, AccountType, Category, CategoryGroup, Transaction } from "./budget";
 import type { Assignment, SavingsGoal } from "./budget";
 import type { BudgetPreferences } from "./budget-format";
 import type { LoanSchedule } from "./loan-schedule";
@@ -26,6 +26,14 @@ export type BudgetBackup = {
   };
 };
 
+export type ImportBackupOptions = {
+  currency: string;
+  locale: string;
+  firstDayOfWeek: 0 | 1;
+  accountTypes: Record<string, AccountType>;
+  now?: string;
+};
+
 export type BackupValidation = {
   valid: boolean;
   errors: string[];
@@ -35,7 +43,7 @@ export type BackupValidation = {
 
 export type CsvTable = { headers: string[]; rows: Record<string, string>[] };
 export type ImportSource = "generic" | "ynab";
-export type ImportField = "date" | "account" | "payee" | "amount" | "inflow" | "outflow" | "category" | "group" | "kind" | "destination";
+export type ImportField = "date" | "account" | "payee" | "amount" | "inflow" | "outflow" | "category" | "group" | "kind" | "destination" | "month" | "assigned" | "available" | "activity";
 export type ImportRecord = {
   source_row: number;
   date: string;
@@ -56,6 +64,7 @@ export type ImportPreview = {
   records: ImportRecord[];
   assignments: ImportAssignment[];
   categories: { group: string; name: string }[];
+  duplicateIndices: number[];
   errors: ImportWarning[];
   warnings: ImportWarning[];
   omitted: string[];
@@ -89,6 +98,166 @@ export function createBudgetBackup(data: BudgetBackup["data"], exportedAt = new 
       loan_schedules: withoutOwner(data.loan_schedules),
     },
   };
+}
+
+function formatMinorAmount(amount: number, currency: string): string {
+  const digits = new Intl.NumberFormat("en-US", { style: "currency", currency }).resolvedOptions().maximumFractionDigits;
+  return (amount / (10 ** digits)).toFixed(digits);
+}
+
+export function assignmentsToCsv(assignments: Assignment[], categories: Category[], groups: CategoryGroup[], transactions: Transaction[], currency = "PHP"): string {
+  const categoryNames = new Map(categories.map(category => [category.id, category.name]));
+  const groupNames = new Map(groups.map(group => [group.id, group.name]));
+  const cells = (values: (string | number)[]) => values.map((value, index) => {
+    const text = String(value);
+    const safe = index < 3 && typeof value === "string" && /^[\s]*[=+\-@]/.test(text) ? `'${text}` : text;
+    return `"${safe.replace(/"/g, '""')}"`;
+  }).join(",");
+  const header = ["Month", "Category Group", "Category", "Budgeted", "Activity", "Available"];
+  const running = new Map<string, number>();
+  const rows = [...assignments].sort((a, b) => a.month.localeCompare(b.month) || a.category_id.localeCompare(b.category_id)).map(assignment => {
+    const category = categories.find(item => item.id === assignment.category_id);
+    const activity = transactions.reduce((total, transaction) => transaction.kind === "expense"
+      && transaction.category_id === assignment.category_id && transaction.date.slice(0, 7) === assignment.month.slice(0, 7)
+      ? total + transaction.amount : total, 0);
+    const available = (running.get(assignment.category_id) ?? 0) + assignment.amount - activity;
+    running.set(assignment.category_id, available);
+    return [
+      assignment.month, category ? groupNames.get(category.group_id) ?? "" : "",
+      categoryNames.get(assignment.category_id) ?? "", formatMinorAmount(assignment.amount, currency),
+      formatMinorAmount(-activity, currency), formatMinorAmount(available, currency),
+    ];
+  });
+  return [header, ...rows].map(cells).join("\r\n");
+}
+
+export function buildImportBackup(preview: ImportPreview, options: ImportBackupOptions): BudgetBackup {
+  const now = options.now ?? new Date().toISOString();
+  const unique = (values: string[]) => [...new Map(values.filter(Boolean).map(value => [value.toLocaleLowerCase(), value.trim()])).values()];
+  const accountNames = unique(preview.records.flatMap(record => [record.account, record.destination]));
+  const accountIds = new Map(accountNames.map(name => [name.toLocaleLowerCase(), `import:account:${name.toLocaleLowerCase()}`]));
+  const accounts = accountNames.map((name, index) => ({
+    id: accountIds.get(name.toLocaleLowerCase())!,
+    name,
+    type: options.accountTypes[name] ?? "checking",
+    currency_code: options.currency,
+    exchange_rate: 1,
+    exchange_rate_updated_at: "1970-01-01T00:00:00.000Z",
+    statement_balance: null,
+    statement_minimum_due: null,
+    statement_date: null,
+    statement_due_date: null,
+    credit_limit: null,
+    icon: "wallet" as const,
+    color: "emerald" as const,
+    sort_order: index,
+  }));
+  const categoryPairs = unique([
+    ...preview.categories.map(item => `${item.group || "Imported CSV"}\u0000${item.name}`),
+    ...preview.records.filter(record => record.kind === "expense" && record.category)
+      .map(record => `${record.group || "Imported CSV"}\u0000${record.category}`),
+  ]).map(pair => {
+    const [group, name] = pair.split("\u0000");
+    return { group, name };
+  });
+  const hasCreditCards = accounts.some(account => account.type === "credit_card");
+  const creditGroup = "Credit Card Payments";
+  for (const account of accounts.filter(item => item.type === "credit_card")) {
+    if (!categoryPairs.some(item => item.group.toLocaleLowerCase() === creditGroup.toLocaleLowerCase()
+      && item.name.toLocaleLowerCase() === account.name.toLocaleLowerCase())) {
+      categoryPairs.push({ group: creditGroup, name: account.name });
+    }
+  }
+  const groupNames = unique([
+    ...categoryPairs.map(item => item.group),
+    ...(hasCreditCards ? [creditGroup] : []),
+  ]);
+  const systemGroup = hasCreditCards ? groupNames.find(name => name.toLocaleLowerCase() === creditGroup.toLocaleLowerCase()) : undefined;
+  const groups = groupNames.map((name, index) => ({
+    id: `import:group:${name.toLocaleLowerCase()}`,
+    name,
+    sort_order: index,
+    system_key: systemGroup && name === systemGroup ? "credit_card_payments" : null,
+  }));
+  const groupIds = new Map(groups.map(group => [group.name.toLocaleLowerCase(), group.id]));
+  const categoryIds = new Map(categoryPairs.map(item => [
+    `${item.group.toLocaleLowerCase()}\u0000${item.name.toLocaleLowerCase()}`,
+    `import:category:${item.group.toLocaleLowerCase()}:${item.name.toLocaleLowerCase()}`,
+  ]));
+  const categories = categoryPairs.map((item, index) => {
+    const paymentAccount = item.group.toLocaleLowerCase() === creditGroup.toLocaleLowerCase()
+      ? accountNames.find(name => options.accountTypes[name] === "credit_card" && name.toLocaleLowerCase() === item.name.toLocaleLowerCase())
+      : undefined;
+    if (item.group.toLocaleLowerCase() === creditGroup.toLocaleLowerCase() && !paymentAccount) {
+      throw new Error(`Map the YNAB payment category “${item.name}” to a credit card account before importing.`);
+    }
+    return {
+      id: categoryIds.get(`${item.group.toLocaleLowerCase()}\u0000${item.name.toLocaleLowerCase()}`)!,
+      name: item.name,
+      icon: "tag" as const,
+      color: "blue" as const,
+      group_id: groupIds.get(item.group.toLocaleLowerCase())!,
+      description: "",
+      notes: "",
+      target_amount: null,
+      target_period: null,
+      warning_threshold: 75,
+      sort_order: index,
+      credit_card_account_id: paymentAccount ? accountIds.get(paymentAccount.toLocaleLowerCase())! : null,
+    };
+  });
+  const transactionRows = preview.records.map((record, index) => {
+    const accountId = accountIds.get(record.account.toLocaleLowerCase());
+    const destinationId = record.destination ? accountIds.get(record.destination.toLocaleLowerCase()) ?? null : null;
+    const categoryId = record.category
+      ? categoryIds.get(`${(record.group || "Imported CSV").toLocaleLowerCase()}\u0000${record.category.toLocaleLowerCase()}`) ?? null
+      : null;
+    const payment = record.kind === "transfer" && destinationId
+      && options.accountTypes[record.destination] === "credit_card";
+    const description = record.payee || (record.kind === "income" ? "Imported income" : record.kind === "transfer" ? "Imported transfer" : "Imported expense");
+    return {
+      id: `import:transaction:${record.source_row}:${index}`,
+      account_id: accountId!,
+      destination_account_id: destinationId,
+      category_id: categoryId,
+      date: record.date,
+      description: description.slice(0, 200),
+      payee: record.payee || null,
+      amount: record.amount,
+      kind: record.kind,
+      adjustment_direction: null,
+      budget_effect: payment ? "credit_card_payment" : record.budget_effect,
+      base_amount: record.amount,
+      exchange_rate_snapshot: "1",
+      exchange_rate_date: `${record.date}T00:00:00.000Z`,
+      conversion_source: "recorded" as const,
+      destination_amount: record.kind === "transfer" ? record.amount : null,
+      destination_base_amount: record.kind === "transfer" ? record.amount : null,
+      destination_exchange_rate_snapshot: record.kind === "transfer" ? "1" : null,
+      destination_exchange_rate_date: record.kind === "transfer" ? `${record.date}T00:00:00.000Z` : null,
+      recurring_series_id: null,
+      recurring_scheduled_date: null,
+      protected_reason: null,
+      credit_card_reserve_eligible: record.kind === "expense" && options.accountTypes[record.account] === "credit_card",
+    };
+  });
+  const assignments = preview.assignments.flatMap(assignment => {
+    const categoryId = categoryIds.get(`${assignment.group.toLocaleLowerCase()}\u0000${assignment.category.toLocaleLowerCase()}`);
+    return categoryId ? [{ category_id: categoryId, month: assignment.month, amount: assignment.amount }] : [];
+  });
+  const backup = createBudgetBackup({
+    accounts,
+    category_groups: groups,
+    categories,
+    assignments,
+    transactions: transactionRows,
+    savings_goals: [],
+    recurring_series: [],
+    recurring_occurrences: [],
+    loan_schedules: [],
+    preferences: { default_currency: options.currency, locale: options.locale, first_day_of_week: options.firstDayOfWeek },
+  }, now);
+  return backup;
 }
 
 export function validateBudgetBackup(value: unknown): BackupValidation {
@@ -281,6 +450,35 @@ function validDate(year: number, month: number, day: number): string | null {
 export function mapGenericCsv(table: CsvTable, mapping: Partial<Record<ImportField, string>>, locale: string, currency: string): ImportPreview {
   const records: ImportRecord[] = [];
   const errors: ImportWarning[] = [];
+  const assignments: ImportAssignment[] = [];
+  const categories = new Map<string, { group: string; name: string }>();
+  const budgetOnly = Boolean(mapping.month && mapping.assigned && mapping.category && !mapping.date && !mapping.account);
+  if (budgetOnly) {
+    const seen = new Set<string>();
+    table.rows.forEach((row, index) => {
+      const rowNumber = index + 2;
+      const month = parseImportMonth(row[mapping.month!] ?? "", locale);
+      const category = (row[mapping.category!] ?? "").trim();
+      const group = mapping.group ? (row[mapping.group] ?? "").trim() : "";
+      const amount = parseMoney(row[mapping.assigned!] ?? "", locale, currency);
+      const invalid = !month ? "Choose a valid budget month."
+        : !category ? "Map a category for this assignment."
+        : amount === null ? "Map a valid assigned amount." : "";
+      if (invalid) { errors.push({ row: rowNumber, message: invalid }); return; }
+      const assignmentKey = `${month}|${group.toLocaleLowerCase()}|${category.toLocaleLowerCase()}`;
+      if (seen.has(assignmentKey)) { errors.push({ row: rowNumber, message: "This category has more than one assignment for the month." }); return; }
+      seen.add(assignmentKey);
+      categories.set(`${group.toLocaleLowerCase()}|${category.toLocaleLowerCase()}`, { group, name: category });
+      assignments.push({
+        month, group, category, amount: amount!, available: mapping.available ? parseMoney(row[mapping.available] ?? "", locale, currency) : null,
+        activity: mapping.activity ? parseMoney(row[mapping.activity] ?? "", locale, currency) : null,
+      });
+    });
+    return {
+      source: "generic", records, assignments, categories: [...categories.values()], duplicateIndices: [],
+      errors, warnings: [], omitted: ["This CSV does not contain target amounts, account balances, or transaction history."],
+    };
+  }
   table.rows.forEach((row, index) => {
     const rowNumber = index + 2;
     const value = (field: ImportField) => mapping[field] ? row[mapping[field]!] ?? "" : "";
@@ -293,8 +491,14 @@ export function mapGenericCsv(table: CsvTable, mapping: Partial<Record<ImportFie
     const rawKind = value("kind").toLowerCase();
     const kind = rawKind.includes("income") || rawKind.includes("inflow") || (!directAmount && inflow !== null && inflow !== 0)
       ? "income" : rawKind.includes("transfer") ? "transfer" : "expense";
-    if (!date || !account || amount === null || amount === 0) {
-      errors.push({ row: rowNumber, message: !date ? "Choose a valid transaction date." : !account ? "Map an account for this row." : "Map a non-zero amount." });
+    const invalidReason = !date ? "Choose a valid transaction date."
+      : !account ? "Map an account for this row."
+      : amount === null || amount === 0 ? "Map a non-zero amount."
+      : kind === "expense" && !value("category").trim() ? "Map a category for this expense."
+      : kind === "transfer" && !value("destination").trim() ? "Map a destination account for this transfer."
+      : null;
+    if (invalidReason) {
+      errors.push({ row: rowNumber, message: invalidReason });
       return;
     }
 
@@ -305,7 +509,7 @@ export function mapGenericCsv(table: CsvTable, mapping: Partial<Record<ImportFie
       fingerprint: [date, account, value("payee").trim().toLocaleLowerCase(), amount, kind, value("category").trim().toLocaleLowerCase()].join("|"),
     });
   });
-  return { source: "generic", records, assignments: [], categories: [], errors, warnings: [], omitted: [] };
+  return { source: "generic", records, assignments, categories: [], duplicateIndices: [], errors, warnings: [], omitted: [] };
 }
 
 export function suggestCsvMapping(headers: string[]): CsvMapping {
@@ -320,6 +524,10 @@ export function suggestCsvMapping(headers: string[]): CsvMapping {
     group: ["group", "categorygroup"],
     kind: ["kind", "type", "transactiontype"],
     destination: ["destination", "destinationaccount", "transferaccount"],
+    month: ["month", "budgetmonth", "period"],
+    assigned: ["budgeted", "assigned", "assignedamount"],
+    available: ["available", "availableamount"],
+    activity: ["activity", "spending", "spent"],
   };
   return Object.fromEntries(Object.entries(aliases).flatMap(([field, names]) => {
     const header = headers.find(item => names.includes(normalizeHeader(item)));
@@ -330,22 +538,24 @@ export function suggestCsvMapping(headers: string[]): CsvMapping {
 export function transactionsToCsv(transactions: Transaction[], accounts: Account[], categories: Category[]): string {
   const accountNames = new Map(accounts.map(account => [account.id, account.name]));
   const categoryNames = new Map(categories.map(category => [category.id, category.name]));
-  const cell = (value: string | number) => {
+  const cell = (value: string | number, numeric = false) => {
     const text = String(value);
-    const safe = typeof value === "string" && /^[\s]*[=+\-@]/.test(text) ? `'${text}` : text;
+    const safe = !numeric && typeof value === "string" && /^[\s]*[=+\-@]/.test(text) ? `'${text}` : text;
     return `"${safe.replace(/"/g, '""')}"`;
   };
-  const header = ["Date", "Account", "Payee", "Category", "Kind", "Amount", "Destination account"];
+  const header = ["Date", "Account", "Payee", "Category", "Kind", "Amount", "Currency", "Destination account"];
   const rows = transactions.map(transaction => [
     transaction.date,
     accountNames.get(transaction.account_id) ?? "",
     transaction.payee ?? transaction.description,
     categoryNames.get(transaction.category_id ?? "") ?? "",
     transaction.kind,
-    transaction.kind === "expense" ? -transaction.amount : transaction.amount,
+    formatMinorAmount(transaction.kind === "expense" ? -transaction.amount : transaction.amount, accounts.find(account => account.id === transaction.account_id)?.currency_code ?? "PHP"),
+    accounts.find(account => account.id === transaction.account_id)?.currency_code ?? "PHP",
     accountNames.get(transaction.destination_account_id ?? "") ?? "",
   ]);
-  return [header, ...rows].map(row => row.map(cell).join(",")).join("\r\n");
+  return [header, ...rows].map((row, rowIndex) => row.map((value, index) =>
+    cell(value, rowIndex > 0 && index === 5)).join(",")).join("\r\n");
 }
 
 function findHeader(headers: string[], ...names: string[]): string | undefined {
@@ -361,9 +571,9 @@ export function mapYnabCsv(register: CsvTable, plan: CsvTable | null, locale: st
   const inflowColumn = findHeader(register.headers, "Inflow");
   const categoryColumn = findHeader(register.headers, "Category", "Category Group/Category");
   if (!accountColumn || !dateColumn || !payeeColumn || (!outflowColumn && !inflowColumn)) {
-    return { source: "ynab", records: [], assignments: [], categories: [], errors: [{ row: 1, message: "This does not look like a YNAB transaction register export. Map the file as generic CSV instead." }], warnings: [], omitted: [] };
+    return { source: "ynab", records: [], assignments: [], categories: [], duplicateIndices: [], errors: [{ row: 1, message: "This does not look like a YNAB transaction register export. Map the file as generic CSV instead." }], warnings: [], omitted: [] };
   }
-  const preview: ImportPreview = { source: "ynab", records: [], assignments: [], categories: [], errors: [], warnings: [], omitted: [] };
+  const preview: ImportPreview = { source: "ynab", records: [], assignments: [], categories: [], duplicateIndices: [], errors: [], warnings: [], omitted: [] };
   register.rows.forEach((row, index) => {
     const sourceRow = index + 2;
     const date = parseImportDate(row[dateColumn] ?? "", locale);
@@ -378,10 +588,12 @@ export function mapYnabCsv(register: CsvTable, plan: CsvTable | null, locale: st
     }
     const transferMatch = /^transfer\s*:\s*(.+)$/i.exec(category);
     const kind = transferMatch ? "transfer" : inflow && inflow > 0 ? "income" : "expense";
+    const categoryParts = category.split(/\s*(?:\/|:)\s*/).filter(Boolean);
     const payee = (row[payeeColumn] ?? "").trim();
     preview.records.push({
       source_row: sourceRow, date, account, payee, amount, kind,
-      category: kind === "expense" ? category : "", group: "",
+      category: kind === "expense" ? categoryParts.at(-1) ?? "" : "",
+      group: kind === "expense" && categoryParts.length > 1 ? categoryParts[0] : "",
       destination: transferMatch?.[1].trim() ?? "",
       budget_effect: /credit card|card payment|^payment\s*:/i.test(category) ? "credit_card_payment" : "none",
       fingerprint: [date, account, payee.toLocaleLowerCase(), amount, category.toLocaleLowerCase()].join("|"),
@@ -463,6 +675,17 @@ function pairTransfers(preview: ImportPreview): void {
       : "This transfer does not identify a destination account; map it before importing." });
   }
   preview.records = preview.records.filter(record => !removed.has(record));
+  preview.duplicateIndices = repeatedRecordIndices(preview.records);
+}
+
+export function repeatedRecordIndices(records: ImportRecord[]): number[] {
+  const seen = new Set<string>();
+  const duplicates: number[] = [];
+  records.forEach((record, index) => {
+    if (seen.has(record.fingerprint)) duplicates.push(index);
+    else seen.add(record.fingerprint);
+  });
+  return duplicates;
 }
 
 export function findImportDuplicates(records: ImportRecord[], existing: Transaction[], accounts: Account[], categories: Category[]): Set<number> {
