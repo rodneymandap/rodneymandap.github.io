@@ -1,12 +1,13 @@
 import Head from "next/head";
 import MonthPicker from "../components/month-picker";
 import { createClient, Session, SupabaseClient } from "@supabase/supabase-js";
-import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { ChangeEvent, FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Cell, Line, LineChart, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import {
   Account, AccountType, ACCOUNT_TYPES, Assignment, BUDGET_COLORS, BUDGET_ICONS, BudgetColor, BudgetIcon, Category, CategoryGroup, DEFAULT_CATEGORIES, SavingsGoal, STARTER_CATEGORY_TEMPLATE, TargetPeriod, Transaction,
   accountBalance, categoryAvailable, categorySpendingStatus, creditCardPaymentMetrics, dashboardSummary, isLiability, monthlyCashflow, monthlyNetWorth, readyToAssign, savingsGoalMetrics, spendingInsights,
 } from "../lib/budget";
+import { BACKUP_COLLECTIONS, BackupCollection, BackupRecord, BudgetBackup, BudgetBackupPreview, validateBudgetBackup } from "../lib/budget-backup";
 import LoanScheduleEditor from "../components/loan-schedule-editor";
 import DebtPayoffPlanner from "../components/debt-payoff-planner";
 import TransactionList from "../components/transaction-list";
@@ -413,6 +414,13 @@ export function BudgetApp({ redesign = false }: { redesign?: boolean } = {}) {
   const [onboardingUser, setOnboardingUser] = useState("");
   const [onboardingDismissed, setOnboardingDismissed] = useState(false);
   const [preferences, setPreferences] = useState<BudgetPreferences>(DEFAULT_BUDGET_PREFERENCES);
+  const [backupPreview, setBackupPreview] = useState<BudgetBackupPreview | null>(null);
+  const [pendingBackup, setPendingBackup] = useState<BudgetBackup | null>(null);
+  const [backupFileName, setBackupFileName] = useState("");
+  const [backupError, setBackupError] = useState("");
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [restoreConfirmed, setRestoreConfirmed] = useState(false);
+  const backupInput = useRef<HTMLInputElement>(null);
   const [newAccountCurrency, setNewAccountCurrency] = useState("PHP");
   const [newAccountRate, setNewAccountRate] = useState("1");
   const [editAccountCurrency, setEditAccountCurrency] = useState("PHP");
@@ -618,6 +626,8 @@ export function BudgetApp({ redesign = false }: { redesign?: boolean } = {}) {
     setAuthorized(false);
     setAccounts([]); setCategories([]); setGoals([]); setGroups([]); setTransactions([]); setAssignments([]); setLoanSchedules([]); setRecurringSeries([]); setRecurringOccurrences([]);
     setPreferences(DEFAULT_BUDGET_PREFERENCES); setNewAccountCurrency(DEFAULT_BUDGET_PREFERENCES.default_currency); setNewAccountRate("1");
+    setBackupPreview(null); setPendingBackup(null); setBackupFileName(""); setBackupError(""); setBackupBusy(false); setRestoreConfirmed(false);
+    if (backupInput.current) backupInput.current.value = "";
     setEditingCurrency(false);
     setSelectedCategory(""); setSelectedCategories(new Set()); setNewCategoryGroup(""); setCreateCategoryForm(null);
     setInlineDrafts({}); setInlineErrors({}); setReorderAnnouncement(""); setDraggingItem(""); setDragTarget(""); activeDrag.current = null;
@@ -1674,6 +1684,101 @@ export function BudgetApp({ redesign = false }: { redesign?: boolean } = {}) {
       first_day_of_week: preferences.first_day_of_week,
     }, { onConflict: "user_id" }), () => setSettingsNotice("Default currency saved."));
   }
+  async function exportBudgetBackup() {
+    if (!client || !session) return;
+    setBackupBusy(true);
+    setBackupError("");
+    try {
+      const collections = await Promise.all([
+        readAll<BackupRecord>(client, "budget_accounts", "*", "id"),
+        readAll<BackupRecord>(client, "budget_category_groups", "*", "sort_order"),
+        readAll<BackupRecord>(client, "budget_categories", "*", "sort_order"),
+        readAll<BackupRecord>(client, "budget_transactions", "*", "id"),
+        readAll<BackupRecord>(client, "budget_assignments", "*", "category_id"),
+        readAll<BackupRecord>(client, "budget_preferences", "default_currency,locale,first_day_of_week", "user_id"),
+        readAll<BackupRecord>(client, "budget_recurring_series", "*", "id"),
+        readAll<BackupRecord>(client, "budget_recurring_occurrences", "*", "scheduled_date"),
+        readAll<BackupRecord>(client, "budget_loan_schedules", "*", "account_id"),
+        readAll<BackupRecord>(client, "budget_savings_goals", "*", "deadline"),
+      ]);
+      const data = Object.fromEntries(BACKUP_COLLECTIONS.map((name, index) => [name, collections[index]])) as Record<BackupCollection, BackupRecord[]>;
+      const validation = validateBudgetBackup({
+        format: "budget-tracker-backup",
+        schema_version: 1,
+        exported_at: new Date().toISOString(),
+        data,
+      });
+      if (!validation.backup) throw new Error([...validation.errors, ...validation.duplicates, ...validation.missingReferences].join(" "));
+      const blob = new Blob([JSON.stringify(validation.backup, null, 2)], { type: "application/json" });
+      if (blob.size > 25 * 1024 * 1024) throw new Error("This backup is larger than the 25 MB restore limit and cannot be imported.");
+      const href = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = href;
+      link.download = `budget-tracker-backup-${today()}.json`;
+      link.click();
+      URL.revokeObjectURL(href);
+      setSettingsNotice("Your version 1 budget backup was downloaded.");
+    } catch (exportError) {
+      setBackupError(exportError instanceof Error ? exportError.message : "Could not export the budget backup.");
+    } finally {
+      setBackupBusy(false);
+    }
+  }
+  async function selectBudgetBackup(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = "";
+    setBackupError("");
+    setBackupPreview(null);
+    setPendingBackup(null);
+    setRestoreConfirmed(false);
+    setBackupFileName(file?.name ?? "");
+    if (!file) return;
+    if (file.size > 25 * 1024 * 1024) {
+      setBackupError("Backup files must be 25 MB or smaller.");
+      return;
+    }
+    setBackupBusy(true);
+    try {
+      const parsed: unknown = JSON.parse(await file.text());
+      const preview = validateBudgetBackup(parsed);
+      setBackupPreview(preview);
+      setPendingBackup(preview.backup);
+      if (preview.backup) setSettingsNotice("");
+      else setBackupError("This backup needs attention before it can be restored.");
+    } catch {
+      setBackupError("Could not read this file as a Budget Tracker JSON backup.");
+    } finally {
+      setBackupBusy(false);
+    }
+  }
+  async function restoreBudgetBackup() {
+    if (!client || !session || !pendingBackup || !restoreConfirmed || backupBusy) return;
+    setBackupBusy(true);
+    setBackupError("");
+    try {
+      const { data, error: restoreError } = await client.rpc("restore_budget_backup", { p_backup: pendingBackup });
+      if (restoreError) throw new Error(restoreError.message);
+      const summary = data as Record<string, number> | null;
+      setPendingBackup(null);
+      setBackupPreview(null);
+      setRestoreConfirmed(false);
+      setBackupFileName("");
+      await load();
+      setSettingsNotice(`Backup restored: ${summary?.accounts ?? 0} accounts, ${summary?.categories ?? 0} categories, ${summary?.transactions ?? 0} transactions, ${summary?.assignments ?? 0} assignments, ${summary?.savings_goals ?? 0} goals, ${summary?.recurring_series ?? 0} recurring schedules and ${summary?.loan_schedules ?? 0} loan schedules.`);
+    } catch (restoreError) {
+      setBackupError(restoreError instanceof Error ? restoreError.message : "Could not restore this budget backup.");
+    } finally {
+      setBackupBusy(false);
+    }
+  }
+  function cancelBudgetBackup() {
+    setPendingBackup(null);
+    setBackupPreview(null);
+    setBackupFileName("");
+    setBackupError("");
+    setRestoreConfirmed(false);
+    if (backupInput.current) backupInput.current.value = "";
+  }
   async function saveAccountAppearance(event: FormEvent) {
     event.preventDefault();
     if (!client || !activeAccount) return;
@@ -1921,6 +2026,70 @@ export function BudgetApp({ redesign = false }: { redesign?: boolean } = {}) {
               <p className="text-sm text-slate-600 dark:text-slate-300">{defaultCurrencyLocked ? "Default currency is locked because existing budget amounts have no separate currency metadata." : "Choose the default currency before adding accounts, budgets, or goals."}</p>
               <div><button className={button} disabled={busy}>{busy ? "Saving…" : "Save settings"}</button></div>
             </form>
+            <section aria-labelledby="backup-title" className={`${panel} grid max-w-2xl gap-5 p-5 sm:p-6`}>
+              <div>
+                <h3 id="backup-title" className="text-lg font-semibold">Import &amp; Export</h3>
+                <p className="mt-1 text-sm text-[#aab9d1]">Download a versioned JSON backup or restore one into an empty budget.</p>
+              </div>
+              <p className="rounded-lg border border-amber-700/60 bg-amber-950/30 p-3 text-sm text-amber-100">
+                Backup files contain sensitive financial information. Store them securely. Files are read in this browser and are not sent to the server unless you confirm a restore.
+              </p>
+              <div className="flex flex-wrap items-center gap-3">
+                <button type="button" className={secondaryButton} disabled={backupBusy || !client || !session} onClick={() => void exportBudgetBackup()}>
+                  {backupBusy ? "Working…" : "Download JSON backup"}
+                </button>
+                <span className="text-xs text-[#aab9d1]">Includes accounts, categories, assignments, transactions, exchange snapshots, goals, recurring records, loan schedules and preferences.</span>
+              </div>
+              <label className="grid gap-2 text-sm font-medium">
+                Choose a Budget Tracker backup (.json)
+                <input
+                  ref={backupInput}
+                  type="file"
+                  accept=".json,application/json"
+                  className={input}
+                  disabled={backupBusy || !client || !session}
+                  onChange={event => void selectBudgetBackup(event)}
+                />
+              </label>
+              {backupFileName && <p className="break-all text-sm text-[#aab9d1]">Selected file: {backupFileName}</p>}
+              {backupPreview && <div aria-live="polite" className="grid gap-3 rounded-lg border border-[#34466a] p-4">
+                <h4 className="font-semibold">Backup preview</h4>
+                <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:grid-cols-3">
+                  {BACKUP_COLLECTIONS.map(collection => <div key={collection} className="min-w-0">
+                    <dt className="break-words capitalize text-[#aab9d1]">{collection.replaceAll("_", " ")}</dt>
+                    <dd className="font-semibold tabular-nums">{backupPreview.counts[collection]}</dd>
+                  </div>)}
+                </dl>
+                <div>
+                  <h5 className="text-sm font-semibold">Accounts and current balances</h5>
+                  {backupPreview.accounts.length ? <ul className="mt-1 space-y-1 text-sm">
+                    {backupPreview.accounts.map(account => <li key={account.id} className="flex flex-wrap justify-between gap-2">
+                      <span className="break-words">{account.name} <span className="text-[#aab9d1]">({account.currency})</span></span>
+                      <span className="tabular-nums">{account.balance === null ? "Balance unavailable" : formatCurrency(account.balance, account.currency, preferences.locale)}</span>
+                    </li>)}
+                  </ul> : <p className="mt-1 text-sm text-[#aab9d1]">No accounts in this backup.</p>}
+                </div>
+                {(backupPreview.errors.length > 0 || backupPreview.duplicates.length > 0 || backupPreview.missingReferences.length > 0) && <div role="alert" className="grid gap-2 text-sm text-rose-200">
+                  {backupPreview.errors.length > 0 && <p>{backupPreview.errors.length} validation error(s): {backupPreview.errors.slice(0, 5).join(" ")}</p>}
+                  {backupPreview.duplicates.length > 0 && <p>{backupPreview.duplicates.length} duplicate record(s): {backupPreview.duplicates.slice(0, 5).join(" ")}</p>}
+                  {backupPreview.missingReferences.length > 0 && <p>{backupPreview.missingReferences.length} missing reference(s): {backupPreview.missingReferences.slice(0, 5).join(" ")}</p>}
+                </div>}
+                {pendingBackup && <div className="grid gap-3 border-t border-[#34466a] pt-3">
+                  <p className="text-sm text-amber-100">Restore is supported only when this budget is empty. The database will validate and apply all records atomically; failures leave the budget unchanged.</p>
+                  <label className="flex items-start gap-3 text-sm">
+                    <input type="checkbox" className="mt-1 h-4 w-4 shrink-0 accent-blue-500" checked={restoreConfirmed} onChange={event => setRestoreConfirmed(event.target.checked)} />
+                    <span>I understand this restore is for an empty budget and confirm importing this backup.</span>
+                  </label>
+                  <div className="flex flex-wrap gap-3">
+                    <button type="button" className={button} disabled={!restoreConfirmed || backupBusy} onClick={() => void restoreBudgetBackup()}>
+                      {backupBusy ? "Restoring…" : "Restore backup"}
+                    </button>
+                    <button type="button" className={secondaryButton} disabled={backupBusy} onClick={cancelBudgetBackup}>Cancel</button>
+                  </div>
+                </div>}
+              </div>}
+              {backupError && <p role="alert" className="break-words text-sm text-rose-300">{backupError}</p>}
+            </section>
           </section>}
           {view === "dashboard" && <section className={`space-y-4 ${redesign ? "budget-dashboard" : ""}`}>
             <div className="flex flex-wrap items-end justify-between gap-4">

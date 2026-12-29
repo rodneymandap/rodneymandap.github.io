@@ -204,6 +204,27 @@
       "when": 1798551730850,
       "tag": "0028_budget_backup_restore",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1798552158613,
+      "tag": "0029_budget_backup_restore_fixes",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1798552438326,
+      "tag": "0030_validate_budget_backup_format",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1798552613500,
+      "tag": "0031_remap_budget_backup_ids",
+      "breakpoints": true
     }
   ]
 }
