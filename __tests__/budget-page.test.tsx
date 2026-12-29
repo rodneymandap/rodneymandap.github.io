@@ -452,6 +452,34 @@ test("mobile category details preserve drafts, show spending insights, and retur
   expect(screen.getByRole("button", { name: "Budget month January 2026" })).toBeInTheDocument();
 });
 
+test("mobile target cancellation restores the saved target and empty history remains explicit", async () => {
+  rows.budget_category_groups = [{ id: "general", name: "General" }];
+  rows.budget_categories = [{ id: "food", name: "Food", group_id: "general", description: "", notes: "", target_amount: 1000, target_period: "monthly", warning_threshold: 75 }];
+  rows.budget_assignments = [{ category_id: "food", month: "2026-01-01", amount: 2000 }];
+  render(<BudgetApp redesign />);
+  await screen.findByRole("navigation", { name: "Budget mobile navigation" });
+  chooseMonth("Budget month", "2026-01");
+  const plan = document.querySelector<HTMLElement>(".budget-mobile-plan")!;
+  const trigger = within(plan).getByRole("button", { name: /Food/ });
+  fireEvent.click(trigger);
+  const dialog = within(plan).getByRole("dialog", { name: "Food" });
+  expect(dialog).toHaveTextContent("Funded");
+  expect(within(dialog).getByRole("progressbar", { name: "Target progress" })).toHaveAttribute("value", "1000");
+  expect(dialog).toHaveTextContent("No spending history");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Edit target" }));
+  const amount = within(dialog).getByLabelText("Target amount (PHP)");
+  expect(amount).toHaveFocus();
+  fireEvent.change(amount, { target: { value: "500" } });
+  fireEvent(dialog, new Event("cancel", { bubbles: false, cancelable: true }));
+  expect(within(dialog).getByRole("button", { name: "Edit target" })).toHaveFocus();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Edit target" }));
+  expect(within(dialog).getByLabelText("Target amount (PHP)")).toHaveValue("10.00");
+  fireEvent(dialog, new Event("cancel", { bubbles: false, cancelable: true }));
+  fireEvent(dialog, new Event("cancel", { bubbles: false, cancelable: true }));
+  await waitFor(() => expect(trigger).toHaveFocus());
+  expect(rows.budget_categories[0].target_amount).toBe(1000);
+});
+
 test("redesigned transaction actions use accessible icons and respect protected entries", async () => {
   rows.budget_accounts = [{ id: "bank", name: "Bank" }];
   rows.budget_transactions = [
@@ -642,6 +670,11 @@ test("shows readable card payment names across Plan and transaction filters with
   fireEvent.click(within(mobilePlan).getAllByRole("button", { name: /Example CC Payment/ })[0]);
   const details = within(mobilePlan).getByRole("region", { name: "Example CC Payment details" });
   expect(within(details).getByLabelText("Assignment for Example CC Payment")).toHaveValue("50.00");
+  expect(details).toHaveTextContent("Reserved:");
+  expect(details).toHaveTextContent("Current amount owed:");
+  expect(details).toHaveTextContent("Unfunded remainder:");
+  expect(details).toHaveTextContent("managed by its credit card account");
+  expect(within(details).queryByRole("button", { name: /target/i })).not.toBeInTheDocument();
   expect(screen.getAllByRole("row", { name: "Category Example CC Payment" })).toHaveLength(2);
   expect(screen.getAllByRole("button", { name: "Edit assignment for Example CC Payment" })).toHaveLength(2);
   for (const id of [firstId, secondId]) {
