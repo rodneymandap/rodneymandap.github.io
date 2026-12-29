@@ -23,6 +23,10 @@ test("formats and parses minor units for currencies with different precision", (
   expect(parseCurrencyBalance("-1.25", "USD")).toBe(-125);
   expect(parseCurrencyAmount("1.234,56", "EUR", "de-DE")).toBe(123456);
   expect(parseCurrencyAmount("1.234,5", "EUR", "de-DE")).toBe(123450);
+  expect(parseCurrencyAmount("1.15", "USD")).toBe(115);
+  expect(parseCurrencyAmount("0,29", "EUR", "de-DE")).toBe(29);
+  expect(parseCurrencyAmount("90071992547409.91", "USD")).toBe(Number.MAX_SAFE_INTEGER);
+  expect(parseCurrencyAmount("90071992547409.92", "USD")).toBeNull();
   expect(parseCurrencyAmount("12.34,56", "EUR", "de-DE")).toBeNull();
   expect(formatCurrencyInput(123456, "EUR", "de-DE")).toBe("1234,56");
 });
@@ -32,6 +36,7 @@ test("evaluates assignment arithmetic with currency precision and safe bounds", 
   expect(parseCurrencyExpression("-10 / 3", "PHP")).toBe(-333);
   expect(parseCurrencyExpression("1 / 8", "PHP")).toBe(13);
   expect(parseCurrencyExpression("1,25 + 2,50", "EUR", "de-DE")).toBe(375);
+  expect(parseCurrencyExpression("1,15 - 0,29", "EUR", "de-DE")).toBe(86);
   expect(parseCurrencyExpression("10 / 4", "JPY")).toBe(3);
   for (const value of ["", "2 / 0", "1 +", "2e3", "1 ++", "90071992547409.91 + 1"]) {
     expect(parseCurrencyExpression(value, "PHP")).toBeNull();

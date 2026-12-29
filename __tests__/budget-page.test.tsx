@@ -597,20 +597,20 @@ test("mobile assignment retains drafts, validates locale arithmetic and rejects 
   fireEvent.click(within(plan).getByRole("button", { name: /Food/ }));
   let editor = within(plan).getByRole("region", { name: "Assign to Food" });
   const press = (key: string) => fireEvent.click(within(editor).getByRole("button", { name: key }));
-  press("Clear"); ["1", "2", ",", "5", "0", "-", "2"].forEach(press);
-  expect(within(editor).getByLabelText("Set total assigned (EUR)")).toHaveValue("12,50-2");
+  press("Clear"); ["1", ",", "1", "5", "-", "0", ",", "2", "9"].forEach(press);
+  expect(within(editor).getByLabelText("Set total assigned (EUR)")).toHaveValue("1,15-0,29");
   fireEvent.click(within(plan).getByRole("button", { name: /Visa Payment/ }));
   let cardEditor = within(plan).getByRole("region", { name: "Assign to Visa Payment" });
   fireEvent.click(within(cardEditor).getByRole("button", { name: "Cancel" }));
   fireEvent.click(within(plan).getByRole("button", { name: /Food/ }));
   editor = within(plan).getByRole("region", { name: "Assign to Food" });
-  expect(within(editor).getByLabelText("Set total assigned (EUR)")).toHaveValue("12,50-2");
+  expect(within(editor).getByLabelText("Set total assigned (EUR)")).toHaveValue("1,15-0,29");
   nextError = "Save failed";
   press("Apply");
   expect(await within(editor).findByRole("alert")).toHaveTextContent("Save failed");
-  expect(within(editor).getByLabelText("Set total assigned (EUR)")).toHaveValue("12,50-2");
+  expect(within(editor).getByLabelText("Set total assigned (EUR)")).toHaveValue("1,15-0,29");
   press("Apply");
-  await waitFor(() => expect(rows.budget_assignments[0].amount).toBe(1050));
+  await waitFor(() => expect(rows.budget_assignments[0].amount).toBe(86));
   await waitFor(() => expect(within(plan).queryByRole("region", { name: "Assign to Food" })).not.toBeInTheDocument());
 
   fireEvent.click(within(plan).getByRole("button", { name: /Visa Payment/ }));

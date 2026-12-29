@@ -95,10 +95,8 @@ function parseLocalizedDecimal(value: string, locale: string, digits: number): n
   if (!/^\d+$/.test(plainWhole) || (group && whole.includes(group)
     && new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(Number(plainWhole)) !== whole)) return null;
   if (values.length === 2 && (!/^\d+$/.test(fraction) || fraction.length > digits)) return null;
-  const normalized = values.length === 2 ? `${plainWhole}.${fraction}` : plainWhole;
-  return Number.isSafeInteger(Number(normalized) * 10 ** digits)
-    ? Number(plainWhole) * 10 ** digits + Number(fraction.padEnd(digits, "0"))
-    : null;
+  const amount = Number(`${plainWhole}${fraction.padEnd(digits, "0")}`);
+  return Number.isSafeInteger(amount) ? amount : null;
 }
 
 export function parseCurrencyAmount(value: string, currency: string, locale = "en-PH"): number | null {
