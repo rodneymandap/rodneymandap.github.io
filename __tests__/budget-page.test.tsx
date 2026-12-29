@@ -340,7 +340,9 @@ test("redesign mobile navigation uses distinct decorative icons and keeps sectio
   render(<BudgetApp redesign />);
   const nav = await screen.findByRole("navigation", { name: "Budget mobile navigation" });
   const paths = new Set<string>();
+  const buttons = within(nav).getAllByRole("button");
 
+  expect(buttons).toHaveLength(5);
   for (const label of ["Home", "Plan", "Spending", "Accounts", "Reflect"]) {
     const item = within(nav).getByRole("button", { name: `Mobile ${label}` });
     const icon = item.querySelector("svg");
@@ -350,8 +352,66 @@ test("redesign mobile navigation uses distinct decorative icons and keeps sectio
     paths.add(path!);
     fireEvent.click(item);
     expect(item).toHaveAttribute("aria-current", "page");
+    expect(buttons.filter(button => button.getAttribute("aria-current") === "page")).toEqual([item]);
+    expect(buttons.filter(button => button.classList.contains("active"))).toEqual([item]);
   }
   expect(paths.size).toBe(5);
+});
+
+test.each([
+  ["/", { budgetView: "dashboard" }, "Home"],
+  ["/", { budgetView: "budget" }, "Plan"],
+  ["/?view=transactions", null, "Spending"],
+  ["/?view=account&budgetAccount=bank", null, "Accounts"],
+  ["/?view=reports", null, "Reflect"],
+])("mobile navigation restores %s with one selected destination", async (url, state, label) => {
+  rows.budget_accounts = [{ id: "bank", name: "Bank", type: "checking" }];
+  window.history.replaceState(state, "", url);
+  const visit = render(<BudgetApp redesign />);
+  const assertSelected = async () => {
+    const nav = await screen.findByRole("navigation", { name: "Budget mobile navigation" });
+    const item = within(nav).getByRole("button", { name: `Mobile ${label}` });
+    expect(nav.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
+    expect(nav.querySelectorAll(".active")).toHaveLength(1);
+    expect(item).toHaveAttribute("aria-current", "page");
+    expect(item).toHaveClass("active");
+  };
+  await assertSelected();
+  visit.unmount();
+  render(<BudgetApp redesign />);
+  await assertSelected();
+});
+
+test("mobile navigation follows history changes without stale selections", async () => {
+  render(<BudgetApp redesign />);
+  const nav = await screen.findByRole("navigation", { name: "Budget mobile navigation" });
+  fireEvent.click(within(nav).getByRole("button", { name: "Mobile Spending" }));
+  fireEvent.click(within(nav).getByRole("button", { name: "Mobile Reflect" }));
+
+  for (const [url, label] of [["/?view=transactions", "Spending"], ["/?view=reports", "Reflect"]]) {
+    window.history.replaceState(null, "", url);
+    fireEvent(window, new PopStateEvent("popstate"));
+    const selected = within(nav).getByRole("button", { name: `Mobile ${label}` });
+    expect(nav.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
+    expect(nav.querySelectorAll(".active")).toHaveLength(1);
+    expect(selected).toHaveAttribute("aria-current", "page");
+    expect(selected).toHaveClass("active");
+  }
+});
+
+test("mobile category details keep Plan selected", async () => {
+  rows.budget_category_groups = [{ id: "general", name: "General" }];
+  rows.budget_categories = [{ id: "food", name: "Groceries", group_id: "general", target_amount: null, target_period: null }];
+  render(<BudgetApp redesign />);
+  const nav = await screen.findByRole("navigation", { name: "Budget mobile navigation" });
+  const plan = document.querySelector<HTMLElement>(".budget-mobile-plan")!;
+  fireEvent.click(await within(plan).findByRole("button", { name: /Groceries/ }));
+  expect(screen.getByRole("dialog", { name: "Groceries" })).toBeInTheDocument();
+  const selected = within(nav).getByRole("button", { name: "Mobile Plan" });
+  expect(selected).toHaveAttribute("aria-current", "page");
+  expect(selected).toHaveClass("active");
+  expect(nav.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
+  expect(nav.querySelectorAll(".active")).toHaveLength(1);
 });
 
 test.each([true, false])("mobile plan opens transaction entry and restores focus with account available: %s", async hasAccount => {
@@ -1407,6 +1467,8 @@ test("mobile accounts open details and return to the account list", async () => 
   expect(account).not.toBeInTheDocument();
   expect(new URLSearchParams(window.location.search).get("budgetAccount")).toBe("bank");
   expect(screen.getByRole("complementary", { name: "Account details" })).toHaveTextContent("Bank");
+  expect(within(nav).getByRole("button", { name: "Mobile Accounts" })).toHaveClass("active");
+  expect(nav.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
 
   fireEvent.click(screen.getByRole("button", { name: "‹ All accounts" }));
   expect(scrollTo).toHaveBeenCalledWith({ top: 0, behavior: "auto" });
