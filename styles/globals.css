@@ -352,7 +352,98 @@ progress[value]::-moz-progress-bar {
 
   .budget-mobile-view-budget .budget-mobile-appbar {
     justify-content: center;
+    position: relative;
   }
+
+  .budget-mobile-plan-menu {
+    position: absolute;
+    right: 16px;
+    z-index: 20;
+  }
+
+  .budget-mobile-plan-menu-list {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 6px);
+    width: 220px;
+    max-height: 70vh;
+    overflow-y: auto;
+    border: 1px solid #4b4d72;
+    border-radius: 12px;
+    background: #17182e;
+    padding: 6px;
+    box-shadow: 0 12px 28px #0009;
+  }
+
+  .budget-mobile-plan-menu-list button {
+    display: block;
+    width: 100%;
+    min-height: 44px;
+    border-radius: 8px;
+    padding: 8px 12px;
+    text-align: left;
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  .budget-mobile-plan-menu-list button:focus-visible,
+  .budget-mobile-plan-menu-list button:hover {
+    background: #34354e;
+    outline: 2px solid #8588ff;
+  }
+
+  .budget-mobile-plan-dialog {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    max-width: none;
+    height: 100dvh;
+    max-height: none;
+    margin: 0;
+    overflow: hidden;
+    background: #0d0e22;
+    color: #f2f1fb;
+    padding: 0;
+  }
+
+  .budget-mobile-plan-dialog[open] {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .budget-mobile-plan-dialog-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: calc(12px + env(safe-area-inset-top, 0px)) 16px 12px;
+    border-bottom: 1px solid #40415c;
+  }
+
+  .budget-mobile-plan-dialog-header h2 {
+    flex: 1;
+    font-size: 18px;
+    font-weight: 700;
+  }
+
+  .budget-mobile-plan-dialog-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 16px 16px calc(24px + env(safe-area-inset-bottom, 0px));
+    overscroll-behavior: contain;
+  }
+
+  .budget-mobile-drag-handle {
+    min-width: 44px;
+    min-height: 44px;
+    touch-action: none;
+    cursor: grab;
+    font-size: 24px;
+    color: #c4c6ff;
+  }
+
+  .budget-mobile-drop-before { box-shadow: inset 0 3px #8588ff; }
+  .budget-mobile-drop-after { box-shadow: inset 0 -3px #8588ff; }
 
   .budget-mobile-appbar-action,
   .budget-mobile-icon {
@@ -370,7 +461,7 @@ progress[value]::-moz-progress-bar {
   .budget-mobile-month {
     min-width: 0;
     width: 208px;
-    max-width: 100%;
+    max-width: calc(100% - 112px);
   }
 
   .budget-app .budget-mobile-month > div > button {
