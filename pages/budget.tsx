@@ -356,6 +356,12 @@ export function BudgetApp({ redesign = false }: { redesign?: boolean } = {}) {
   const mobileTargetWasOpen = useRef(false);
   const [mobileCategoryOpen, setMobileCategoryOpen] = useState(false);
   const [mobileTargetOpen, setMobileTargetOpen] = useState(false);
+  const [mobilePlanMenu, setMobilePlanMenu] = useState(false);
+  const [mobilePlanScreen, setMobilePlanScreen] = useState<"manage" | "reorder" | null>(null);
+  const mobilePlanMenuRef = useRef<HTMLDivElement>(null);
+  const mobilePlanMenuButtonRef = useRef<HTMLButtonElement>(null);
+  const mobilePlanDialogRef = useRef<HTMLDialogElement>(null);
+  const mobilePlanScrollRef = useRef<HTMLDivElement>(null);
   const [mobileAssignmentKey, setMobileAssignmentKey] = useState("");
   const [mobileAssignmentDrafts, setMobileAssignmentDrafts] = useState<Record<string, MobileAssignmentDraft>>({});
   const [detailName, setDetailName] = useState("");
@@ -615,7 +621,7 @@ export function BudgetApp({ redesign = false }: { redesign?: boolean } = {}) {
     setEditingCurrency(false);
     setSelectedCategory(""); setSelectedCategories(new Set()); setNewCategoryGroup(""); setCreateCategoryForm(null);
     setInlineDrafts({}); setInlineErrors({}); setReorderAnnouncement(""); setDraggingItem(""); setDragTarget(""); activeDrag.current = null;
-    setMobileAssignmentDrafts({}); setMobileAssignmentKey(""); setMobileCategoryOpen(false); setMobileTargetOpen(false);
+    setMobileAssignmentDrafts({}); setMobileAssignmentKey(""); setMobileCategoryOpen(false); setMobileTargetOpen(false); setMobilePlanMenu(false); setMobilePlanScreen(null);
     setGoalFormOpen(false); setEditingGoalId(""); setGoalName(""); setGoalTarget(""); setGoalDeadline(""); setGoalCategoryId(""); setGoalAccountId(""); setGoalNotice("");
     const params = new URLSearchParams(window.location.search);
     const requested = params.get("view");
@@ -676,6 +682,54 @@ export function BudgetApp({ redesign = false }: { redesign?: boolean } = {}) {
       createTriggerRef.current = null;
     }
   }, [createCategoryForm, busy]);
+
+  useEffect(() => {
+    if (!mobilePlanMenu) return;
+    const dismiss = (event: PointerEvent) => {
+      if (!mobilePlanMenuRef.current?.contains(event.target as Node)) setMobilePlanMenu(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setMobilePlanMenu(false);
+        mobilePlanMenuButtonRef.current?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [mobilePlanMenu]);
+
+  useEffect(() => {
+    const resize = () => {
+      if (window.innerWidth >= 768) {
+        setMobilePlanMenu(false);
+        setMobilePlanScreen(null);
+        activeDrag.current = null;
+        setDraggingItem("");
+        setDragTarget("");
+      }
+    };
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
+  }, []);
+
+  useEffect(() => {
+    const dialog = mobilePlanDialogRef.current;
+    if (!dialog) return;
+    if (mobilePlanScreen && !dialog.open) {
+      dialog.showModal();
+      dialog.querySelector<HTMLButtonElement>("[data-plan-back]")?.focus();
+    } else if (!mobilePlanScreen && dialog.open) {
+      dialog.close();
+      mobilePlanMenuButtonRef.current?.focus({ preventScroll: true });
+    } else if (mobilePlanScreen) {
+      dialog.querySelector<HTMLButtonElement>("[data-plan-back]")?.focus();
+    }
+  }, [mobilePlanScreen]);
 
   useEffect(() => {
     const dialog = accountDialogRef.current;
@@ -985,7 +1039,7 @@ export function BudgetApp({ redesign = false }: { redesign?: boolean } = {}) {
   }
   function beginBudgetDrag(event: React.PointerEvent<HTMLElement>, item: BudgetDrag) {
     if ((event.button !== 0 && event.button !== undefined) || busy || activeDrag.current) return;
-    if (item.kind === "category" && categories.some(category => category.id === item.id && category.credit_card_account_id)) return;
+    if (item.kind === "category" && mobilePlanScreen !== "reorder" && categories.some(category => category.id === item.id && category.credit_card_account_id)) return;
     const control = (event.target as HTMLElement).closest("button, input, select, textarea, a, [contenteditable=true]");
     if (control && !control.hasAttribute("data-budget-drag-source")) return;
     activeDrag.current = { item, pointerId: event.pointerId, x: event.clientX, y: event.clientY, currentX: event.clientX, currentY: event.clientY, started: false };
@@ -1003,6 +1057,10 @@ export function BudgetApp({ redesign = false }: { redesign?: boolean } = {}) {
   }
   const saveReorder = useCallback(async (action: string, args: Record<string, unknown>, announcement: string, onSuccess?: () => void) => {
     if (!client || busy || inlineSaveLock.current) return;
+    const focused = document.activeElement as HTMLElement | null;
+    const focusRow = mobilePlanDialogRef.current?.contains(focused) ? focused?.closest<HTMLElement>("[data-budget-category], [data-budget-group]") : null;
+    const focusId = focusRow?.dataset.budgetCategory || focusRow?.dataset.budgetGroup;
+    const focusLabel = focused?.getAttribute("aria-label");
     setBusy(true);
     setError("");
     try {
@@ -1016,6 +1074,13 @@ export function BudgetApp({ redesign = false }: { redesign?: boolean } = {}) {
       setReorderAnnouncement("The order was not changed.");
     } finally {
       setBusy(false);
+      if (focusId) requestAnimationFrame(() => {
+        const row = Array.from(mobilePlanDialogRef.current?.querySelectorAll<HTMLElement>("[data-budget-category], [data-budget-group]") ?? [])
+          .find(element => element.dataset.budgetCategory === focusId || element.dataset.budgetGroup === focusId);
+        const control = Array.from(row?.querySelectorAll<HTMLElement>("button, select") ?? [])
+          .find(element => element.getAttribute("aria-label") === focusLabel && !element.hasAttribute("disabled"));
+        (control ?? row?.querySelector<HTMLElement>("[data-budget-drag-source]"))?.focus({ preventScroll: true });
+      });
     }
   }, [busy, load]);
   const moveGroup = useCallback((id: string, targetIndex: number) => {
@@ -1078,13 +1143,13 @@ export function BudgetApp({ redesign = false }: { redesign?: boolean } = {}) {
         const sorted = [...groups].sort(compareBudgetOrder);
         const sourceIndex = sorted.findIndex(group => group.id === drag.id);
         const targetIndex = sorted.findIndex(group => group.id === groupId);
-        const bounds = groupElement.getBoundingClientRect();
+        const bounds = (groupElement.querySelector<HTMLElement>("[data-mobile-group-heading]") ?? groupElement).getBoundingClientRect();
         const placement = y < bounds.top + bounds.height / 2 ? "before" : "after";
         const index = targetIndex + (placement === "after" ? 1 : 0) - (sourceIndex < targetIndex + (placement === "after" ? 1 : 0) ? 1 : 0);
         if (sourceIndex < 0 || targetIndex < 0 || index === sourceIndex) return null;
         return { id: groupId, groupId, index, placement };
       }
-      if (drag.groupId !== groupId && targetGroup.system_key) return null;
+      if (drag.groupId !== groupId && (targetGroup.system_key || categories.some(category => category.id === drag.id && category.credit_card_account_id))) return null;
       const groupCategories = categories.filter(category => category.group_id === groupId).sort(compareBudgetOrder);
       const categoryElement = target?.closest<HTMLElement>("[data-budget-category]");
       const targetIndex = categoryElement ? groupCategories.findIndex(category => category.id === categoryElement.dataset.budgetCategory) : -1;
@@ -1200,6 +1265,23 @@ export function BudgetApp({ redesign = false }: { redesign?: boolean } = {}) {
       window.removeEventListener("keydown", cancelWithEscape);
     };
   }, [categories, groups, moveCategory, moveCategoryToGroup, moveGroup, redesign]);
+
+  useEffect(() => {
+    if (mobilePlanScreen !== "reorder" || !draggingItem) return;
+    let frame = 0;
+    const scroll = () => {
+      const container = mobilePlanScrollRef.current;
+      const drag = activeDrag.current;
+      if (!container || !drag?.started) return;
+      const bounds = container.getBoundingClientRect();
+      const edge = Math.min(80, bounds.height / 4);
+      const speed = drag.currentY < bounds.top + edge ? -12 : drag.currentY > bounds.bottom - edge ? 12 : 0;
+      if (speed) container.scrollBy(0, speed);
+      frame = requestAnimationFrame(scroll);
+    };
+    frame = requestAnimationFrame(scroll);
+    return () => cancelAnimationFrame(frame);
+  }, [mobilePlanScreen, draggingItem]);
   function changeMonth(next: string) {
     setMonth(next);
     setAssignAmount(assignmentValue(selectedCategory, next));
@@ -1718,7 +1800,7 @@ export function BudgetApp({ redesign = false }: { redesign?: boolean } = {}) {
 
   return <div className={theme === "dark" ? "dark" : ""}><main data-budget-redesign={redesign ? "true" : undefined} className={`budget-app min-h-screen antialiased dark:[color-scheme:dark] budget-mobile-view-${redesign ? view : "desktop"} ${mobileEditorOpen ? "budget-mobile-editing" : ""} ${redesign ? "bg-[#0d0e22] text-[#f2f1fb]" : "bg-[#080f20] text-[#edf3ff]"}`}>
     <Head><title>{redesign ? "Budget planner" : "Budget tracker"}</title><meta name="robots" content="noindex, nofollow" /></Head>
-    {(draggedCategory || draggedGroup) && <div ref={element => {
+    {(draggedCategory || draggedGroup) && mobilePlanScreen !== "reorder" && <div ref={element => {
       dragPreview.current = element;
       if (element && activeDrag.current) positionDragPreview(element, activeDrag.current.currentX, activeDrag.current.currentY);
     }} aria-hidden="true" data-budget-drag-preview className="pointer-events-none fixed left-0 top-0 z-50 flex w-56 max-w-[calc(100vw-1rem)] items-center gap-3 rounded-lg border border-[#75a7ff] bg-[#1a2943] px-3 py-2 text-[#edf3ff] shadow-[0_12px_28px_rgba(0,0,0,0.45)]">
@@ -1730,6 +1812,18 @@ export function BudgetApp({ redesign = false }: { redesign?: boolean } = {}) {
       {view !== "transactions" && view !== "dashboard" && view !== "reports" && <div className="budget-mobile-appbar">
         {view === "accounts" && activeAccount ? <button type="button" className="min-h-11 rounded px-2 text-sm font-semibold text-[#c4c6ff] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#aaaaff]" onClick={() => { setSelectedAccountId(""); navigate("accounts"); window.scrollTo({ top: 0, behavior: "auto" }); }}>‹ All accounts</button> : view !== "budget" && <span aria-hidden="true" />}
         {view === "budget" && <div className="budget-mobile-month"><MonthPicker label="Choose month" value={month} onChange={changeMonth} disabled={busy} align="center" hideLabel locale={preferences.locale} /></div>}
+        {view === "budget" && <div ref={mobilePlanMenuRef} className="budget-mobile-plan-menu" onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setMobilePlanMenu(false); }}>
+          <button ref={mobilePlanMenuButtonRef} type="button" className="budget-mobile-icon" aria-label="Plan actions" aria-expanded={mobilePlanMenu} aria-controls="mobile-plan-actions" onClick={() => setMobilePlanMenu(open => !open)}>•••</button>
+          {mobilePlanMenu && <div id="mobile-plan-actions" className="budget-mobile-plan-menu-list">
+            <button type="button" onClick={() => { setMobilePlanMenu(false); setMobilePlanScreen("manage"); }}>Manage plan</button>
+            <button type="button" onClick={() => { setMobilePlanMenu(false); setMobilePlanScreen("reorder"); }}>Reorder categories</button>
+            <button type="button" disabled={busy} onClick={() => { createTriggerRef.current = mobilePlanMenuButtonRef.current; setMobilePlanMenu(false); setError(""); setCreateCategoryForm("category"); }}>Add category</button>
+            <button type="button" disabled={busy} onClick={() => { createTriggerRef.current = mobilePlanMenuButtonRef.current; setMobilePlanMenu(false); setError(""); setCreateCategoryForm("group"); }}>Add group</button>
+            <div role="group" aria-label="Plan filters" className="border-t border-[#4b4d72] pt-1">
+              {budgetFilterOptions.map(option => <button key={option.value} type="button" aria-pressed={budgetFilter === option.value} onClick={() => { changeBudgetFilter(option.value); setMobilePlanMenu(false); mobilePlanMenuButtonRef.current?.focus(); }}>{option.label}</button>)}
+            </div>
+          </div>}
+        </div>}
         {view === "accounts" && <button type="button" aria-label="Add account" onClick={event => { accountTriggerRef.current = event.currentTarget; openAccountDialog(); }} className="budget-mobile-icon">＋</button>}
       </div>}
       {view === "dashboard" && <h1 className="budget-mobile-heading">Dashboard</h1>}
@@ -1939,7 +2033,80 @@ export function BudgetApp({ redesign = false }: { redesign?: boolean } = {}) {
             </details>}
           </section>}
           {view === "budget" && <section>
+            <dialog ref={createDialogRef} id="create-category-dialog" aria-modal="true" aria-labelledby="create-dialog-title" onCancel={e => { e.preventDefault(); if (!busy) { setCreateCategoryForm(null); setError(""); } }} className="fixed inset-0 m-auto max-h-[calc(100vh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-y-auto rounded-2xl border border-slate-200 bg-white p-5 text-slate-900 shadow-xl dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 sm:p-6 [&::backdrop]:bg-slate-900/60">
+              <div className="flex items-start justify-between gap-4">
+                <h4 id="create-dialog-title" className="text-xl font-bold">{createCategoryForm === "group" ? "Add a category group" : "Add a category"}</h4>
+                <button type="button" aria-label="Close dialog" disabled={busy} onClick={() => { setCreateCategoryForm(null); setError(""); }} className={`${secondaryButton} h-11 w-11 shrink-0 text-xl`}>×</button>
+              </div>
+              {error && <p role="alert" className="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-900 dark:border-red-800 dark:bg-red-900/30 dark:text-red-200">{error}</p>}
+              {createCategoryForm === "category" && <form className="mt-5 grid gap-4" onSubmit={e => { e.preventDefault(); const groupId = newCategoryGroup || groups.find(group => !group.system_key)?.id; if (!categoryName.trim() || !groupId) return; void perform(() => client.from("budget_categories").insert({ user_id: session.user.id, name: categoryName.trim(), group_id: groupId, sort_order: nextCategoryOrder(groupId) }), () => { setCategoryName(""); setCreateCategoryForm(null); }); }}>
+                {field("New category name", <input className={input} placeholder="New category name" value={categoryName} onChange={e => setCategoryName(e.target.value)} required maxLength={100} />)}
+                {field("New category group", <select className={input} value={newCategoryGroup || groups.find(group => !group.system_key)?.id || ""} onChange={e => setNewCategoryGroup(e.target.value)} required>{groups.filter(group => !group.system_key).map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select>)}
+                <div className="flex flex-wrap gap-3"><button className={button} disabled={busy || !groups.some(group => !group.system_key)}>Add category</button><button type="button" disabled={busy} onClick={() => { setCreateCategoryForm(null); setError(""); }} className={secondaryButton}>Cancel</button></div>
+              </form>}
+              {createCategoryForm === "group" && <form className="mt-5 grid gap-4" onSubmit={e => { e.preventDefault(); if (!groupName.trim()) return; void perform(() => client.from("budget_category_groups").insert({ user_id: session.user.id, name: groupName.trim(), sort_order: nextGroupOrder() }), () => { setGroupName(""); setCreateCategoryForm(null); }); }}>
+                {field("Group name", <input className={input} value={groupName} onChange={e => setGroupName(e.target.value)} required maxLength={100} />)}
+                <div className="flex flex-wrap gap-3"><button className={button} disabled={busy}>Add group</button><button type="button" disabled={busy} onClick={() => { setCreateCategoryForm(null); setError(""); }} className={secondaryButton}>Cancel</button></div>
+              </form>}
+            </dialog>
             {redesign && <div className="budget-mobile-plan md:hidden">
+              <dialog ref={mobilePlanDialogRef} aria-labelledby="mobile-plan-title" aria-modal="true" onCancel={event => {
+                event.preventDefault();
+                if (!busy && !activeDrag.current?.started) setMobilePlanScreen(current => current === "reorder" ? "manage" : null);
+              }} className="budget-mobile-plan-dialog">
+                {mobilePlanScreen && <>
+                  <header className="budget-mobile-plan-dialog-header">
+                    <button data-plan-back type="button" className={secondaryButton} disabled={busy} onClick={() => setMobilePlanScreen(mobilePlanScreen === "reorder" ? "manage" : null)}>{mobilePlanScreen === "reorder" ? "‹ Back" : "‹ Plan"}</button>
+                    <h2 id="mobile-plan-title">{mobilePlanScreen === "reorder" ? "Reorder categories" : "Manage plan"}</h2>
+                    {mobilePlanScreen === "reorder" && <button type="button" className={secondaryButton} disabled={busy} onClick={() => setMobilePlanScreen("manage")}>Done</button>}
+                  </header>
+                  <div ref={mobilePlanScrollRef} className="budget-mobile-plan-dialog-scroll">
+                    {error && <p role="alert" className="mb-3 rounded border border-red-500 bg-red-950 p-3 text-sm text-red-100">{error} Reload the plan and try again if it changed elsewhere.</p>}
+                    <p role="status" aria-live="polite" className="mb-3 text-sm text-[#c7c8d7]">{reorderAnnouncement}</p>
+                    {mobilePlanScreen === "reorder" ? <p className="mb-4 text-sm text-[#c7c8d7]">Drag a grip or use the buttons to move groups and categories. Changes save immediately.</p> : <>
+                      <div className="mb-4 flex flex-wrap gap-2">
+                        <button type="button" className={secondaryButton} onClick={() => setMobilePlanScreen("reorder")}>Reorder categories</button>
+                        <button type="button" className={secondaryButton} disabled={busy} onClick={event => { createTriggerRef.current = event.currentTarget; setNewCategoryGroup(""); setError(""); setCreateCategoryForm("category"); }}>Add category</button>
+                        <button type="button" className={secondaryButton} disabled={busy} onClick={event => { createTriggerRef.current = event.currentTarget; setError(""); setCreateCategoryForm("group"); }}>Add group</button>
+                      </div>
+                      {categories.every(category => category.target_amount == null || category.target_period === "monthly") && Number.isSafeInteger(categories.reduce((sum, category) => sum + (category.target_amount ?? 0), 0)) && <p className="mb-4 font-semibold">Monthly targets: {money(categories.reduce((sum, category) => sum + (category.target_amount ?? 0), 0))}</p>}
+                    </>}
+                    {[...groups].sort(compareBudgetOrder).map((group, groupIndex, orderedGroups) => {
+                      const groupCategories = categories.filter(category => category.group_id === group.id).sort(compareBudgetOrder);
+                      return <section key={group.id} data-budget-group={mobilePlanScreen === "reorder" ? group.id : undefined} className={`mb-4 rounded-lg border border-[#40415c] bg-[#17182e] ${dragTarget === group.id ? "ring-2 ring-[#8588ff]" : ""}`}>
+                        <div data-mobile-group-heading className="flex items-center gap-2 border-b border-[#40415c] p-2">
+                          {mobilePlanScreen === "reorder" && <button type="button" data-budget-drag-source aria-label={`Drag group ${group.name}`} className="budget-mobile-drag-handle" onPointerDown={event => beginBudgetDrag(event, { kind: "group", id: group.id })}>⠿</button>}
+                          <h3 className="min-w-0 flex-1 break-words font-bold">{group.name}</h3>
+                          {mobilePlanScreen === "reorder" ? <>
+                            <button type="button" className={secondaryButton} aria-label={`Move group ${group.name} up`} disabled={busy || groupIndex === 0} onClick={() => moveGroup(group.id, groupIndex - 1)}>↑</button>
+                            <button type="button" className={secondaryButton} aria-label={`Move group ${group.name} down`} disabled={busy || groupIndex === orderedGroups.length - 1} onClick={() => moveGroup(group.id, groupIndex + 1)}>↓</button>
+                          </> : !group.system_key && <button type="button" className={secondaryButton} disabled={busy} onClick={event => { createTriggerRef.current = event.currentTarget; setNewCategoryGroup(group.id); setError(""); setCreateCategoryForm("category"); }}>Add category</button>}
+                        </div>
+                        {groupCategories.length === 0 && <p className="p-3 text-sm text-[#b6b7c9]">{mobilePlanScreen === "reorder" && !group.system_key ? "Drop categories here" : "No categories"}</p>}
+                        {groupCategories.map((category, categoryIndex) => <div key={category.id} data-budget-category={mobilePlanScreen === "reorder" ? category.id : undefined} data-budget-group-id={group.id} className={`border-b border-[#33344c] p-2 last:border-0 ${dragTarget === category.id ? `budget-mobile-drop-${dragPlacement}` : ""}`}>
+                          <div className="flex items-center gap-2">
+                            {mobilePlanScreen === "reorder" && <button type="button" data-budget-drag-source aria-label={`Drag category ${displayCategoryName(category)}`} className="budget-mobile-drag-handle" onPointerDown={event => beginBudgetDrag(event, { kind: "category", id: category.id, groupId: group.id })}>⠿</button>}
+                            <span className="min-w-0 flex-1 break-words text-sm font-semibold">{displayCategoryName(category)}</span>
+                            {mobilePlanScreen === "reorder" ? <>
+                              <button type="button" className={secondaryButton} aria-label={`Move ${displayCategoryName(category)} up`} disabled={busy || categoryIndex === 0} onClick={() => moveCategory(group.id, category.id, categoryIndex - 1)}>↑</button>
+                              <button type="button" className={secondaryButton} aria-label={`Move ${displayCategoryName(category)} down`} disabled={busy || categoryIndex === groupCategories.length - 1} onClick={() => moveCategory(group.id, category.id, categoryIndex + 1)}>↓</button>
+                            </> : <button type="button" className={secondaryButton} disabled={busy} onClick={event => { openMobileCategory(category, event.currentTarget); if (category.target_amount == null && !category.credit_card_account_id) setMobileTargetOpen(true); }}>{category.target_amount == null ? category.credit_card_account_id ? "Details" : "Add target" : `${money(category.target_amount)} · ${category.target_period}`}</button>}
+                          </div>
+                          {mobilePlanScreen === "reorder" && !category.credit_card_account_id && <label className="mt-2 flex items-center gap-2 text-xs text-[#c7c8d7]">Move {displayCategoryName(category)} to
+                            <select className={`${input} flex-1`} aria-label={`Move ${displayCategoryName(category)} to group`} value={group.id} disabled={busy} onChange={event => moveCategoryToGroup(group.id, category.id, event.target.value, categories.filter(item => item.group_id === event.target.value).length)}>
+                              {groups.filter(item => !item.system_key || item.id === group.id).sort(compareBudgetOrder).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+                            </select>
+                          </label>}
+                        </div>)}
+                      </section>;
+                    })}
+                  </div>
+                  {(draggedCategory || draggedGroup) && mobilePlanScreen === "reorder" && <div ref={element => {
+                    dragPreview.current = element;
+                    if (element && activeDrag.current) positionDragPreview(element, activeDrag.current.currentX, activeDrag.current.currentY);
+                  }} aria-hidden="true" className="pointer-events-none fixed left-0 top-0 z-50 rounded-lg border border-[#75a7ff] bg-[#1a2943] p-3 text-sm shadow-xl">{draggedCategory ? displayCategoryName(draggedCategory) : draggedGroup?.name}</div>}
+                </>}
+              </dialog>
               <button type="button" onClick={() => navigate("budget")} className="budget-mobile-ready-banner">
                 <strong>{money(ready)}</strong>
                 <span>Ready to assign</span>
@@ -2097,22 +2264,6 @@ export function BudgetApp({ redesign = false }: { redesign?: boolean } = {}) {
                 <div className="mt-1 flex flex-wrap items-center justify-between gap-3"><p className="text-sm text-slate-600 dark:text-slate-300">Available balances include spending and carry over from previous months.</p><button type="button" className={secondaryButton} disabled={busy || hasStarterTemplate} onClick={() => void applyStarterTemplate()}>{hasStarterTemplate ? "Starter template applied" : "Apply Needs / Wants / Savings template"}</button></div>
                 <p id="budget-reorder-help" className="mt-3 text-sm text-slate-600 dark:text-slate-300">{redesign ? "Select a category for details, use its edit button to rename it, or click an assignment to edit." : "Click a name or assignment to edit."} Drag rows to reorder or move categories between groups; on touchscreens, drag the grip. Focus a row and use up or down to reorder, or left or right to move between groups.{redesign ? " Press Escape to cancel a drag." : ""}</p>
                 <p role="status" aria-live="polite" className="sr-only">{reorderAnnouncement}</p>
-                <dialog ref={createDialogRef} id="create-category-dialog" aria-modal="true" aria-labelledby="create-dialog-title" onCancel={e => { e.preventDefault(); if (!busy) { setCreateCategoryForm(null); setError(""); } }} className="fixed inset-0 m-auto max-h-[calc(100vh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-y-auto rounded-2xl border border-slate-200 bg-white p-5 text-slate-900 shadow-xl dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 sm:p-6 [&::backdrop]:bg-slate-900/60">
-                  <div className="flex items-start justify-between gap-4">
-                    <h4 id="create-dialog-title" className="text-xl font-bold">{createCategoryForm === "group" ? "Add a category group" : "Add a category"}</h4>
-                    <button type="button" aria-label="Close dialog" disabled={busy} onClick={() => { setCreateCategoryForm(null); setError(""); }} className={`${secondaryButton} h-11 w-11 shrink-0 text-xl`}>×</button>
-                  </div>
-                  {error && <p role="alert" className="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-900 dark:border-red-800 dark:bg-red-900/30 dark:text-red-200">{error}</p>}
-                  {createCategoryForm === "category" && <form className="mt-5 grid gap-4" onSubmit={e => { e.preventDefault(); const groupId = newCategoryGroup || groups.find(group => !group.system_key)?.id; if (!categoryName.trim() || !groupId) return; void perform(() => client.from("budget_categories").insert({ user_id: session.user.id, name: categoryName.trim(), group_id: groupId, sort_order: nextCategoryOrder(groupId) }), () => { setCategoryName(""); setCreateCategoryForm(null); }); }}>
-                    {field("New category name", <input className={input} placeholder="New category name" value={categoryName} onChange={e => setCategoryName(e.target.value)} required maxLength={100} />)}
-                    {field("New category group", <select className={input} value={newCategoryGroup || groups.find(group => !group.system_key)?.id || ""} onChange={e => setNewCategoryGroup(e.target.value)} required>{groups.filter(group => !group.system_key).map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select>)}
-                    <div className="flex flex-wrap gap-3"><button className={button} disabled={busy || groups.length === 0}>Add category</button><button type="button" disabled={busy} onClick={() => { setCreateCategoryForm(null); setError(""); }} className={secondaryButton}>Cancel</button></div>
-                  </form>}
-                  {createCategoryForm === "group" && <form className="mt-5 grid gap-4" onSubmit={e => { e.preventDefault(); if (!groupName.trim()) return; void perform(() => client.from("budget_category_groups").insert({ user_id: session.user.id, name: groupName.trim(), sort_order: nextGroupOrder() }), () => { setGroupName(""); setCreateCategoryForm(null); }); }}>
-                    {field("Group name", <input className={input} value={groupName} onChange={e => setGroupName(e.target.value)} required maxLength={100} />)}
-                    <div className="flex flex-wrap gap-3"><button className={button} disabled={busy}>Add group</button><button type="button" disabled={busy} onClick={() => { setCreateCategoryForm(null); setError(""); }} className={secondaryButton}>Cancel</button></div>
-                  </form>}
-                </dialog>
                 <div className={`mt-4 grid items-start gap-5 ${redesign ? "xl:grid-cols-[minmax(0,1fr)_21rem]" : "xl:grid-cols-[minmax(0,1fr)_20rem]"}`}>
                 <div className={`${panel} min-w-0 overflow-hidden`}>
                 {redesign && <div className="overflow-x-auto">

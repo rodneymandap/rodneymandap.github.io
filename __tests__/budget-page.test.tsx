@@ -465,6 +465,122 @@ test("mobile plan month picker selects a budget month", async () => {
   expect(trigger).toHaveFocus();
 });
 
+test("mobile Plan actions preserve the month, dismiss, and open management and creation", async () => {
+  rows.budget_category_groups = [{ id: "needs", name: "Needs", sort_order: 0 }];
+  rows.budget_categories = [{ id: "food", name: "🛒 Food", group_id: "needs", target_amount: 2500, target_period: "monthly", sort_order: 0 }];
+  render(<BudgetApp redesign />);
+  await screen.findByRole("navigation", { name: "Budget mobile navigation" });
+  const appbar = document.querySelector<HTMLElement>(".budget-mobile-appbar")!;
+  const month = within(appbar).getByRole("button", { name: /^Choose month/ });
+  fireEvent.click(month);
+  const picker = within(appbar).getByRole("dialog", { name: "Choose month picker" });
+  fireEvent.change(within(picker).getByLabelText("Year"), { target: { value: "2020" } });
+  fireEvent.click(within(picker).getByRole("button", { name: "January 2020" }));
+  const actions = within(appbar).getByRole("button", { name: "Plan actions" });
+  fireEvent.click(actions);
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(actions).toHaveFocus();
+  expect(actions).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(actions);
+  fireEvent.pointerDown(document.body);
+  expect(actions).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(actions);
+  fireEvent.click(within(appbar).getByRole("button", { name: "Manage plan" }));
+  const manage = screen.getByRole("dialog", { name: "Manage plan" });
+  expect(within(manage).getByText("🛒 Food")).toBeInTheDocument();
+  expect(within(manage).getByText(/Monthly targets:/)).toHaveTextContent("25.00");
+  fireEvent.click(within(manage).getByRole("button", { name: "‹ Plan" }));
+  expect(actions).toHaveFocus();
+  expect(month).toHaveAccessibleName("Choose month January 2020");
+  fireEvent.click(actions);
+  fireEvent.click(within(appbar).getByRole("button", { name: "Add group" }));
+  const create = screen.getByRole("dialog", { name: "Add a category group" });
+  expect(within(create).getByLabelText("Group name")).toHaveFocus();
+  fireEvent.click(within(create).getByRole("button", { name: "Cancel" }));
+  expect(actions).toHaveFocus();
+});
+
+test("mobile ordering saves expected IDs, supports empty groups and reports conflicts", async () => {
+  rows.budget_category_groups = [
+    { id: "needs", name: "Needs", sort_order: 0 },
+    { id: "empty", name: "Empty", sort_order: 1 },
+    { id: "cards", name: "Card payments", sort_order: 2, system_key: "credit_card_payments" },
+  ];
+  rows.budget_categories = [
+    { id: "food", name: "🛒 Food", group_id: "needs", sort_order: 0, target_amount: 2500, target_period: "monthly" },
+    { id: "home", name: "Home", group_id: "needs", sort_order: 1, target_amount: null, target_period: null },
+    { id: "payment", name: "Payment", group_id: "cards", sort_order: 0, credit_card_account_id: "card" },
+  ];
+  rows.budget_accounts = [{ id: "card", name: "Visa", type: "credit_card" }];
+  rows.budget_assignments = [{ category_id: "food", month: "2020-01-01", amount: 1500 }];
+  const originalAssignments = JSON.stringify(rows.budget_assignments);
+  const { unmount } = render(<BudgetApp redesign />);
+  await screen.findByRole("navigation", { name: "Budget mobile navigation" });
+  fireEvent.click(screen.getByRole("button", { name: "Plan actions" }));
+  fireEvent.click(screen.getByRole("button", { name: "Reorder categories" }));
+  let dialog = screen.getByRole("dialog", { name: "Reorder categories" });
+  expect(within(dialog).getByText("Drop categories here")).toBeInTheDocument();
+  expect(within(dialog).queryByLabelText("Move Visa Payment to group")).not.toBeInTheDocument();
+  const groupPicker = within(dialog).getByLabelText("Move 🛒 Food to group");
+  expect(within(groupPicker).queryByRole("option", { name: "Card payments" })).not.toBeInTheDocument();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Move 🛒 Food down" }));
+  await waitFor(() => expect(mockClient.rpc).toHaveBeenCalledWith("reorder_budget_categories", {
+    p_group_id: "needs", p_category_ids: ["home", "food"], p_expected_category_ids: ["food", "home"],
+  }));
+  await waitFor(() => expect(within(dialog).getByText("🛒 Food moved to position 2 of 2.")).toBeInTheDocument());
+  fireEvent.change(within(dialog).getByLabelText("Move 🛒 Food to group"), { target: { value: "empty" } });
+  await waitFor(() => expect(mockClient.rpc).toHaveBeenCalledWith("move_budget_category", {
+    p_category_id: "food", p_source_group_id: "needs", p_target_group_id: "empty", p_target_index: 0,
+    p_expected_source_ids: ["home", "food"], p_expected_target_ids: [],
+  }));
+  await waitFor(() => expect(within(dialog).getByText("🛒 Food moved to Empty, position 1 of 1.")).toBeInTheDocument());
+  fireEvent.click(within(dialog).getByRole("button", { name: "Move group Empty up" }));
+  await waitFor(() => expect(within(dialog).getByText("Empty moved to position 1 of 3.")).toBeInTheDocument());
+  expect(mockClient.rpc).toHaveBeenCalledWith("reorder_budget_category_groups", {
+    p_group_ids: ["empty", "needs", "cards"], p_expected_group_ids: ["needs", "empty", "cards"],
+  });
+  nextError = "Categories changed elsewhere. Reload and try again.";
+  fireEvent.click(within(dialog).getByRole("button", { name: "Move group Empty down" }));
+  expect(await within(dialog).findByRole("alert")).toHaveTextContent("Categories changed elsewhere");
+  expect(within(dialog).getByText("The order was not changed.")).toBeInTheDocument();
+  expect(JSON.stringify(rows.budget_assignments)).toBe(originalAssignments);
+  expect(rows.budget_categories.find(category => category.id === "food")).toMatchObject({ group_id: "empty", target_amount: 2500 });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
+  expect(screen.getByRole("dialog", { name: "Manage plan" })).toBeInTheDocument();
+  unmount();
+  render(<BudgetApp redesign />);
+  await screen.findByRole("navigation", { name: "Budget mobile navigation" });
+  fireEvent.click(screen.getByRole("button", { name: "Plan actions" }));
+  fireEvent.click(screen.getByRole("button", { name: "Reorder categories" }));
+  dialog = screen.getByRole("dialog", { name: "Reorder categories" });
+  expect(Array.from(dialog.querySelectorAll("[data-budget-group]")).map(item => item.getAttribute("data-budget-group"))).toEqual(["empty", "needs", "cards"]);
+  expect(within(dialog.querySelector<HTMLElement>('[data-budget-group="empty"]')!).getByText("🛒 Food")).toBeInTheDocument();
+});
+
+test("mobile drag handles move a category into an empty group", async () => {
+  rows.budget_category_groups = [{ id: "needs", name: "Needs", sort_order: 0 }, { id: "empty", name: "Empty", sort_order: 1 }];
+  rows.budget_categories = [{ id: "food", name: "Food", group_id: "needs", sort_order: 0 }];
+  render(<BudgetApp redesign />);
+  await screen.findByRole("navigation", { name: "Budget mobile navigation" });
+  fireEvent.click(screen.getByRole("button", { name: "Plan actions" }));
+  fireEvent.click(screen.getByRole("button", { name: "Reorder categories" }));
+  const dialog = screen.getByRole("dialog", { name: "Reorder categories" });
+  const original = document.elementFromPoint;
+  Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => within(dialog).getByText("Drop categories here") });
+  const pointer = (target: Node | Window, type: string, y: number) => {
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: 20, clientY: y });
+    Object.defineProperty(event, "pointerId", { value: 1 });
+    fireEvent(target, event);
+  };
+  pointer(within(dialog).getByRole("button", { name: "Drag category Food" }), "pointerdown", 10);
+  pointer(window, "pointermove", 40);
+  pointer(window, "pointerup", 40);
+  if (original) Object.defineProperty(document, "elementFromPoint", { configurable: true, value: original });
+  else delete (document as Partial<Document>).elementFromPoint;
+  await waitFor(() => expect(rows.budget_categories[0].group_id).toBe("empty"));
+  expect(mockClient.rpc).toHaveBeenCalledWith("move_budget_category", expect.objectContaining({ p_category_id: "food", p_expected_target_ids: [] }));
+});
+
 test("mobile category details preserve drafts, show spending insights, and return focus to the plan", async () => {
   rows.budget_category_groups = [{ id: "general", name: "General" }];
   rows.budget_categories = [{ id: "food", name: "🛒 Food", group_id: "general", description: "", notes: "", target_amount: null, target_period: null, warning_threshold: 75 }];
