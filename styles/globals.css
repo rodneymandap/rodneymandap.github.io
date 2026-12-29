@@ -468,6 +468,58 @@ progress[value]::-moz-progress-bar {
     padding-bottom: calc(180px + env(safe-area-inset-bottom, 0px));
   }
 
+  .budget-mobile-editing .budget-mobile-plan {
+    padding-bottom: calc(65dvh + env(safe-area-inset-bottom, 0px));
+  }
+
+  .budget-mobile-editing .budget-mobile-bottom,
+  .budget-mobile-editing .budget-mobile-add-transaction {
+    display: none;
+  }
+
+  .budget-mobile-assignment {
+    position: fixed;
+    z-index: 45;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    display: grid;
+    gap: 5px;
+    max-height: 65dvh;
+    overflow-y: auto;
+    border-top: 1px solid #515680;
+    background: #17182e;
+    padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px));
+    box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.35);
+  }
+
+  .budget-mobile-keypad {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 4px;
+  }
+
+  .budget-mobile-keypad button {
+    min-height: 36px;
+    border: 1px solid #515680;
+    border-radius: 6px;
+    background: #292e50;
+    font-weight: 700;
+  }
+
+  .budget-mobile-keypad button:focus-visible {
+    outline: 2px solid white;
+  }
+
+  .budget-mobile-category-row[aria-pressed="true"] {
+    outline: 2px solid #8588ff;
+    outline-offset: -2px;
+  }
+
+  .budget-mobile-editing .budget-mobile-category-row {
+    scroll-margin-bottom: 65dvh;
+  }
+
   .budget-mobile-view-dashboard > div.w-full > div.grid {
     padding: 0 16px calc(110px + env(safe-area-inset-bottom, 0px));
   }

@@ -88,6 +88,7 @@ function SectionIcon({ name, className = "h-5 w-5" }: { name: keyof typeof secti
 type ChartEntry = { id: string; label: string; amount: number; icon: BudgetIcon; color: BudgetColor };
 type BudgetDrag = { kind: "group"; id: string } | { kind: "category"; id: string; groupId: string };
 type PendingBudgetDrag = { item: BudgetDrag; pointerId: number; x: number; y: number; currentX: number; currentY: number; started: boolean };
+type MobileAssignmentDraft = { categoryId: string; month: string; value: string; expectedAmount: number | null; error?: string };
 type BudgetDrop = { id: string; groupId: string; index: number; placement: "before" | "after" | "inside" };
 const isBudgetView = (value: unknown): value is BudgetView =>
   value === "dashboard" || value === "reports" || value === "goals" || value === "budget"
@@ -313,6 +314,7 @@ export function BudgetApp({ redesign = false }: { redesign?: boolean } = {}) {
   const suppressDragClick = useRef("");
   const groupDetails = useRef(new Map<string, HTMLDetailsElement>());
   const categoryRows = useRef(new Map<string, HTMLElement>());
+  const mobileCategoryRows = useRef(new Map<string, HTMLButtonElement>());
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
   const [goals, setGoals] = useState<SavingsGoal[]>([]);
   const [groups, setGroups] = useState<CategoryGroup[]>([]);
@@ -354,6 +356,8 @@ export function BudgetApp({ redesign = false }: { redesign?: boolean } = {}) {
   const mobileTargetWasOpen = useRef(false);
   const [mobileCategoryOpen, setMobileCategoryOpen] = useState(false);
   const [mobileTargetOpen, setMobileTargetOpen] = useState(false);
+  const [mobileAssignmentKey, setMobileAssignmentKey] = useState("");
+  const [mobileAssignmentDrafts, setMobileAssignmentDrafts] = useState<Record<string, MobileAssignmentDraft>>({});
   const [detailName, setDetailName] = useState("");
   const [detailIcon, setDetailIcon] = useState<BudgetIcon>("tag");
   const [detailColor, setDetailColor] = useState<BudgetColor>("blue");
@@ -611,6 +615,7 @@ export function BudgetApp({ redesign = false }: { redesign?: boolean } = {}) {
     setEditingCurrency(false);
     setSelectedCategory(""); setSelectedCategories(new Set()); setNewCategoryGroup(""); setCreateCategoryForm(null);
     setInlineDrafts({}); setInlineErrors({}); setReorderAnnouncement(""); setDraggingItem(""); setDragTarget(""); activeDrag.current = null;
+    setMobileAssignmentDrafts({}); setMobileAssignmentKey(""); setMobileCategoryOpen(false); setMobileTargetOpen(false);
     setGoalFormOpen(false); setEditingGoalId(""); setGoalName(""); setGoalTarget(""); setGoalDeadline(""); setGoalCategoryId(""); setGoalAccountId(""); setGoalNotice("");
     const params = new URLSearchParams(window.location.search);
     const requested = params.get("view");
@@ -1231,6 +1236,53 @@ export function BudgetApp({ redesign = false }: { redesign?: boolean } = {}) {
     setMobileTargetOpen(false);
     setMobileCategoryOpen(true);
   }
+  function openMobileAssignment(item: Category, trigger: HTMLButtonElement) {
+    const key = `${item.id}:${month}`;
+    const current = assignments.find(assignment => assignment.category_id === item.id && assignment.month === `${month}-01`);
+    setMobileAssignmentDrafts(drafts => drafts[key] ? drafts : {
+      ...drafts, [key]: { categoryId: item.id, month, value: formatCurrencyInput(current?.amount ?? 0, preferences.default_currency, preferences.locale), expectedAmount: current?.amount ?? null },
+    });
+    setMobileAssignmentKey(key);
+    requestAnimationFrame(() => trigger.scrollIntoView?.({ block: "nearest" }));
+  }
+  function updateMobileAssignment(key: string, value: string) {
+    setMobileAssignmentDrafts(drafts => ({ ...drafts, [key]: { ...drafts[key], value, error: undefined } }));
+  }
+  function discardMobileAssignment(key: string) {
+    const categoryId = mobileAssignmentDrafts[key]?.categoryId;
+    setMobileAssignmentDrafts(drafts => { const next = { ...drafts }; delete next[key]; return next; });
+    setMobileAssignmentKey("");
+    if (categoryId) requestAnimationFrame(() => mobileCategoryRows.current.get(categoryId)?.focus({ preventScroll: true }));
+  }
+  async function applyMobileAssignment(key: string) {
+    const draft = mobileAssignmentDrafts[key];
+    if (!draft || !client || !session || busy || inlineSaveLock.current) return;
+    const amount = parseCurrencyExpression(draft.value.trim(), preferences.default_currency, preferences.locale);
+    if (amount === null) {
+      setMobileAssignmentDrafts(drafts => ({ ...drafts, [key]: { ...drafts[key], error: "Enter a valid assignment amount." } }));
+      return;
+    }
+    if (selectedCategory === draft.categoryId && month === draft.month && assignAmount !== assignmentValue(draft.categoryId, draft.month)) {
+      setMobileAssignmentDrafts(drafts => ({ ...drafts, [key]: { ...drafts[key], error: "Save or discard the unsaved assignment in category details first." } }));
+      return;
+    }
+    inlineSaveLock.current = true;
+    setBusy(true);
+    try {
+      const result = await client.rpc("set_budget_assignment", {
+        p_category_id: draft.categoryId, p_month: `${draft.month}-01`, p_amount: amount, p_expected_amount: draft.expectedAmount,
+      });
+      if (result.error) throw new Error(result.error.message);
+      if (selectedCategory === draft.categoryId && month === draft.month) setAssignAmount(formatCurrencyInput(amount, preferences.default_currency, preferences.locale));
+      await load();
+      discardMobileAssignment(key);
+    } catch (saveError) {
+      setMobileAssignmentDrafts(drafts => ({ ...drafts, [key]: { ...drafts[key], error: saveError instanceof Error ? saveError.message : "The assignment could not be saved." } }));
+    } finally {
+      inlineSaveLock.current = false;
+      setBusy(false);
+    }
+  }
   function closeMobileCategory() {
     setMobileCategoryOpen(false);
     setMobileTargetOpen(false);
@@ -1580,6 +1632,8 @@ export function BudgetApp({ redesign = false }: { redesign?: boolean } = {}) {
   const accountGroupBalance = (groupAccounts: Account[]) => groupAccounts.reduce((sum, account) =>
     sum + convertCurrencyAmount(accountBalanceFor(account.id), account.currency_code ?? "PHP", preferences.default_currency, account.exchange_rate ?? 1), 0);
   const ready = readyToAssign(month, assignments, transactions, accounts, preferences.default_currency);
+  const mobileDraft = mobileAssignmentDrafts[mobileAssignmentKey];
+  const mobileEditorOpen = view === "budget" && !!mobileDraft && mobileDraft.month === month;
   const cardPayments = creditCardPaymentMetrics(month, accounts, categories, assignments, transactions, preferences.default_currency);
   const cardPaymentsByCategory = new Map(cardPayments.map(metrics => [metrics.category_id, metrics]));
   const displayCategories = categories.map(category => ({ ...category, name: displayCategoryName(category) }));
@@ -1662,7 +1716,7 @@ export function BudgetApp({ redesign = false }: { redesign?: boolean } = {}) {
   const draggedGroup = groups.find(group => group.id === draggingItem);
   const AccountSettingsContainer = redesign ? "details" : "div";
 
-  return <div className={theme === "dark" ? "dark" : ""}><main data-budget-redesign={redesign ? "true" : undefined} className={`budget-app min-h-screen antialiased dark:[color-scheme:dark] budget-mobile-view-${redesign ? view : "desktop"} ${redesign ? "bg-[#0d0e22] text-[#f2f1fb]" : "bg-[#080f20] text-[#edf3ff]"}`}>
+  return <div className={theme === "dark" ? "dark" : ""}><main data-budget-redesign={redesign ? "true" : undefined} className={`budget-app min-h-screen antialiased dark:[color-scheme:dark] budget-mobile-view-${redesign ? view : "desktop"} ${mobileEditorOpen ? "budget-mobile-editing" : ""} ${redesign ? "bg-[#0d0e22] text-[#f2f1fb]" : "bg-[#080f20] text-[#edf3ff]"}`}>
     <Head><title>{redesign ? "Budget planner" : "Budget tracker"}</title><meta name="robots" content="noindex, nofollow" /></Head>
     {(draggedCategory || draggedGroup) && <div ref={element => {
       dragPreview.current = element;
@@ -1906,19 +1960,50 @@ export function BudgetApp({ redesign = false }: { redesign?: boolean } = {}) {
                   </button>
                   {!collapsed && <div>{groupCategories.map(category => {
                     const status = categorySpendingStatus(category, month, assignments, transactions, accounts, preferences.default_currency, categories);
-                    return <button key={category.id} type="button" onClick={event => openMobileCategory(category, event.currentTarget)} className="budget-mobile-category-row">
-                      <span>{displayCategoryName(category)}</span>
+                    const assigned = assignments.find(item => item.category_id === category.id && item.month === `${month}-01`)?.amount ?? 0;
+                    const key = `${category.id}:${month}`;
+                    return <button key={category.id} ref={element => { if (element) mobileCategoryRows.current.set(category.id, element); else mobileCategoryRows.current.delete(category.id); }} type="button" disabled={busy} aria-pressed={mobileEditorOpen && mobileAssignmentKey === key} onClick={event => openMobileAssignment(category, event.currentTarget)} className="budget-mobile-category-row">
+                      <span>{displayCategoryName(category)}<small className="block text-xs text-[#b6b7c9]">Assigned {money(assigned)}{mobileAssignmentDrafts[key] ? " · Draft" : ""}</small></span>
                       <strong className={status.available < 0 ? "negative" : status.available > 0 ? "positive" : ""}>{money(status.available)}</strong>
                     </button>;
                   })}</div>}
                 </section>;
               })}
+              {mobileEditorOpen && (() => {
+                const category = categories.find(item => item.id === mobileDraft.categoryId);
+                if (!category) return null;
+                const status = categorySpendingStatus(category, month, assignments, transactions, accounts, preferences.default_currency, categories);
+                const assigned = assignments.find(item => item.category_id === category.id && item.month === `${month}-01`)?.amount ?? 0;
+                const parsed = parseCurrencyExpression(mobileDraft.value.trim(), preferences.default_currency, preferences.locale);
+                const delta = parsed === null ? null : parsed - assigned;
+                const previewReady = delta === null ? null : ready - delta;
+                const previewAvailable = delta === null ? null : status.available + delta;
+                const shortfall = category.target_amount === null ? 0 : Math.max(0, category.target_amount - status.available);
+                const suggestion = assigned + shortfall;
+                const decimal = new Intl.NumberFormat(preferences.locale).formatToParts(1.1).find(part => part.type === "decimal")?.value ?? ".";
+                return <section className="budget-mobile-assignment" aria-label={`Assign to ${displayCategoryName(category)}`} onKeyDown={event => { if (event.key === "Escape" && !busy) { event.preventDefault(); discardMobileAssignment(mobileAssignmentKey); } }}>
+                  <div className="flex items-start justify-between gap-2">
+                    <div><h3 className="font-bold">{displayCategoryName(category)}</h3><p className="text-xs text-[#b6b7c9]">{groups.find(group => group.id === category.group_id)?.name} · {monthLabel(month, preferences.locale)}</p></div>
+                    <button type="button" className={secondaryButton} disabled={busy} onClick={event => openMobileCategory(category, event.currentTarget)}>Details</button>
+                  </div>
+                  <label className="block text-xs" htmlFor="mobile-assignment-amount">Set total assigned ({preferences.default_currency})</label>
+                  <input id="mobile-assignment-amount" className={`${input} text-right`} value={mobileDraft.value} readOnly aria-describedby="mobile-assignment-preview" aria-invalid={Boolean(mobileDraft.error)} />
+                  <p id="mobile-assignment-preview" className="text-xs text-[#b6b7c9]">{delta !== null && Number.isSafeInteger(delta) && previewReady !== null && previewAvailable !== null && Number.isSafeInteger(previewReady) && Number.isSafeInteger(previewAvailable) ? `Ready to assign: ${money(previewReady)} · Available: ${money(previewAvailable)}` : "Enter a valid amount to preview."}</p>
+                  {shortfall > 0 && Number.isSafeInteger(shortfall) && Number.isSafeInteger(suggestion) && <button type="button" className="text-left text-xs text-[#b8d5ff] underline" disabled={busy} onClick={() => updateMobileAssignment(mobileAssignmentKey, formatCurrencyInput(suggestion, preferences.default_currency, preferences.locale))}>Add target shortfall {money(shortfall)} to total</button>}
+                  {mobileDraft.error && <p role="alert" className="text-xs text-red-300">{mobileDraft.error}</p>}
+                  <div className="budget-mobile-keypad">
+                    {["7", "8", "9", "+", "4", "5", "6", "-", "1", "2", "3", "backspace", "clear", "0", decimal, "apply"].map(key => key === "apply"
+                      ? <button key={key} type="button" disabled={busy} onClick={() => void applyMobileAssignment(mobileAssignmentKey)}>Apply</button>
+                      : <button key={key} type="button" disabled={busy} aria-label={key === "backspace" ? "Backspace" : key === "clear" ? "Clear" : key} onClick={() => updateMobileAssignment(mobileAssignmentKey, key === "clear" ? "" : key === "backspace" ? mobileDraft.value.slice(0, -1) : mobileDraft.value + key)}>{key === "backspace" ? "⌫" : key === "clear" ? "Clear" : key}</button>)}
+                  </div>
+                  <button type="button" className={secondaryButton} disabled={busy} onClick={() => discardMobileAssignment(mobileAssignmentKey)}>Cancel</button>
+                </section>;
+              })()}
               {redesign && <dialog ref={mobileCategoryDialogRef} className="budget-mobile-category-detail" aria-labelledby="mobile-category-title" onCancel={event => { event.preventDefault(); if (!busy) { if (mobileTargetOpen) cancelMobileTarget(); else closeMobileCategory(); } }}>
               {mobileCategoryOpen && selectedCategory && (() => {
                 const selected = categories.find(category => category.id === selectedCategory);
                 if (!selected) return null;
                 const status = categorySpendingStatus(selected, month, assignments, transactions, accounts, preferences.default_currency, categories);
-                const assignmentKey = `assignment:${selected.id}:${month}`;
                 const assigned = assignments.find(item => item.category_id === selected.id && item.month === `${month}-01`)?.amount ?? 0;
                 const [year, selectedMonth] = month.split("-").map(Number);
                 const previousMonths = Array.from({ length: 6 }, (_, index) => {
@@ -1942,8 +2027,12 @@ export function BudgetApp({ redesign = false }: { redesign?: boolean } = {}) {
                     <button className={button} disabled={busy}>Save target</button>
                     <button type="button" className={secondaryButton} disabled={busy} onClick={cancelMobileTarget}>Cancel</button>
                   </form> : <>
-                  <dl><div><dt>Assigned</dt><dd><input aria-label={`Assignment for ${displayCategoryName(selected)}`} inputMode="decimal" className="budget-field w-full text-right" value={inlineDrafts[assignmentKey] ?? formatCurrencyInput(assigned, preferences.default_currency, preferences.locale)} onChange={event => updateInlineDraft(assignmentKey, event.target.value)} onBlur={event => { setActiveInlineEdit(""); void saveInlineAssignment(selected.id, month, event.currentTarget.value); }} />{inlineErrors[assignmentKey] && <span role="alert" className="block text-xs text-red-300">{inlineErrors[assignmentKey]}</span>}</dd></div><div><dt>Activity (spent)</dt><dd>{money(status.spent)}</dd></div><div><dt>Available</dt><dd className={status.available < 0 ? "negative" : status.available > 0 ? "positive" : ""}>{money(status.available)}</dd></div></dl>
+                  <dl><div><dt>Assigned</dt><dd>{money(assigned)}</dd></div><div><dt>Activity (spent)</dt><dd>{money(status.spent)}</dd></div><div><dt>Available</dt><dd className={status.available < 0 ? "negative" : status.available > 0 ? "positive" : ""}>{money(status.available)}</dd></div></dl>
                   {status.available < 0 && <p role="status" className="text-red-300">Overspent by {money(-status.available)}</p>}
+                  {!selected.credit_card_account_id && status.available < 0 && <div className="grid gap-2 py-3">
+                    {field("Cover from category", <select className={input} value={coverSource} onChange={event => setCoverSource(event.target.value)} disabled={busy}><option value="">Select category</option>{categories.filter(category => category.id !== selected.id && !category.credit_card_account_id && categoryAvailable(category.id, month, assignments, transactions, accounts, preferences.default_currency, categories) >= -status.available).map(category => <option key={category.id} value={category.id}>{displayCategoryName(category)}</option>)}</select>)}
+                    <button type="button" className={secondaryButton} disabled={busy || !coverSource} onClick={() => void coverOverspending()}>Cover from another category</button>
+                  </div>}
                   {status.state === "warning" && <p role="status" className="text-amber-300">Spending has reached this category’s warning threshold.</p>}
                   {selected.credit_card_account_id ? <div className="grid gap-2 border-t border-[#35364d] py-4 text-sm">{card ? <><p>Reserved: {money(card.reserved)}</p><p>Current amount owed: {money(card.owed)}</p><p>Unfunded remainder: {money(card.unfunded)}</p></> : <p>Card payment metrics are unavailable.</p>}<p>This linked payment category is managed by its credit card account.</p></div> : <>
                     <section className="grid gap-2 border-t border-[#35364d] py-4">

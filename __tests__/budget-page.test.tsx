@@ -406,6 +406,7 @@ test("mobile category details keep Plan selected", async () => {
   const nav = await screen.findByRole("navigation", { name: "Budget mobile navigation" });
   const plan = document.querySelector<HTMLElement>(".budget-mobile-plan")!;
   fireEvent.click(await within(plan).findByRole("button", { name: /Groceries/ }));
+  fireEvent.click(within(plan).getByRole("button", { name: "Details" }));
   expect(screen.getByRole("dialog", { name: "Groceries" })).toBeInTheDocument();
   const selected = within(nav).getByRole("button", { name: "Mobile Plan" });
   expect(selected).toHaveAttribute("aria-current", "page");
@@ -480,6 +481,8 @@ test("mobile category details preserve drafts, show spending insights, and retur
   const plan = document.querySelector<HTMLElement>(".budget-mobile-plan")!;
   const trigger = within(plan).getByRole("button", { name: /🛒 Food/ });
   fireEvent.click(trigger);
+  const details = within(plan).getByRole("button", { name: "Details" });
+  fireEvent.click(details);
   const dialog = within(plan).getByRole("dialog", { name: "🛒 Food" });
   expect(within(dialog).getByRole("button", { name: /Back to plan/ })).toHaveFocus();
   expect(dialog).toHaveTextContent("Jan 2026");
@@ -508,7 +511,7 @@ test("mobile category details preserve drafts, show spending insights, and retur
   await waitFor(() => expect(rows.budget_categories[0].notes).toBe("Remember this"));
   await waitFor(() => expect(within(dialog).getByRole("button", { name: /Back to plan/ })).toBeEnabled());
   fireEvent.click(within(dialog).getByRole("button", { name: /Back to plan/ }));
-  await waitFor(() => expect(trigger).toHaveFocus());
+  await waitFor(() => expect(details).toHaveFocus());
   expect(screen.getByRole("button", { name: "Budget month January 2026" })).toBeInTheDocument();
 });
 
@@ -522,6 +525,8 @@ test("mobile target cancellation restores the saved target and empty history rem
   const plan = document.querySelector<HTMLElement>(".budget-mobile-plan")!;
   const trigger = within(plan).getByRole("button", { name: /Food/ });
   fireEvent.click(trigger);
+  const details = within(plan).getByRole("button", { name: "Details" });
+  fireEvent.click(details);
   const dialog = within(plan).getByRole("dialog", { name: "Food" });
   expect(dialog).toHaveTextContent("Funded");
   expect(within(dialog).getByRole("progressbar", { name: "Target progress" })).toHaveAttribute("value", "1000");
@@ -536,8 +541,104 @@ test("mobile target cancellation restores the saved target and empty history rem
   expect(within(dialog).getByLabelText("Target amount (PHP)")).toHaveValue("10.00");
   fireEvent(dialog, new Event("cancel", { bubbles: false, cancelable: true }));
   fireEvent(dialog, new Event("cancel", { bubbles: false, cancelable: true }));
-  await waitFor(() => expect(trigger).toHaveFocus());
+  await waitFor(() => expect(details).toHaveFocus());
   expect(rows.budget_categories[0].target_amount).toBe(1000);
+});
+
+test("mobile assignment previews and applies target shortfall without changing transactions", async () => {
+  rows.budget_category_groups = [{ id: "general", name: "General" }];
+  rows.budget_categories = [{ id: "food", name: "Food", group_id: "general", target_amount: 10000, target_period: "monthly" }];
+  rows.budget_accounts = [{ id: "bank", name: "Bank", type: "checking" }];
+  rows.budget_assignments = [{ category_id: "food", month: "2026-01-01", amount: 6000 }];
+  rows.budget_transactions = [
+    { id: "income", account_id: "bank", kind: "income", date: "2026-01-01", amount: 20000 },
+    { id: "expense", account_id: "bank", category_id: "food", kind: "expense", date: "2026-01-10", amount: 2000 },
+  ];
+  const transactions = JSON.stringify(rows.budget_transactions);
+  render(<BudgetApp redesign />);
+  await screen.findByRole("navigation", { name: "Budget mobile navigation" });
+  chooseMonth("Budget month", "2026-01");
+  const plan = document.querySelector<HTMLElement>(".budget-mobile-plan")!;
+  const row = within(plan).getByRole("button", { name: /Food/ });
+  fireEvent.click(row);
+  expect(row).toHaveAttribute("aria-pressed", "true");
+  const editor = within(plan).getByRole("region", { name: "Assign to Food" });
+  expect(editor).toHaveTextContent("General · Jan 2026");
+  expect(editor).toHaveTextContent("Ready to assign: ₱140.00 · Available: ₱40.00");
+  fireEvent.click(within(editor).getByRole("button", { name: /Add target shortfall/ }));
+  expect(within(editor).getByLabelText("Set total assigned (PHP)")).toHaveValue("120.00");
+  expect(editor).toHaveTextContent("Ready to assign: ₱80.00 · Available: ₱100.00");
+  expect(rows.budget_assignments[0].amount).toBe(6000);
+  fireEvent.click(within(editor).getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(rows.budget_assignments[0].amount).toBe(12000));
+  await waitFor(() => expect(within(plan).queryByRole("region", { name: "Assign to Food" })).not.toBeInTheDocument());
+  expect(mockClient.rpc).toHaveBeenCalledWith("set_budget_assignment", { p_category_id: "food", p_month: "2026-01-01", p_amount: 12000, p_expected_amount: 6000 });
+  expect(row).toHaveTextContent("Assigned ₱120.00");
+  expect(row).toHaveTextContent("₱100.00");
+  expect(JSON.stringify(rows.budget_transactions)).toBe(transactions);
+});
+
+test("mobile assignment retains drafts, validates locale arithmetic and rejects stale saves", async () => {
+  rows.budget_category_groups = [{ id: "general", name: "General" }, { id: "cards", name: "Cards" }];
+  rows.budget_accounts = [{ id: "card", name: "Visa", type: "credit_card" }];
+  rows.budget_categories = [
+    { id: "food", name: "Food", group_id: "general", target_amount: null },
+    { id: "payment", name: "Payment", group_id: "cards", credit_card_account_id: "card", target_amount: null },
+  ];
+  rows.budget_preferences = [{ default_currency: "EUR", locale: "de-DE", first_day_of_week: 1 }];
+  rows.budget_assignments = [{ category_id: "food", month: "2026-01-01", amount: 5000 }];
+  render(<BudgetApp redesign />);
+  await screen.findByRole("navigation", { name: "Budget mobile navigation" });
+  fireEvent.click(screen.getByRole("button", { name: /^Budget month / }));
+  const picker = screen.getByRole("dialog", { name: "Budget month picker" });
+  fireEvent.change(within(picker).getByRole("textbox", { name: "Year" }), { target: { value: "2026" } });
+  fireEvent.click(within(picker).getByRole("button", { name: "Januar 2026" }));
+  const plan = document.querySelector<HTMLElement>(".budget-mobile-plan")!;
+  fireEvent.click(within(plan).getByRole("button", { name: /Food/ }));
+  let editor = within(plan).getByRole("region", { name: "Assign to Food" });
+  const press = (key: string) => fireEvent.click(within(editor).getByRole("button", { name: key }));
+  press("Clear"); ["1", ",", "1", "5", "-", "0", ",", "2", "9"].forEach(press);
+  expect(within(editor).getByLabelText("Set total assigned (EUR)")).toHaveValue("1,15-0,29");
+  fireEvent.click(within(plan).getByRole("button", { name: /Visa Payment/ }));
+  let cardEditor = within(plan).getByRole("region", { name: "Assign to Visa Payment" });
+  fireEvent.click(within(cardEditor).getByRole("button", { name: "Cancel" }));
+  fireEvent.click(within(plan).getByRole("button", { name: /Food/ }));
+  editor = within(plan).getByRole("region", { name: "Assign to Food" });
+  expect(within(editor).getByLabelText("Set total assigned (EUR)")).toHaveValue("1,15-0,29");
+  nextError = "Save failed";
+  press("Apply");
+  expect(await within(editor).findByRole("alert")).toHaveTextContent("Save failed");
+  expect(within(editor).getByLabelText("Set total assigned (EUR)")).toHaveValue("1,15-0,29");
+  press("Apply");
+  await waitFor(() => expect(rows.budget_assignments[0].amount).toBe(86));
+  await waitFor(() => expect(within(plan).queryByRole("region", { name: "Assign to Food" })).not.toBeInTheDocument());
+
+  fireEvent.click(within(plan).getByRole("button", { name: /Visa Payment/ }));
+  cardEditor = within(plan).getByRole("region", { name: "Assign to Visa Payment" });
+  fireEvent.click(within(cardEditor).getByRole("button", { name: "Clear" }));
+  fireEvent.click(within(cardEditor).getByRole("button", { name: "-" }));
+  fireEvent.click(within(cardEditor).getByRole("button", { name: "1" }));
+  fireEvent.click(within(cardEditor).getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(rows.budget_assignments).toContainEqual(expect.objectContaining({ category_id: "payment", amount: -100 })));
+  await waitFor(() => expect(within(plan).queryByRole("region", { name: "Assign to Visa Payment" })).not.toBeInTheDocument());
+  fireEvent.click(within(plan).getByRole("button", { name: /Food/ }));
+  editor = within(plan).getByRole("region", { name: "Assign to Food" });
+  press("Clear"); press("0"); press("Apply");
+  await waitFor(() => expect(rows.budget_assignments[0].amount).toBe(0));
+  await waitFor(() => expect(within(plan).queryByRole("region", { name: "Assign to Food" })).not.toBeInTheDocument());
+  fireEvent.click(within(plan).getByRole("button", { name: /Food/ }));
+  editor = within(plan).getByRole("region", { name: "Assign to Food" });
+  press("Clear"); press("1"); press("+"); press("Apply");
+  expect(within(editor).getByRole("alert")).toHaveTextContent("valid assignment");
+  press("Clear"); Array.from({ length: 18 }).forEach(() => press("9")); press("Apply");
+  expect(within(editor).getByRole("alert")).toHaveTextContent("valid assignment");
+  press("Clear"); press("1"); press("+"); press("Backspace");
+  rows.budget_assignments[0].amount = 999;
+  press("Apply");
+  expect(await within(editor).findByRole("alert")).toHaveTextContent("changed elsewhere");
+  expect(within(editor).getByLabelText("Set total assigned (EUR)")).toHaveValue("1");
+  press("Cancel");
+  expect(rows.budget_assignments[0].amount).toBe(999);
 });
 
 test("redesigned transaction actions use accessible icons and respect protected entries", async () => {
@@ -728,8 +829,10 @@ test("shows readable card payment names across Plan and transaction filters with
     return plan!;
   });
   fireEvent.click(within(mobilePlan).getAllByRole("button", { name: /Example CC Payment/ })[0]);
+  fireEvent.click(within(mobilePlan).getByRole("button", { name: "Details" }));
   const details = within(mobilePlan).getByRole("region", { name: "Example CC Payment details" });
-  expect(within(details).getByLabelText("Assignment for Example CC Payment")).toHaveValue("50.00");
+  expect(details).toHaveTextContent("Assigned");
+  expect(details).toHaveTextContent("₱50.00");
   expect(details).toHaveTextContent("Reserved:");
   expect(details).toHaveTextContent("Current amount owed:");
   expect(details).toHaveTextContent("Unfunded remainder:");
@@ -742,6 +845,8 @@ test("shows readable card payment names across Plan and transaction filters with
     expect(document.querySelector(`[aria-label*="${id}"]`)).not.toBeInTheDocument();
   }
 
+  fireEvent.click(within(details).getByRole("button", { name: /Back to plan/ }));
+  fireEvent.click(within(mobilePlan).getByRole("button", { name: "Cancel" }));
   fireEvent.click(screen.getByRole("button", { name: "Mobile Spending" }));
   const filter = screen.getByLabelText("Filter category");
   expect(within(filter).getAllByRole("option", { name: "Example CC Payment" })).toHaveLength(2);
