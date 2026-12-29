@@ -10,6 +10,7 @@ let session: { user: { id: string } } | null;
 let authCallback: (event: string, value: typeof session) => void;
 let nextError: string | null;
 let nextDeleteError: { message: string; code: string } | null;
+let nextRestoreError: string | null;
 let holdTransactionInsert: Promise<void> | null;
 let sequence: number;
 
@@ -33,6 +34,14 @@ const mockClient = {
   },
   rpc: jest.fn(async (name: string, args?: Record<string, string | number | null>) => {
     if (name === "is_budget_owner") return { data: allowed, error: null };
+    if (name === "restore_budget_backup") {
+      if (nextRestoreError) {
+        const message = nextRestoreError;
+        nextRestoreError = null;
+        return { data: null, error: { message } };
+      }
+      return { data: { accounts: 0, transactions: 0 }, error: null };
+    }
     if (name === "create_recurring_transaction" && args) {
       rows.budget_recurring_series.push({ id: `row${++sequence}`, ...args, active: 1 });
       rows.budget_transactions.push({
@@ -276,6 +285,7 @@ beforeEach(() => {
   session = { user: { id: "owner" } };
   nextError = null;
   nextDeleteError = null;
+  nextRestoreError = null;
   holdTransactionInsert = null;
   sequence = 0;
   window.history.replaceState(null, "", "/");
@@ -1325,6 +1335,106 @@ test("places sign out in navigation and theme controls in settings", async () =>
   expect(screen.queryByRole("button", { name: /Switch to .* mode/ })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "settings" }));
   expect(screen.getByRole("button", { name: /Switch to .* mode/ })).toBeInTheDocument();
+});
+
+test("previews native backup files and requires confirmation before restore", async () => {
+  render(<BudgetPage />);
+  await screen.findByRole("heading", { name: "Dashboard" });
+  fireEvent.click(screen.getByRole("button", { name: "settings" }));
+  await screen.findByRole("heading", { name: "Settings" });
+
+  const contents = JSON.stringify({
+    format: "budget-tracker-backup",
+    schema_version: 1,
+    exported_at: "2026-12-29T00:00:00.000Z",
+    data: {
+      accounts: [], category_groups: [], categories: [], transactions: [], assignments: [],
+      preferences: [], recurring_series: [], recurring_occurrences: [], loan_schedules: [], savings_goals: [],
+    },
+  });
+  const selectFile = () => {
+    const file = new File([contents], "empty-backup.json", { type: "application/json" });
+    Object.defineProperty(file, "text", { value: async () => contents });
+    fireEvent.change(screen.getByLabelText("Choose a Budget Tracker backup (.json)"), { target: { files: [file] } });
+  };
+
+  selectFile();
+  await screen.findByRole("heading", { name: "Backup preview" });
+  const restore = screen.getByRole("button", { name: "Restore backup" });
+  expect(restore).toBeDisabled();
+  expect(mockClient.rpc).not.toHaveBeenCalledWith("restore_budget_backup", expect.anything());
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("heading", { name: "Backup preview" })).not.toBeInTheDocument();
+  expect(mockClient.rpc).not.toHaveBeenCalledWith("restore_budget_backup", expect.anything());
+
+  selectFile();
+  await screen.findByRole("heading", { name: "Backup preview" });
+  fireEvent.click(screen.getByRole("checkbox", { name: /I understand this restore/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Restore backup" }));
+  await screen.findByText(/Backup restored: 0 accounts, 0 categories, 0 transactions, 0 assignments/);
+  expect(mockClient.rpc).toHaveBeenCalledWith("restore_budget_backup", { p_backup: expect.objectContaining({ schema_version: 1 }) });
+});
+
+test("downloads a native JSON backup from the signed-in Settings section", async () => {
+  rows.budget_category_groups = [{ id: "10000000-0000-4000-8000-000000000001", name: "General", sort_order: 0, system_key: null }];
+  rows.budget_categories = [{
+    id: "20000000-0000-4000-8000-000000000001", name: "Groceries", icon: "cart", color: "blue",
+    group_id: "10000000-0000-4000-8000-000000000001", description: "", notes: "",
+    target_amount: null, target_period: null, warning_threshold: 75, sort_order: 0, credit_card_account_id: null,
+  }];
+  const originalCreate = Object.getOwnPropertyDescriptor(URL, "createObjectURL");
+  const originalRevoke = Object.getOwnPropertyDescriptor(URL, "revokeObjectURL");
+  const createObjectURL = jest.fn(() => "blob:budget-backup");
+  const revokeObjectURL = jest.fn();
+  Object.defineProperty(URL, "createObjectURL", { configurable: true, value: createObjectURL });
+  Object.defineProperty(URL, "revokeObjectURL", { configurable: true, value: revokeObjectURL });
+  const click = jest.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  try {
+    render(<BudgetPage />);
+    await screen.findByRole("heading", { name: "Dashboard" });
+    fireEvent.click(screen.getByRole("button", { name: "settings" }));
+    await screen.findByRole("heading", { name: "Settings" });
+    fireEvent.click(screen.getByRole("button", { name: "Download JSON backup" }));
+    await waitFor(() => {
+      const error = screen.queryByRole("alert");
+      if (error) throw new Error(`Backup export failed: ${error.textContent}`);
+      expect(screen.getByText("Your version 1 budget backup was downloaded.")).toBeInTheDocument();
+    });
+    expect(createObjectURL).toHaveBeenCalledWith(expect.objectContaining({ type: "application/json" }));
+    expect(click).toHaveBeenCalled();
+    expect(revokeObjectURL).toHaveBeenCalledWith("blob:budget-backup");
+  } finally {
+    click.mockRestore();
+    if (originalCreate) Object.defineProperty(URL, "createObjectURL", originalCreate);
+    else delete (URL as Partial<typeof URL>).createObjectURL;
+    if (originalRevoke) Object.defineProperty(URL, "revokeObjectURL", originalRevoke);
+    else delete (URL as Partial<typeof URL>).revokeObjectURL;
+  }
+});
+
+test("clears an uncommitted backup preview when the signed-in user changes", async () => {
+  render(<BudgetPage />);
+  await screen.findByRole("heading", { name: "Dashboard" });
+  fireEvent.click(screen.getByRole("button", { name: "settings" }));
+  await screen.findByRole("heading", { name: "Settings" });
+  const contents = JSON.stringify({
+    format: "budget-tracker-backup",
+    schema_version: 1,
+    exported_at: "2026-12-29T00:00:00.000Z",
+    data: {
+      accounts: [], category_groups: [], categories: [], transactions: [], assignments: [],
+      preferences: [], recurring_series: [], recurring_occurrences: [], loan_schedules: [], savings_goals: [],
+    },
+  });
+  const file = new File([contents], "private-backup.json", { type: "application/json" });
+  Object.defineProperty(file, "text", { value: async () => contents });
+  fireEvent.change(screen.getByLabelText("Choose a Budget Tracker backup (.json)"), { target: { files: [file] } });
+  await screen.findByRole("heading", { name: "Backup preview" });
+
+  act(() => authCallback("SIGNED_IN", { user: { id: "another-user" } }));
+  await waitFor(() => expect(screen.queryByRole("heading", { name: "Backup preview" })).not.toBeInTheDocument());
+  expect(screen.queryByText("Selected file: private-backup.json")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Restore backup" })).not.toBeInTheDocument();
 });
 
 test("allows signing out when budget access is denied", async () => {
