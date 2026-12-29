@@ -571,21 +571,18 @@ progress[value]::-moz-progress-bar {
   }
 
   .budget-mobile-category-detail {
-    position: sticky;
-    z-index: 30;
-    bottom: calc(170px + env(safe-area-inset-bottom, 0px));
-    margin: 12px 0 104px;
-    border: 1px solid #515680;
-    border-radius: 24px;
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    max-width: none;
+    height: 100%;
+    max-height: none;
+    margin: 0;
+    border: 0;
     background: #17182e;
-    padding: 18px;
-    box-shadow: 0 16px 32px rgba(0, 0, 0, 0.42);
-  }
-
-  .budget-mobile-category-detail > div {
-    display: flex;
-    align-items: center;
-    gap: 12px;
+    color: #f2f1fb;
+    padding: calc(18px + env(safe-area-inset-top, 0px)) 18px calc(24px + env(safe-area-inset-bottom, 0px));
+    overflow-y: auto;
   }
 
   .budget-mobile-category-detail h3 {
