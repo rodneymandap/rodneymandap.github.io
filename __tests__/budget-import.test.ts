@@ -36,10 +36,13 @@ describe("budget import helpers", () => {
   });
 
   it("normalizes YNAB register inflows and reports missing plan omissions", () => {
-    const register = parseDelimitedText("Account,Date,Payee,Category Group/Category,Outflow,Inflow\nChecking,2026-06-01,Paycheck,Income:Paychecks,,2500.00\nChecking,2026-06-02,Market,Food:Groceries,25.00,");
-    const preview = mapYnabCsv(register, null, "en-US", "USD");
-    expect(preview.records.map(record => [record.kind, record.amount])).toEqual([["income", 250000], ["expense", 2500]]);
-    expect(preview.warnings[0].message).toMatch(/Plan export was not supplied/);
+    const register = parseDelimitedText("Account,Date,Payee,Category Group/Category,Outflow,Inflow\nChecking,2026-06-01,Paycheck,Income:Paychecks,,2500.00\nChecking,2026-06-02,Market,Food:Groceries,25.00,\nChecking,2026-06-03,Transfer: Card,Transfer: Card,500.00,\nCard,2026-06-03,Transfer: Checking,Transfer: Checking,,500.00");
+    const plan = parseDelimitedText("Month,Category Group/Category,Budgeted,Activity,Available\n2026-05,Food:Groceries,1200.00,-800.00,400.00");
+    const preview = mapYnabCsv(register, plan, "en-US", "USD");
+    expect(preview.records.map(record => [record.kind, record.amount])).toEqual([["income", 250000], ["expense", 2500], ["transfer", 50000]]);
+    expect(preview.records).toHaveLength(3);
+    expect(preview.records[2]).toMatchObject({ kind: "transfer", account: "Checking", destination: "Card" });
+    expect(preview.assignments).toEqual([{ group: "Food", category: "Groceries", month: "2026-05-01", amount: 120000, available: 40000, activity: -80000 }]);
     expect(preview.omitted[0]).toMatch(/targets or notes/);
   });
 

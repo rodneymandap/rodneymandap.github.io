@@ -46,12 +46,16 @@ export type ImportRecord = {
   category: string;
   group: string;
   destination: string;
+  budget_effect: "none" | "credit_card_payment";
   fingerprint: string;
 };
+export type ImportAssignment = { group: string; category: string; month: string; amount: number; available: number | null; activity: number | null };
 export type ImportWarning = { row: number; message: string };
 export type ImportPreview = {
   source: ImportSource;
   records: ImportRecord[];
+  assignments: ImportAssignment[];
+  categories: { group: string; name: string }[];
   errors: ImportWarning[];
   warnings: ImportWarning[];
   omitted: string[];
@@ -64,7 +68,27 @@ const sections = [
 ] as const;
 
 export function createBudgetBackup(data: BudgetBackup["data"], exportedAt = new Date().toISOString()): BudgetBackup {
-  return { format: BUDGET_BACKUP_FORMAT, version: BUDGET_BACKUP_VERSION, exported_at: exportedAt, data };
+  const withoutOwner = <T extends object>(rows: T[]) => rows.map(row => {
+    const { user_id: _userId, ...record } = row as T & { user_id?: string };
+    return record as T;
+  });
+  return {
+    format: BUDGET_BACKUP_FORMAT,
+    version: BUDGET_BACKUP_VERSION,
+    exported_at: exportedAt,
+    data: {
+      ...data,
+      accounts: withoutOwner(data.accounts),
+      category_groups: withoutOwner(data.category_groups),
+      categories: withoutOwner(data.categories),
+      assignments: withoutOwner(data.assignments),
+      transactions: withoutOwner(data.transactions),
+      savings_goals: withoutOwner(data.savings_goals),
+      recurring_series: withoutOwner(data.recurring_series),
+      recurring_occurrences: withoutOwner(data.recurring_occurrences),
+      loan_schedules: withoutOwner(data.loan_schedules),
+    },
+  };
 }
 
 export function validateBudgetBackup(value: unknown): BackupValidation {
@@ -84,7 +108,12 @@ export function validateBudgetBackup(value: unknown): BackupValidation {
   const data = backup.data as unknown as Record<string, unknown>;
   for (const section of sections) {
     if (!Array.isArray(data[section])) errors.push(`The ${section} section must be an array.`);
-    else counts[section] = (data[section] as unknown[]).length;
+    else {
+      counts[section] = (data[section] as unknown[]).length;
+      (data[section] as unknown[]).forEach((record, index) => {
+        if (!record || typeof record !== "object" || Array.isArray(record)) errors.push(`${section}[${index}] must be an object.`);
+      });
+    }
   }
   if (data.preferences !== null && (!data.preferences || typeof data.preferences !== "object" || Array.isArray(data.preferences))) {
     errors.push("The preferences section must be an object or null.");
@@ -257,9 +286,13 @@ export function mapGenericCsv(table: CsvTable, mapping: Partial<Record<ImportFie
     const value = (field: ImportField) => mapping[field] ? row[mapping[field]!] ?? "" : "";
     const date = parseImportDate(value("date"), locale);
     const account = value("account").trim();
-    const amount = parseMoney(value("amount"), locale, currency);
+    const directAmount = parseMoney(value("amount"), locale, currency);
+    const inflow = parseMoney(value("inflow"), locale, currency);
+    const outflow = parseMoney(value("outflow"), locale, currency);
+    const amount = directAmount ?? (inflow && inflow !== 0 ? Math.abs(inflow) : outflow && outflow !== 0 ? -Math.abs(outflow) : null);
     const rawKind = value("kind").toLowerCase();
-    const kind = rawKind.includes("income") || rawKind.includes("inflow") ? "income" : rawKind.includes("transfer") ? "transfer" : "expense";
+    const kind = rawKind.includes("income") || rawKind.includes("inflow") || (!directAmount && inflow !== null && inflow !== 0)
+      ? "income" : rawKind.includes("transfer") ? "transfer" : "expense";
     if (!date || !account || amount === null || amount === 0) {
       errors.push({ row: rowNumber, message: !date ? "Choose a valid transaction date." : !account ? "Map an account for this row." : "Map a non-zero amount." });
       return;
@@ -268,10 +301,11 @@ export function mapGenericCsv(table: CsvTable, mapping: Partial<Record<ImportFie
     records.push({
       source_row: rowNumber, date, account, payee: value("payee").trim(), amount: Math.abs(amount), kind,
       category: value("category").trim(), group: value("group").trim(), destination: value("destination").trim(),
-      fingerprint: [date, account, value("payee").trim().toLocaleLowerCase(), amount, value("category").trim().toLocaleLowerCase()].join("|"),
+      budget_effect: "none",
+      fingerprint: [date, account, value("payee").trim().toLocaleLowerCase(), amount, kind, value("category").trim().toLocaleLowerCase()].join("|"),
     });
   });
-  return { source: "generic", records, errors, warnings: [], omitted: [] };
+  return { source: "generic", records, assignments: [], categories: [], errors, warnings: [], omitted: [] };
 }
 
 export function suggestCsvMapping(headers: string[]): CsvMapping {
@@ -327,9 +361,9 @@ export function mapYnabCsv(register: CsvTable, plan: CsvTable | null, locale: st
   const inflowColumn = findHeader(register.headers, "Inflow");
   const categoryColumn = findHeader(register.headers, "Category", "Category Group/Category");
   if (!accountColumn || !dateColumn || !payeeColumn || (!outflowColumn && !inflowColumn)) {
-    return { source: "ynab", records: [], errors: [{ row: 1, message: "This does not look like a YNAB transaction register export. Map the file as generic CSV instead." }], warnings: [], omitted: [] };
+    return { source: "ynab", records: [], assignments: [], categories: [], errors: [{ row: 1, message: "This does not look like a YNAB transaction register export. Map the file as generic CSV instead." }], warnings: [], omitted: [] };
   }
-  const preview: ImportPreview = { source: "ynab", records: [], errors: [], warnings: [], omitted: [] };
+  const preview: ImportPreview = { source: "ynab", records: [], assignments: [], categories: [], errors: [], warnings: [], omitted: [] };
   register.rows.forEach((row, index) => {
     const sourceRow = index + 2;
     const date = parseImportDate(row[dateColumn] ?? "", locale);
@@ -349,13 +383,86 @@ export function mapYnabCsv(register: CsvTable, plan: CsvTable | null, locale: st
       source_row: sourceRow, date, account, payee, amount, kind,
       category: kind === "expense" ? category : "", group: "",
       destination: transferMatch?.[1].trim() ?? "",
+      budget_effect: /credit card|card payment|^payment\s*:/i.test(category) ? "credit_card_payment" : "none",
       fingerprint: [date, account, payee.toLocaleLowerCase(), amount, category.toLocaleLowerCase()].join("|"),
     });
   });
+  pairTransfers(preview);
   if (!plan) preview.warnings.push({ row: 0, message: "Plan export was not supplied. Categories, assignments, and card-payment associations cannot be restored." });
-  else if (!findHeader(plan.headers, "Category", "Category Group/Category")) preview.warnings.push({ row: 1, message: "The plan export has no recognizable category column; only register transactions will be imported." });
+  else parseYnabPlan(plan, locale, currency, preview);
   preview.omitted.push("YNAB exports do not include category targets or notes; set these up manually after import.");
   return preview;
+}
+
+function parseYnabPlan(plan: CsvTable, locale: string, currency: string, preview: ImportPreview): void {
+  const monthColumn = findHeader(plan.headers, "Month");
+  const categoryColumn = findHeader(plan.headers, "Category", "Category Group/Category");
+  const assignedColumn = findHeader(plan.headers, "Budgeted", "Assigned");
+  const activityColumn = findHeader(plan.headers, "Activity");
+  const availableColumn = findHeader(plan.headers, "Available");
+  if (!monthColumn || !categoryColumn || !assignedColumn) {
+    preview.warnings.push({ row: 1, message: "The plan export is missing Month, Category, or Budgeted columns; monthly assignments were not imported." });
+    return;
+  }
+  const categories = new Map<string, { group: string; name: string }>();
+  plan.rows.forEach((row, index) => {
+    const path = (row[categoryColumn] ?? "").trim();
+    const pieces = path.split(/\s*(?:\/|:)\s*/).filter(Boolean);
+    if (pieces.length < 2) return;
+    const group = pieces[0].trim();
+    const name = pieces.slice(1).join(" : ").trim();
+    if (!group || !name) return;
+    categories.set(`${group.toLocaleLowerCase()}|${name.toLocaleLowerCase()}`, { group, name });
+    const month = parseImportMonth(row[monthColumn] ?? "", locale);
+    const amount = parseMoney(row[assignedColumn] ?? "", locale, currency);
+    if (!month || amount === null) {
+      if ((row[assignedColumn] ?? "").trim()) preview.errors.push({ row: index + 2, message: !month ? "Invalid month in plan export." : "Invalid assigned amount in plan export." });
+      return;
+    }
+    const available = availableColumn ? parseMoney(row[availableColumn] ?? "", locale, currency) : null;
+    const activity = activityColumn ? parseMoney(row[activityColumn] ?? "", locale, currency) : null;
+    preview.assignments.push({ group, category: name, month, amount, available, activity });
+  });
+  preview.categories = [...categories.values()];
+}
+
+function parseImportMonth(value: string, locale: string): string | null {
+  const input = value.trim();
+  const yearAndMonth = /^(\d{4})-(\d{1,2})$/.exec(input);
+  if (yearAndMonth) {
+    const month = Number(yearAndMonth[2]);
+    return month >= 1 && month <= 12 ? `${yearAndMonth[1]}-${String(month).padStart(2, "0")}-01` : null;
+  }
+  const date = parseImportDate(input, locale);
+  if (date) return `${date.slice(0, 7)}-01`;
+  const monthYear = /^([A-Za-z]+)\s+(\d{4})$/.exec(input);
+  if (monthYear) {
+    const candidates = Array.from({ length: 12 }, (_, index) => {
+      const date = new Date(Date.UTC(2024, index, 1));
+      return [new Intl.DateTimeFormat(locale, { month: "long", timeZone: "UTC" }).format(date),
+        new Intl.DateTimeFormat(locale, { month: "short", timeZone: "UTC" }).format(date)];
+    });
+    const month = candidates.findIndex(names => names.some(name => name.toLocaleLowerCase().replace(/\.$/, "") === monthYear[1].toLocaleLowerCase().replace(/\.$/, "")));
+    if (month >= 0) return `${monthYear[2]}-${String(month + 1).padStart(2, "0")}-01`;
+  }
+  return null;
+}
+
+function pairTransfers(preview: ImportPreview): void {
+  const transfers = preview.records.filter(record => record.kind === "transfer");
+  const removed = new Set<ImportRecord>();
+  for (const transfer of transfers) {
+    if (removed.has(transfer)) continue;
+    const counterpart = transfers.find(item => item !== transfer && !removed.has(item)
+      && item.date === transfer.date && item.amount === transfer.amount
+      && item.account.toLocaleLowerCase() === transfer.destination.toLocaleLowerCase()
+      && item.destination.toLocaleLowerCase() === transfer.account.toLocaleLowerCase());
+    if (counterpart) removed.add(counterpart);
+    else preview.warnings.push({ row: transfer.source_row, message: transfer.destination
+      ? "This transfer has no matching register side; review the destination and amount."
+      : "This transfer does not identify a destination account; map it before importing." });
+  }
+  preview.records = preview.records.filter(record => !removed.has(record));
 }
 
 export function findImportDuplicates(records: ImportRecord[], existing: Transaction[], accounts: Account[], categories: Category[]): Set<number> {
@@ -363,10 +470,10 @@ export function findImportDuplicates(records: ImportRecord[], existing: Transact
   const categoryNames = new Map(categories.map(category => [category.id, category.name.toLocaleLowerCase()]));
   const existingKeys = new Set(existing.map(transaction => [
     transaction.date, accountNames.get(transaction.account_id) ?? "", (transaction.payee ?? "").toLocaleLowerCase(),
-    transaction.amount, categoryNames.get(transaction.category_id ?? "") ?? "",
+    transaction.amount, transaction.kind, categoryNames.get(transaction.category_id ?? "") ?? "",
   ].join("|")));
   return new Set(records.flatMap((record, index) => existingKeys.has([
     record.date, record.account.toLocaleLowerCase(), record.payee.toLocaleLowerCase(),
-    record.amount, record.category.toLocaleLowerCase(),
+    record.amount, record.kind, record.category.toLocaleLowerCase(),
   ].join("|")) ? [index] : []));
 }
