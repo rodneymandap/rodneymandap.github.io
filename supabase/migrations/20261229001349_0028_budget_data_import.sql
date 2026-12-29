@@ -22,6 +22,7 @@ DECLARE
   source_rate_date timestamptz;
   target_currency text;
   target_rate numeric;
+  target_rate_date timestamptz;
   default_currency text;
   base_value numeric;
   destination_value numeric;
@@ -149,8 +150,6 @@ BEGIN
     RETURN jsonb_build_object('already_imported', true, 'records', 0);
   END IF;
   IF EXISTS (SELECT 1 FROM public.budget_accounts WHERE user_id = owner_id)
-    OR EXISTS (SELECT 1 FROM public.budget_category_groups WHERE user_id = owner_id)
-    OR EXISTS (SELECT 1 FROM public.budget_categories WHERE user_id = owner_id)
     OR EXISTS (SELECT 1 FROM public.budget_transactions WHERE user_id = owner_id)
     OR EXISTS (SELECT 1 FROM public.budget_assignments WHERE user_id = owner_id)
     OR EXISTS (SELECT 1 FROM public.budget_savings_goals WHERE user_id = owner_id)

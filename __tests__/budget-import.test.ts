@@ -50,13 +50,79 @@ describe("budget import helpers", () => {
     expect(preview.omitted[0]).toMatch(/targets or notes/);
   });
 
+  it("supports YNAB plan files with separate group/category columns and card-first transfers", () => {
+    const register = parseDelimitedText("Account,Date,Payee,Category Group/Category,Outflow,Inflow\nMain Visa,2026-06-03,Transfer: Checking,Transfer: Checking,500.00,\nChecking,2026-06-03,Transfer: Main Visa,Transfer: Main Visa,,500.00");
+    const plan = parseDelimitedText("Month,Category Group,Category,Budgeted,Activity,Available\nMay 2026,Credit Card Payments,YNAB Visa,300.00,0.00,300.00");
+    const preview = mapYnabCsv(register, plan, "en-US", "USD");
+    const backup = buildImportBackup(preview, {
+      currency: "USD", locale: "en-US", firstDayOfWeek: 0,
+      accountTypes: { Checking: "checking", "Main Visa": "credit_card" },
+      paymentCategoryAccounts: { "credit card payments\u0000ynab visa": "Main Visa" },
+    });
+    expect(preview.assignments).toEqual([
+      { group: "Credit Card Payments", category: "YNAB Visa", month: "2026-05-01", amount: 30000, available: 30000, activity: 0 },
+    ]);
+    expect(backup.data.transactions[0]).toMatchObject({
+      account_id: expect.stringContaining("checking"),
+      destination_account_id: expect.stringContaining("main visa"),
+      budget_effect: "credit_card_payment",
+    });
+    expect(backup.data.categories.find(category => category.name === "YNAB Visa")?.credit_card_account_id).toContain("main visa");
+    expect(preview.omitted.join(" ")).toMatch(/Recurring rules and loan schedules/);
+  });
+
+  it("treats YNAB starting balances as non-budget balance adjustments", () => {
+    const preview = mapYnabCsv(
+      parseDelimitedText("Account,Date,Payee,Category,Outflow,Inflow\nChecking,2026-01-01,Starting Balance,Starting Balance,,5000.00\nCard,2026-01-01,Starting Balance,Starting Balance,300.00,"),
+      null, "en-US", "USD",
+    );
+    const backup = buildImportBackup(preview, {
+      currency: "USD", locale: "en-US", firstDayOfWeek: 0,
+      accountTypes: { Checking: "checking", Card: "credit_card" },
+    });
+    expect(backup.data.transactions.map(transaction => [transaction.kind, transaction.adjustment_direction, transaction.amount]))
+      .toEqual([["adjustment", "increase", 500000], ["adjustment", "decrease", 30000]]);
+    expect(accountBalance(backup.data.accounts[0].id, backup.data.transactions, backup.data.accounts)).toBe(500000);
+    expect(accountBalance(backup.data.accounts[1].id, backup.data.transactions, backup.data.accounts)).toBe(-30000);
+  });
+
+  it("imports generic monthly budget CSVs without applying reported availability twice", () => {
+    const table = parseDelimitedText("Month,Category Group,Category,Budgeted,Activity,Available\n2026-01,Food,Groceries,1200.00,-800.00,400.00");
+    const mapping = suggestCsvMapping(table.headers);
+    const preview = mapGenericCsv(table, mapping, "en-US", "USD");
+    const backup = buildImportBackup(preview, {
+      currency: "USD", locale: "en-US", firstDayOfWeek: 0, accountTypes: {},
+    });
+    expect(preview.assignments).toEqual([
+      { group: "Food", category: "Groceries", month: "2026-01-01", amount: 120000, available: 40000, activity: -80000 },
+    ]);
+    expect(backup.data.assignments).toEqual([
+      { category_id: backup.data.categories[0].id, month: "2026-01-01", amount: 120000 },
+    ]);
+    expect(backup.data.accounts).toEqual([]);
+  });
+
+  it("collapses paired generic register transfers into one non-spending ledger transfer", () => {
+    const table = parseDelimitedText("Date,Account,Payee,Kind,Amount,Destination account\n2026-01-03,Checking,Card payment,Transfer,-500.00,Card\n2026-01-03,Card,Card payment,Transfer,500.00,Checking");
+    const preview = mapGenericCsv(table, suggestCsvMapping(table.headers), "en-US", "USD");
+    const backup = buildImportBackup(preview, {
+      currency: "USD", locale: "en-US", firstDayOfWeek: 0,
+      accountTypes: { Checking: "checking", Card: "credit_card" },
+    });
+    expect(preview.records).toHaveLength(1);
+    expect(backup.data.transactions).toHaveLength(1);
+    expect(backup.data.transactions[0]).toMatchObject({ kind: "transfer", budget_effect: "credit_card_payment" });
+    expect(backup.data.categories).toHaveLength(1);
+    expect(preview.warnings).toEqual([]);
+  });
+
   it("restores a funded card purchase and linked payment without double-counting transfer spending", () => {
     const preview = {
       source: "ynab" as const,
       records: [
-        { source_row: 2, date: "2026-01-01", account: "Checking", payee: "Opening", amount: 500000, kind: "income" as const, category: "", group: "", destination: "", budget_effect: "none" as const, fingerprint: "opening" },
-        { source_row: 3, date: "2026-01-02", account: "Card", payee: "Groceries", amount: 80000, kind: "expense" as const, category: "Groceries", group: "Food", destination: "", budget_effect: "none" as const, fingerprint: "purchase" },
-        { source_row: 4, date: "2026-01-03", account: "Checking", payee: "Payment", amount: 50000, kind: "transfer" as const, category: "", group: "", destination: "Card", budget_effect: "none" as const, fingerprint: "payment" },
+        { source_row: 2, date: "2026-01-01", account: "Checking", payee: "Opening", amount: 500000, kind: "income" as const, adjustment_direction: null, category: "", group: "", destination: "", budget_effect: "none" as const, fingerprint: "opening" },
+        { source_row: 3, date: "2026-01-02", account: "Card", payee: "Groceries", amount: 80000, kind: "expense" as const, adjustment_direction: null, category: "Groceries", group: "Food", destination: "", budget_effect: "none" as const, fingerprint: "purchase" },
+        { source_row: 4, date: "2026-01-03", account: "Checking", payee: "Payment", amount: 50000, kind: "transfer" as const, adjustment_direction: null, category: "", group: "", destination: "Card", budget_effect: "none" as const, fingerprint: "payment" },
       ],
       assignments: [
         { group: "Food", category: "Groceries", month: "2026-01-01", amount: 120000, available: 40000, activity: -80000 },
@@ -82,6 +148,36 @@ describe("budget import helpers", () => {
     expect(accountBalance(card.id, backup.data.transactions, backup.data.accounts)).toBe(-30000);
     expect(categoryAvailable(category.id, "2026-01", backup.data.assignments, backup.data.transactions)).toBe(40000);
     expect(creditCardPaymentMetrics("2026-01", backup.data.accounts, backup.data.categories, backup.data.assignments, backup.data.transactions, "PHP")[0]).toMatchObject({ owed: 30000, reserved: 30000 });
+  });
+
+  it("preserves foreign-currency transfer snapshots and month-rollover balances in native backups", () => {
+    const backup = createBudgetBackup({
+      accounts: [
+        { id: "php", name: "PHP", type: "checking", currency_code: "PHP", exchange_rate: 1 },
+        { id: "usd", name: "USD", type: "savings", currency_code: "USD", exchange_rate: 56.25 },
+      ],
+      category_groups: [{ id: "food-group", name: "Food" }],
+      categories: [{ id: "food", name: "Groceries", group_id: "food-group", description: "", notes: "", target_amount: null, target_period: null }],
+      assignments: [
+        { category_id: "food", month: "2026-01-01", amount: 10000 },
+        { category_id: "food", month: "2026-02-01", amount: 5000 },
+      ],
+      transactions: [
+        { id: "purchase", account_id: "php", destination_account_id: null, category_id: "food", date: "2026-01-20", description: "Market", payee: "Market", amount: 4000, kind: "expense", base_amount: 4000, exchange_rate_snapshot: "1", exchange_rate_date: "2026-01-20T00:00:00.000Z", conversion_source: "recorded" },
+        { id: "fx-transfer", account_id: "php", destination_account_id: "usd", category_id: null, date: "2026-02-01", description: "Exchange", payee: null, amount: 100000, kind: "transfer", base_amount: 100000, exchange_rate_snapshot: "1", exchange_rate_date: "2026-02-01T00:00:00.000Z", conversion_source: "recorded", destination_amount: 1778, destination_base_amount: 100013, destination_exchange_rate_snapshot: "56.25", destination_exchange_rate_date: "2026-01-31T00:00:00.000Z" },
+      ],
+      savings_goals: [], recurring_series: [], recurring_occurrences: [], loan_schedules: [],
+      preferences: { default_currency: "PHP", locale: "en-PH", first_day_of_week: 1 },
+    });
+    const restored = JSON.parse(JSON.stringify(backup));
+    expect(validateBudgetBackup(restored).valid).toBe(true);
+    expect(restored.data.transactions[1]).toMatchObject({
+      amount: 100000, destination_amount: 1778, destination_base_amount: 100013,
+      exchange_rate_date: "2026-02-01T00:00:00.000Z",
+      destination_exchange_rate_date: "2026-01-31T00:00:00.000Z",
+    });
+    expect(categoryAvailable("food", "2026-01", backup.data.assignments, backup.data.transactions)).toBe(6000);
+    expect(categoryAvailable("food", "2026-02", backup.data.assignments, backup.data.transactions)).toBe(11000);
   });
 
   it("marks possible repeated rows for review and exports monthly budget activity", () => {

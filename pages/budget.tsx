@@ -28,6 +28,17 @@ const url = process.env.NODE_ENV === "development" && process.env.NEXT_PUBLIC_CO
 const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 const client: SupabaseClient | null = url && key ? createClient(url, key) : null;
 const typeLabel = (type: AccountType) => ACCOUNT_TYPES.find(item => item.value === type)?.label ?? "Other";
+function hasOnlyStarterCategories(categories: Category[], groups: CategoryGroup[]): boolean {
+  if (categories.length === 0 && groups.length === 0) return true;
+  if (groups.length !== 1 || groups[0].name !== "General" || groups[0].system_key) return false;
+  if (categories.length === 0) return true;
+  return categories.length === DEFAULT_CATEGORIES.length
+    && categories.every(category => DEFAULT_CATEGORIES.includes(category.name)
+      && category.group_id === groups[0].id && category.icon === "tag" && category.color === "blue"
+      && category.description === "" && category.notes === "" && category.target_amount === null
+      && category.target_period === null && category.warning_threshold === 75
+      && !category.credit_card_account_id);
+}
 const accountBalanceLabel = (account: Account, balance: number, locale: string) => {
   const money = (amount: number) => formatCurrency(amount, account.currency_code ?? "PHP", locale);
   return isLiability(account.type) ? `${money(Math.abs(balance))} ${balance > 0 ? "credit" : "owed"}` : money(balance);
@@ -1726,7 +1737,8 @@ export function BudgetApp({ redesign = false }: { redesign?: boolean } = {}) {
               recurringOccurrences={recurringOccurrences}
               loanSchedules={loanSchedules}
               budgetEmpty={!accounts.length && !transactions.length && !assignments.length && !goals.length
-                && !recurringSeries.length && !recurringOccurrences.length && !loanSchedules.length}
+                && !recurringSeries.length && !recurringOccurrences.length && !loanSchedules.length
+                && hasOnlyStarterCategories(categories, groups)}
               onImported={load}
             />}
           </section>}

@@ -1,6 +1,6 @@
 import type { Account, AccountType, Category, CategoryGroup, Transaction } from "./budget";
 import type { Assignment, SavingsGoal } from "./budget";
-import type { BudgetPreferences } from "./budget-format";
+import { CURRENCIES, type BudgetPreferences } from "./budget-format";
 import type { LoanSchedule } from "./loan-schedule";
 import type { RecurringOccurrence, RecurringSeries } from "./recurring";
 
@@ -31,6 +31,7 @@ export type ImportBackupOptions = {
   locale: string;
   firstDayOfWeek: 0 | 1;
   accountTypes: Record<string, AccountType>;
+  paymentCategoryAccounts?: Record<string, string>;
   now?: string;
 };
 
@@ -38,6 +39,7 @@ export type BackupValidation = {
   valid: boolean;
   errors: string[];
   missingReferences: string[];
+  possibleDuplicates: string[];
   counts: Record<string, number>;
 };
 
@@ -50,7 +52,8 @@ export type ImportRecord = {
   account: string;
   payee: string;
   amount: number;
-  kind: "income" | "expense" | "transfer";
+  kind: "income" | "expense" | "transfer" | "adjustment";
+  adjustment_direction: "increase" | "decrease" | null;
   category: string;
   group: string;
   destination: string;
@@ -134,7 +137,15 @@ export function assignmentsToCsv(assignments: Assignment[], categories: Category
 export function buildImportBackup(preview: ImportPreview, options: ImportBackupOptions): BudgetBackup {
   const now = options.now ?? new Date().toISOString();
   const unique = (values: string[]) => [...new Map(values.filter(Boolean).map(value => [value.toLocaleLowerCase(), value.trim()])).values()];
-  const accountNames = unique(preview.records.flatMap(record => [record.account, record.destination]));
+  const sourceAccountNames = preview.records.flatMap(record => [record.account, record.destination]).filter(Boolean);
+  const distinctAccountNames = new Map<string, string>();
+  for (const name of sourceAccountNames) {
+    const key = name.trim().toLocaleLowerCase();
+    const existing = distinctAccountNames.get(key);
+    if (existing && existing !== name.trim()) throw new Error(`Account names “${existing}” and “${name}” conflict after case-insensitive mapping.`);
+    distinctAccountNames.set(key, name.trim());
+  }
+  const accountNames = unique(sourceAccountNames);
   const accountIds = new Map(accountNames.map(name => [name.toLocaleLowerCase(), `import:account:${name.toLocaleLowerCase()}`]));
   const accounts = accountNames.map((name, index) => ({
     id: accountIds.get(name.toLocaleLowerCase())!,
@@ -160,6 +171,18 @@ export function buildImportBackup(preview: ImportPreview, options: ImportBackupO
     const [group, name] = pair.split("\u0000");
     return { group, name };
   });
+  const categoryNames = new Set<string>();
+  for (const category of categoryPairs) {
+    const key = category.name.toLocaleLowerCase();
+    if (categoryNames.has(key)) throw new Error(`Category “${category.name}” is mapped more than once; choose one destination category name.`);
+    categoryNames.add(key);
+  }
+  const assignmentKeys = new Set<string>();
+  for (const assignment of preview.assignments) {
+    const key = `${assignment.month}|${assignment.category.toLocaleLowerCase()}`;
+    if (assignmentKeys.has(key)) throw new Error(`Several assignments map to ${assignment.category} in ${assignment.month.slice(0, 7)}; correct the category mapping.`);
+    assignmentKeys.add(key);
+  }
   const hasCreditCards = accounts.some(account => account.type === "credit_card");
   const creditGroup = "Credit Card Payments";
   for (const account of accounts.filter(item => item.type === "credit_card")) {
@@ -185,8 +208,13 @@ export function buildImportBackup(preview: ImportPreview, options: ImportBackupO
     `import:category:${item.group.toLocaleLowerCase()}:${item.name.toLocaleLowerCase()}`,
   ]));
   const categories = categoryPairs.map((item, index) => {
+    const categoryKey = `${item.group.toLocaleLowerCase()}\u0000${item.name.toLocaleLowerCase()}`;
+    const mappedPaymentAccount = options.paymentCategoryAccounts?.[categoryKey];
     const paymentAccount = item.group.toLocaleLowerCase() === creditGroup.toLocaleLowerCase()
-      ? accountNames.find(name => options.accountTypes[name] === "credit_card" && name.toLocaleLowerCase() === item.name.toLocaleLowerCase())
+      ? accountNames.find(name => options.accountTypes[name] === "credit_card"
+        && (mappedPaymentAccount
+          ? name.toLocaleLowerCase() === mappedPaymentAccount.toLocaleLowerCase()
+          : name.toLocaleLowerCase() === item.name.toLocaleLowerCase()))
       : undefined;
     if (item.group.toLocaleLowerCase() === creditGroup.toLocaleLowerCase() && !paymentAccount) {
       throw new Error(`Map the YNAB payment category “${item.name}” to a credit card account before importing.`);
@@ -207,13 +235,18 @@ export function buildImportBackup(preview: ImportPreview, options: ImportBackupO
     };
   });
   const transactionRows = preview.records.map((record, index) => {
-    const accountId = accountIds.get(record.account.toLocaleLowerCase());
-    const destinationId = record.destination ? accountIds.get(record.destination.toLocaleLowerCase()) ?? null : null;
-    const categoryId = record.category
+    const reverseCardPayment = record.kind === "transfer"
+      && options.accountTypes[record.account] === "credit_card"
+      && options.accountTypes[record.destination] !== "credit_card";
+    const sourceName = reverseCardPayment ? record.destination : record.account;
+    const destinationName = reverseCardPayment ? record.account : record.destination;
+    const accountId = accountIds.get(sourceName.toLocaleLowerCase());
+    const destinationId = destinationName ? accountIds.get(destinationName.toLocaleLowerCase()) ?? null : null;
+    const categoryId = record.kind !== "adjustment" && record.category
       ? categoryIds.get(`${(record.group || "Imported CSV").toLocaleLowerCase()}\u0000${record.category.toLocaleLowerCase()}`) ?? null
       : null;
     const payment = record.kind === "transfer" && destinationId
-      && options.accountTypes[record.destination] === "credit_card";
+      && options.accountTypes[destinationName] === "credit_card";
     const description = record.payee || (record.kind === "income" ? "Imported income" : record.kind === "transfer" ? "Imported transfer" : "Imported expense");
     return {
       id: `import:transaction:${record.source_row}:${index}`,
@@ -223,11 +256,11 @@ export function buildImportBackup(preview: ImportPreview, options: ImportBackupO
       date: record.date,
       description: description.slice(0, 200),
       payee: record.payee || null,
-      amount: record.amount,
+      amount: Math.abs(record.amount),
       kind: record.kind,
-      adjustment_direction: null,
+      adjustment_direction: record.kind === "adjustment" ? record.adjustment_direction : null,
       budget_effect: payment ? "credit_card_payment" : record.budget_effect,
-      base_amount: record.amount,
+      base_amount: Math.abs(record.amount),
       exchange_rate_snapshot: "1",
       exchange_rate_date: `${record.date}T00:00:00.000Z`,
       conversion_source: "recorded" as const,
@@ -263,16 +296,17 @@ export function buildImportBackup(preview: ImportPreview, options: ImportBackupO
 export function validateBudgetBackup(value: unknown): BackupValidation {
   const errors: string[] = [];
   const missingReferences: string[] = [];
+  const possibleDuplicates: string[] = [];
   const counts: Record<string, number> = {};
   if (!value || typeof value !== "object" || Array.isArray(value)) {
-    return { valid: false, errors: ["The file must contain a JSON object."], missingReferences, counts };
+    return { valid: false, errors: ["The file must contain a JSON object."], missingReferences, possibleDuplicates, counts };
   }
   const backup = value as Partial<BudgetBackup>;
   if (backup.format !== BUDGET_BACKUP_FORMAT) errors.push("This is not a Budget Tracker backup.");
   if (backup.version !== BUDGET_BACKUP_VERSION) errors.push(`Unsupported backup version: ${String(backup.version)}.`);
   if (!backup.data || typeof backup.data !== "object" || Array.isArray(backup.data)) {
     errors.push("The backup data section is missing.");
-    return { valid: false, errors, missingReferences, counts };
+    return { valid: false, errors, missingReferences, possibleDuplicates, counts };
   }
   const data = backup.data as unknown as Record<string, unknown>;
   for (const section of sections) {
@@ -287,7 +321,7 @@ export function validateBudgetBackup(value: unknown): BackupValidation {
   if (data.preferences !== null && (!data.preferences || typeof data.preferences !== "object" || Array.isArray(data.preferences))) {
     errors.push("The preferences section must be an object or null.");
   }
-  if (errors.length) return { valid: false, errors, missingReferences, counts };
+  if (errors.length) return { valid: false, errors, missingReferences, possibleDuplicates, counts };
 
   const accounts = data.accounts as Record<string, unknown>[];
   const groups = data.category_groups as Record<string, unknown>[];
@@ -296,8 +330,130 @@ export function validateBudgetBackup(value: unknown): BackupValidation {
   const groupIds = uniqueIds(groups, "category_groups", errors);
   const categoryIds = uniqueIds(categories, "categories", errors);
   const recurringIds = uniqueIds(data.recurring_series as Record<string, unknown>[], "recurring_series", errors);
-  uniqueIds(data.transactions as Record<string, unknown>[], "transactions", errors);
+  const transactions = data.transactions as Record<string, unknown>[];
+  uniqueIds(transactions, "transactions", errors);
+  const duplicateNames = (rows: Record<string, unknown>[], section: string, key: (row: Record<string, unknown>) => string) => {
+    const seen = new Set<string>();
+    rows.forEach((row, index) => {
+      const value = key(row).trim().toLocaleLowerCase();
+      if (!value) return;
+      if (seen.has(value)) errors.push(`${section}[${index}] duplicates a name already in this section.`);
+      seen.add(value);
+    });
+  };
+  duplicateNames(data.accounts as Record<string, unknown>[], "accounts", row => String(row.name ?? ""));
+  duplicateNames(groups, "category_groups", row => String(row.name ?? ""));
+  duplicateNames(categories, "categories", row => String(row.name ?? ""));
+  const seenAssignments = new Set<string>();
+  (data.assignments as Record<string, unknown>[]).forEach((item, index) => {
+    const key = `${String(item.category_id)}|${String(item.month)}`;
+    if (seenAssignments.has(key)) errors.push(`assignments[${index}] conflicts with another category/month assignment.`);
+    seenAssignments.add(key);
+  });
+  const seenTransactions = new Set<string>();
+  transactions.forEach((item, index) => {
+    const key = [
+      item.date, item.account_id, item.destination_account_id, item.category_id,
+      item.amount, item.kind, String(item.payee ?? "").trim().toLocaleLowerCase(),
+    ].join("|");
+    if (seenTransactions.has(key)) possibleDuplicates.push(`transactions[${index}] may be an identical transaction.`);
+    seenTransactions.add(key);
+  });
 
+  const requiredText = (rows: Record<string, unknown>[], section: string, fields: string[]) => rows.forEach((row, index) => {
+    for (const field of fields) if (typeof row[field] !== "string" || !String(row[field]).trim()) {
+      errors.push(`${section}[${index}].${field} must be a non-empty string.`);
+    }
+  });
+  const safeInteger = (rows: Record<string, unknown>[], section: string, fields: string[]) => rows.forEach((row, index) => {
+    for (const field of fields) if (!Number.isSafeInteger(Number(row[field]))) {
+      errors.push(`${section}[${index}].${field} must be a safe integer amount.`);
+    }
+  });
+  const positiveInteger = (rows: Record<string, unknown>[], section: string, fields: string[]) => rows.forEach((row, index) => {
+    for (const field of fields) if (!Number.isSafeInteger(Number(row[field])) || Number(row[field]) <= 0) {
+      errors.push(`${section}[${index}].${field} must be a positive safe integer.`);
+    }
+  });
+  const validDateField = (rows: Record<string, unknown>[], section: string, fields: string[]) => rows.forEach((row, index) => {
+    for (const field of fields) if (typeof row[field] !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(String(row[field]))
+      || !validDate(Number(String(row[field]).slice(0, 4)), Number(String(row[field]).slice(5, 7)), Number(String(row[field]).slice(8, 10)))) {
+      errors.push(`${section}[${index}].${field} must be a valid YYYY-MM-DD date.`);
+    }
+  });
+  requiredText(data.accounts as Record<string, unknown>[], "accounts", ["name", "type", "currency_code"]);
+  requiredText(groups, "category_groups", ["name"]);
+  requiredText(categories, "categories", ["name", "group_id"]);
+  requiredText(data.assignments as Record<string, unknown>[], "assignments", ["category_id", "month"]);
+  requiredText(transactions, "transactions", ["account_id", "date", "description", "kind"]);
+  requiredText(data.savings_goals as Record<string, unknown>[], "savings_goals", ["name"]);
+  requiredText(data.recurring_series as Record<string, unknown>[], "recurring_series", ["account_id", "kind", "description", "payee", "start_date", "frequency"]);
+  requiredText(data.recurring_occurrences as Record<string, unknown>[], "recurring_occurrences", ["series_id", "scheduled_date", "status"]);
+  requiredText(data.loan_schedules as Record<string, unknown>[], "loan_schedules", ["account_id", "first_due_date"]);
+  safeInteger(data.assignments as Record<string, unknown>[], "assignments", ["amount"]);
+  safeInteger(transactions, "transactions", ["amount"]);
+  safeInteger(data.savings_goals as Record<string, unknown>[], "savings_goals", ["target_amount"]);
+  safeInteger(data.recurring_series as Record<string, unknown>[], "recurring_series", ["amount"]);
+  safeInteger(data.recurring_occurrences as Record<string, unknown>[], "recurring_occurrences", ["amount"]);
+  safeInteger(data.loan_schedules as Record<string, unknown>[], "loan_schedules", ["principal", "annual_rate_bps", "term_months"]);
+  positiveInteger(transactions, "transactions", ["amount"]);
+  positiveInteger(data.savings_goals as Record<string, unknown>[], "savings_goals", ["target_amount"]);
+  positiveInteger(data.recurring_series as Record<string, unknown>[], "recurring_series", ["amount"]);
+  positiveInteger(data.loan_schedules as Record<string, unknown>[], "loan_schedules", ["principal", "term_months"]);
+  validDateField(data.assignments as Record<string, unknown>[], "assignments", ["month"]);
+  validDateField(transactions, "transactions", ["date"]);
+  validDateField(data.recurring_series as Record<string, unknown>[], "recurring_series", ["start_date"]);
+  validDateField(data.recurring_occurrences as Record<string, unknown>[], "recurring_occurrences", ["scheduled_date"]);
+  validDateField(data.loan_schedules as Record<string, unknown>[], "loan_schedules", ["first_due_date"]);
+  (data.assignments as Record<string, unknown>[]).forEach((item, index) => {
+    if (typeof item.month === "string" && /^\d{4}-\d{2}-\d{2}$/.test(item.month) && item.month.slice(-2) !== "01") {
+      errors.push(`assignments[${index}].month must be the first day of the month.`);
+    }
+  });
+  const accountTypes = new Set(["cash", "checking", "savings", "e_wallet", "credit_card", "loan", "other"]);
+  (data.accounts as Record<string, unknown>[]).forEach((account, index) => {
+    if (!accountTypes.has(String(account.type))) errors.push(`accounts[${index}].type is unsupported.`);
+    if (typeof account.currency_code === "string" && !CURRENCIES.some(item => item.code === account.currency_code)) {
+      errors.push(`accounts[${index}].currency_code is unsupported.`);
+    }
+    if (!Number.isFinite(Number(account.exchange_rate)) || Number(account.exchange_rate) <= 0) {
+      errors.push(`accounts[${index}].exchange_rate must be positive.`);
+    }
+  });
+  categories.forEach((category, index) => {
+    if (category.target_amount !== null && category.target_amount !== undefined
+      && (!Number.isSafeInteger(Number(category.target_amount)) || Number(category.target_amount) <= 0)) {
+      errors.push(`categories[${index}].target_amount must be a positive safe integer or null.`);
+    }
+    if (category.target_period !== null && category.target_period !== undefined
+      && !["weekly", "monthly", "one-time"].includes(String(category.target_period))) {
+      errors.push(`categories[${index}].target_period is unsupported.`);
+    }
+  });
+  transactions.forEach((transaction, index) => {
+    const kind = transaction.kind;
+    if (!["income", "expense", "transfer", "adjustment"].includes(String(kind))) errors.push(`transactions[${index}].kind is unsupported.`);
+    if (kind === "expense" && !transaction.category_id) errors.push(`transactions[${index}] is missing its expense category.`);
+    if (kind === "transfer" && (!transaction.destination_account_id || transaction.category_id)) {
+      errors.push(`transactions[${index}] must have a destination and no category for a transfer.`);
+    }
+    if (kind === "adjustment" && !["increase", "decrease"].includes(String(transaction.adjustment_direction))) {
+      errors.push(`transactions[${index}].adjustment_direction is invalid.`);
+    }
+  });
+  (data.loan_schedules as Record<string, unknown>[]).forEach((schedule, index) => {
+    if (Number(schedule.annual_rate_bps) < 0 || Number(schedule.annual_rate_bps) > 100000
+      || Number(schedule.term_months) > 600 || !Array.isArray(schedule.installments)
+      || schedule.installments.length !== Number(schedule.term_months)) {
+      errors.push(`loan_schedules[${index}] has invalid terms or installments.`);
+    }
+  });
+  if (data.preferences && typeof data.preferences === "object" && !Array.isArray(data.preferences)) {
+    const prefs = data.preferences as Record<string, unknown>;
+    if (typeof prefs.default_currency !== "string" || !CURRENCIES.some(item => item.code === prefs.default_currency)) errors.push("preferences.default_currency is unsupported.");
+    if (typeof prefs.locale !== "string" || !/^[a-z]{2,3}-[A-Z]{2}$/.test(prefs.locale)) errors.push("preferences.locale is invalid.");
+    if (prefs.first_day_of_week !== 0 && prefs.first_day_of_week !== 1) errors.push("preferences.first_day_of_week must be 0 or 1.");
+  }
   categories.forEach((category, index) => {
     if (!groupIds.has(String(category.group_id))) missingReferences.push(`categories[${index}].group_id`);
     const cardId = category.credit_card_account_id;
@@ -327,7 +483,7 @@ export function validateBudgetBackup(value: unknown): BackupValidation {
     if (item.category_id && !categoryIds.has(String(item.category_id))) missingReferences.push(`savings_goals[${index}].category_id`);
   });
   if (missingReferences.length) errors.push(`${missingReferences.length} record reference(s) point to missing records.`);
-  return { valid: errors.length === 0, errors, missingReferences, counts };
+  return { valid: errors.length === 0, errors, missingReferences, possibleDuplicates, counts };
 }
 
 function uniqueIds(rows: Record<string, unknown>[], section: string, errors: string[]): Set<string> {
@@ -452,14 +608,17 @@ export function mapGenericCsv(table: CsvTable, mapping: Partial<Record<ImportFie
   const errors: ImportWarning[] = [];
   const assignments: ImportAssignment[] = [];
   const categories = new Map<string, { group: string; name: string }>();
+  const warnings: ImportWarning[] = [];
   const budgetOnly = Boolean(mapping.month && mapping.assigned && mapping.category && !mapping.date && !mapping.account);
   if (budgetOnly) {
     const seen = new Set<string>();
     table.rows.forEach((row, index) => {
       const rowNumber = index + 2;
       const month = parseImportMonth(row[mapping.month!] ?? "", locale);
-      const category = (row[mapping.category!] ?? "").trim();
-      const group = mapping.group ? (row[mapping.group] ?? "").trim() : "";
+      const categoryValue = (row[mapping.category!] ?? "").trim();
+      const path = categoryValue.split(/\s*(?:\/|:)\s*/).filter(Boolean);
+      const group = mapping.group ? (row[mapping.group] ?? "").trim() : path.length > 1 ? path[0] : "";
+      const category = !mapping.group && path.length > 1 ? path.slice(1).join(" : ") : categoryValue;
       const amount = parseMoney(row[mapping.assigned!] ?? "", locale, currency);
       const invalid = !month ? "Choose a valid budget month."
         : !category ? "Map a category for this assignment."
@@ -468,6 +627,12 @@ export function mapGenericCsv(table: CsvTable, mapping: Partial<Record<ImportFie
       const assignmentKey = `${month}|${group.toLocaleLowerCase()}|${category.toLocaleLowerCase()}`;
       if (seen.has(assignmentKey)) { errors.push({ row: rowNumber, message: "This category has more than one assignment for the month." }); return; }
       seen.add(assignmentKey);
+      for (const field of ["available", "activity"] as const) {
+        if (mapping[field] && (row[mapping[field]!] ?? "").trim()
+          && parseMoney(row[mapping[field]!] ?? "", locale, currency) === null) {
+          warnings.push({ row: rowNumber, message: `The comparison-only ${field} amount is invalid and will not be used.` });
+        }
+      }
       categories.set(`${group.toLocaleLowerCase()}|${category.toLocaleLowerCase()}`, { group, name: category });
       assignments.push({
         month, group, category, amount: amount!, available: mapping.available ? parseMoney(row[mapping.available] ?? "", locale, currency) : null,
@@ -476,7 +641,7 @@ export function mapGenericCsv(table: CsvTable, mapping: Partial<Record<ImportFie
     });
     return {
       source: "generic", records, assignments, categories: [...categories.values()], duplicateIndices: [],
-      errors, warnings: [], omitted: ["This CSV does not contain target amounts, account balances, or transaction history."],
+      errors, warnings, omitted: ["This CSV does not contain target amounts, account balances, or transaction history."],
     };
   }
   table.rows.forEach((row, index) => {
@@ -487,14 +652,22 @@ export function mapGenericCsv(table: CsvTable, mapping: Partial<Record<ImportFie
     const directAmount = parseMoney(value("amount"), locale, currency);
     const inflow = parseMoney(value("inflow"), locale, currency);
     const outflow = parseMoney(value("outflow"), locale, currency);
+    const categoryValue = value("category").trim();
+    const categoryParts = categoryValue.split(/\s*(?:\/|:)\s*/).filter(Boolean);
+    const sourceGroup = value("group").trim();
+    const group = sourceGroup || (categoryParts.length > 1 ? categoryParts[0] : "");
+    const category = !sourceGroup && categoryParts.length > 1 ? categoryParts.slice(1).join(" : ") : categoryValue;
     const amount = directAmount ?? (inflow && inflow !== 0 ? Math.abs(inflow) : outflow && outflow !== 0 ? -Math.abs(outflow) : null);
     const rawKind = value("kind").toLowerCase();
-    const kind = rawKind.includes("income") || rawKind.includes("inflow") || (!directAmount && inflow !== null && inflow !== 0)
-      ? "income" : rawKind.includes("transfer") ? "transfer" : "expense";
+    const kind = rawKind.includes("adjustment") || rawKind.includes("opening balance") || rawKind.includes("starting balance")
+      ? "adjustment"
+      : rawKind.includes("income") || rawKind.includes("inflow") || (!directAmount && inflow !== null && inflow !== 0)
+        ? "income" : rawKind.includes("transfer") ? "transfer" : "expense";
+    const adjustmentDirection = kind === "adjustment" ? amount !== null && amount < 0 ? "decrease" : "increase" : null;
     const invalidReason = !date ? "Choose a valid transaction date."
       : !account ? "Map an account for this row."
       : amount === null || amount === 0 ? "Map a non-zero amount."
-      : kind === "expense" && !value("category").trim() ? "Map a category for this expense."
+      : kind === "expense" && !category ? "Map a category for this expense."
       : kind === "transfer" && !value("destination").trim() ? "Map a destination account for this transfer."
       : null;
     if (invalidReason) {
@@ -503,13 +676,16 @@ export function mapGenericCsv(table: CsvTable, mapping: Partial<Record<ImportFie
     }
 
     records.push({
-      source_row: rowNumber, date, account, payee: value("payee").trim(), amount: Math.abs(amount), kind,
-      category: value("category").trim(), group: value("group").trim(), destination: value("destination").trim(),
+      source_row: rowNumber, date, account, payee: value("payee").trim(), amount: kind === "adjustment" ? amount : Math.abs(amount), kind,
+      adjustment_direction: adjustmentDirection,
+      category: kind === "adjustment" ? "" : category, group: kind === "adjustment" ? "" : group, destination: value("destination").trim(),
       budget_effect: "none",
-      fingerprint: [date, account, value("payee").trim().toLocaleLowerCase(), amount, kind, value("category").trim().toLocaleLowerCase()].join("|"),
+      fingerprint: [date, account, value("payee").trim().toLocaleLowerCase(), amount, kind, adjustmentDirection, value("category").trim().toLocaleLowerCase()].join("|"),
     });
   });
-  return { source: "generic", records, assignments, categories: [], duplicateIndices: [], errors, warnings: [], omitted: [] };
+  const preview: ImportPreview = { source: "generic", records, assignments, categories: [], duplicateIndices: [], errors, warnings, omitted: [] };
+  pairTransfers(preview);
+  return preview;
 }
 
 export function suggestCsvMapping(headers: string[]): CsvMapping {
@@ -550,7 +726,10 @@ export function transactionsToCsv(transactions: Transaction[], accounts: Account
     transaction.payee ?? transaction.description,
     categoryNames.get(transaction.category_id ?? "") ?? "",
     transaction.kind,
-    formatMinorAmount(transaction.kind === "expense" ? -transaction.amount : transaction.amount, accounts.find(account => account.id === transaction.account_id)?.currency_code ?? "PHP"),
+    formatMinorAmount(transaction.kind === "expense"
+      || (transaction.kind === "adjustment" && transaction.adjustment_direction === "decrease")
+      ? -transaction.amount : transaction.amount,
+    accounts.find(account => account.id === transaction.account_id)?.currency_code ?? "PHP"),
     accounts.find(account => account.id === transaction.account_id)?.currency_code ?? "PHP",
     accountNames.get(transaction.destination_account_id ?? "") ?? "",
   ]);
@@ -581,44 +760,52 @@ export function mapYnabCsv(register: CsvTable, plan: CsvTable | null, locale: st
     const outflow = outflowColumn ? parseMoney(row[outflowColumn] ?? "", locale, currency) : null;
     const inflow = inflowColumn ? parseMoney(row[inflowColumn] ?? "", locale, currency) : null;
     const category = categoryColumn ? (row[categoryColumn] ?? "").trim() : "";
+    const payee = (row[payeeColumn] ?? "").trim();
     const amount = outflow ? Math.abs(outflow) : inflow ? Math.abs(inflow) : 0;
     if (!date || !account || !amount) {
       preview.errors.push({ row: sourceRow, message: !date ? "Invalid register date." : !account ? "Missing account name." : "Row has no inflow or outflow amount." });
       return;
     }
     const transferMatch = /^transfer\s*:\s*(.+)$/i.exec(category);
-    const kind = transferMatch ? "transfer" : inflow && inflow > 0 ? "income" : "expense";
+    const openingBalance = /^(?:starting|opening) balance$/i.test(payee) || /^(?:starting|opening) balance$/i.test(category);
+    const kind = openingBalance ? "adjustment" : transferMatch ? "transfer" : inflow && inflow > 0 ? "income" : "expense";
     const categoryParts = category.split(/\s*(?:\/|:)\s*/).filter(Boolean);
-    const payee = (row[payeeColumn] ?? "").trim();
     preview.records.push({
       source_row: sourceRow, date, account, payee, amount, kind,
       category: kind === "expense" ? categoryParts.at(-1) ?? "" : "",
       group: kind === "expense" && categoryParts.length > 1 ? categoryParts[0] : "",
       destination: transferMatch?.[1].trim() ?? "",
+      adjustment_direction: kind === "adjustment" ? inflow && inflow > 0 ? "increase" : "decrease" : null,
       budget_effect: /credit card|card payment|^payment\s*:/i.test(category) ? "credit_card_payment" : "none",
-      fingerprint: [date, account, payee.toLocaleLowerCase(), amount, category.toLocaleLowerCase()].join("|"),
+      fingerprint: [date, account, payee.toLocaleLowerCase(), amount, kind, category.toLocaleLowerCase()].join("|"),
     });
   });
   pairTransfers(preview);
   if (!plan) preview.warnings.push({ row: 0, message: "Plan export was not supplied. Categories, assignments, and card-payment associations cannot be restored." });
   else parseYnabPlan(plan, locale, currency, preview);
   preview.omitted.push("YNAB exports do not include category targets or notes; set these up manually after import.");
+  preview.omitted.push("Recurring rules and loan schedules are not included by this migration adapter and need manual setup.");
   return preview;
 }
 
 function parseYnabPlan(plan: CsvTable, locale: string, currency: string, preview: ImportPreview): void {
   const monthColumn = findHeader(plan.headers, "Month");
-  const categoryColumn = findHeader(plan.headers, "Category", "Category Group/Category");
+  const combinedCategoryColumn = findHeader(plan.headers, "Category Group/Category", "Group/Category");
+  const categoryGroupColumn = findHeader(plan.headers, "Category Group", "Group");
+  const categoryNameColumn = findHeader(plan.headers, "Category");
   const assignedColumn = findHeader(plan.headers, "Budgeted", "Assigned");
   const activityColumn = findHeader(plan.headers, "Activity");
   const availableColumn = findHeader(plan.headers, "Available");
-  if (!monthColumn || !categoryColumn || !assignedColumn) {
+  if (!monthColumn || (!combinedCategoryColumn && (!categoryGroupColumn || !categoryNameColumn)) || !assignedColumn) {
     preview.warnings.push({ row: 1, message: "The plan export is missing Month, Category, or Budgeted columns; monthly assignments were not imported." });
     return;
   }
   const categories = new Map<string, { group: string; name: string }>();
+  const seenAssignments = new Set<string>();
   plan.rows.forEach((row, index) => {
-    const path = (row[categoryColumn] ?? "").trim();
+    const path = combinedCategoryColumn
+      ? (row[combinedCategoryColumn] ?? "").trim()
+      : `${(row[categoryGroupColumn!] ?? "").trim()}:${(row[categoryNameColumn!] ?? "").trim()}`;
     const pieces = path.split(/\s*(?:\/|:)\s*/).filter(Boolean);
     if (pieces.length < 2) return;
     const group = pieces[0].trim();
@@ -628,8 +815,19 @@ function parseYnabPlan(plan: CsvTable, locale: string, currency: string, preview
     const month = parseImportMonth(row[monthColumn] ?? "", locale);
     const amount = parseMoney(row[assignedColumn] ?? "", locale, currency);
     if (!month || amount === null) {
-      if ((row[assignedColumn] ?? "").trim()) preview.errors.push({ row: index + 2, message: !month ? "Invalid month in plan export." : "Invalid assigned amount in plan export." });
+      preview.errors.push({ row: index + 2, message: !month ? "Invalid month in plan export." : "Missing or invalid assigned amount in plan export." });
       return;
+    }
+    const assignmentKey = `${month}|${group.toLocaleLowerCase()}|${name.toLocaleLowerCase()}`;
+    if (seenAssignments.has(assignmentKey)) {
+      preview.errors.push({ row: index + 2, message: "This category has more than one assignment for the month." });
+      return;
+    }
+    seenAssignments.add(assignmentKey);
+    for (const [field, column] of [["available", availableColumn], ["activity", activityColumn]] as const) {
+      if (column && (row[column] ?? "").trim() && parseMoney(row[column] ?? "", locale, currency) === null) {
+        preview.warnings.push({ row: index + 2, message: `The comparison-only ${field} amount is invalid and will not be used.` });
+      }
     }
     const available = availableColumn ? parseMoney(row[availableColumn] ?? "", locale, currency) : null;
     const activity = activityColumn ? parseMoney(row[activityColumn] ?? "", locale, currency) : null;
@@ -665,11 +863,16 @@ function pairTransfers(preview: ImportPreview): void {
   const removed = new Set<ImportRecord>();
   for (const transfer of transfers) {
     if (removed.has(transfer)) continue;
-    const counterpart = transfers.find(item => item !== transfer && !removed.has(item)
+    const matches = transfers.filter(item => item !== transfer && !removed.has(item)
       && item.date === transfer.date && item.amount === transfer.amount
       && item.account.toLocaleLowerCase() === transfer.destination.toLocaleLowerCase()
       && item.destination.toLocaleLowerCase() === transfer.account.toLocaleLowerCase());
-    if (counterpart) removed.add(counterpart);
+    if (matches.length === 1) removed.add(matches[0]);
+    else if (matches.length > 1) {
+      removed.add(transfer);
+      matches.forEach(item => removed.add(item));
+      preview.errors.push({ row: transfer.source_row, message: "This transfer has multiple matching register sides and was excluded; review the source rows and import a corrected register." });
+    }
     else preview.warnings.push({ row: transfer.source_row, message: transfer.destination
       ? "This transfer has no matching register side; review the destination and amount."
       : "This transfer does not identify a destination account; map it before importing." });

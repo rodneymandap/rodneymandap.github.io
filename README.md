@@ -44,6 +44,9 @@ balances, carry forward; assigning more than recorded income is allowed and
 shown as a negative ready-to-assign balance. The route is not linked from the
 public portfolio.
 
+Import and restore formats, limitations, and empty-budget behavior are
+documented in [Budget import and export](docs/budget/import-export.md).
+
 Categories belong to groups. Existing categories are moved into a General group;
 add groups or drag categories between them, including into empty groups. Keyboard
 users can focus a category and use the left and right arrow keys to move it to an

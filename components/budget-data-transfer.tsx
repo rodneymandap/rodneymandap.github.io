@@ -9,12 +9,12 @@ import {
   createBudgetBackup, CsvMapping, CsvTable, ImportField, ImportPreview, mapGenericCsv, mapYnabCsv,
   parseDelimitedText, repeatedRecordIndices, suggestCsvMapping, transactionsToCsv, validateBudgetBackup,
 } from "../lib/budget-import";
-import { BudgetPreferences, CURRENCIES, formatCurrency } from "../lib/budget-format";
+import { BudgetPreferences, CURRENCIES, formatCurrency, LOCALES } from "../lib/budget-format";
 import { LoanSchedule } from "../lib/loan-schedule";
 import { RecurringOccurrence, RecurringSeries } from "../lib/recurring";
 
 type SourceChoice = "detect" | "native" | "ynab" | "generic";
-type ResolvedSource = Exclude<SourceChoice, "detect">;
+type ResolvedSource = "native" | "ynab" | "csv";
 type AccountMapping = { name: string; type: AccountType };
 type CategoryMapping = { group: string; name: string };
 
@@ -41,6 +41,8 @@ const fieldOptions: { field: ImportField; label: string }[] = [
   { field: "inflow", label: "Inflow / credit" }, { field: "outflow", label: "Outflow / debit" },
   { field: "category", label: "Category" }, { field: "group", label: "Category group" },
   { field: "kind", label: "Transaction type" }, { field: "destination", label: "Transfer destination" },
+  { field: "month", label: "Budget month" }, { field: "assigned", label: "Assigned amount" },
+  { field: "activity", label: "Activity / spending" }, { field: "available", label: "Available amount" },
 ];
 const nativeSections = [
   ["accounts", "Accounts"], ["category_groups", "Category groups"], ["categories", "Categories"],
@@ -86,8 +88,8 @@ function hasColumn(table: CsvTable, name: string): boolean {
 }
 
 function accountNames(preview: ImportPreview): string[] {
-  return [...new Map(preview.records.flatMap(record => [record.account, record.destination]).filter(Boolean)
-    .map(name => [name.toLocaleLowerCase(), name])).values()];
+  return [...new Set(preview.records.flatMap(record => [record.account, record.destination])
+    .filter(Boolean).map(name => name.trim()))];
 }
 
 function categoryRows(preview: ImportPreview): { key: string; group: string; name: string }[] {
@@ -137,7 +139,9 @@ export default function BudgetDataTransfer(props: Props) {
   const [mapping, setMapping] = useState<CsvMapping>({});
   const [accountMapping, setAccountMapping] = useState<Record<string, AccountMapping>>({});
   const [categoryMapping, setCategoryMapping] = useState<Record<string, CategoryMapping>>({});
+  const [paymentCategoryAccounts, setPaymentCategoryAccounts] = useState<Record<string, string>>({});
   const [currency, setCurrency] = useState(props.preferences.default_currency);
+  const [importLocale, setImportLocale] = useState(props.preferences.locale);
   const [acknowledged, setAcknowledged] = useState(false);
   const [skipDuplicates, setSkipDuplicates] = useState(true);
   const [includedDuplicates, setIncludedDuplicates] = useState<number[]>([]);
@@ -184,9 +188,14 @@ export default function BudgetDataTransfer(props: Props) {
       return {
         backup: buildImportBackup(kept, {
           currency,
-          locale: props.preferences.locale,
+          locale: importLocale,
           firstDayOfWeek: props.preferences.first_day_of_week,
           accountTypes: mappedAccountTypes,
+          paymentCategoryAccounts: Object.fromEntries(Object.entries(paymentCategoryAccounts).map(([key, account]) => {
+            const mapped = categoryMapping[key] ?? categoryRows(preview!).find(item => item.key === key);
+            return [mapped ? `${mapped.group.toLocaleLowerCase()}\u0000${mapped.name.toLocaleLowerCase()}` : key,
+              accountMapping[account]?.name ?? account];
+          })),
           now: "1970-01-01T00:00:00.000Z",
         }),
         error: "",
@@ -194,11 +203,11 @@ export default function BudgetDataTransfer(props: Props) {
     } catch (failure) {
       return { backup: null, error: failure instanceof Error ? failure.message : "Could not prepare this import." };
     }
-  }, [mappedPreview, skipDuplicates, includedDuplicates, currency, props.preferences, mappedAccountTypes]);
+  }, [mappedPreview, preview, skipDuplicates, includedDuplicates, currency, importLocale, props.preferences.first_day_of_week, mappedAccountTypes, paymentCategoryAccounts, categoryMapping, accountMapping]);
 
   const nonEmpty = !props.budgetEmpty;
   const validNative = Boolean(nativeBackup && nativeCheck?.valid);
-  const validCsv = Boolean(prepared.backup && mappedPreview?.records.length && !prepared.error);
+  const validCsv = Boolean(prepared.backup && mappedPreview && (mappedPreview.records.length || mappedPreview.assignments.length) && !prepared.error);
   const hasUnmappedTransfer = Boolean(mappedPreview?.records.some(record => record.kind === "transfer" && !record.destination));
   const ready = !busy && !nonEmpty && acknowledged && (nativeBackup ? validNative
     : validCsv && (mappedPreview?.source !== "ynab" || files.length >= 2 && ynabPlanValid) && !hasUnmappedTransfer);
@@ -236,7 +245,7 @@ export default function BudgetDataTransfer(props: Props) {
 
   function resetImport(): void {
     setFiles([]); setPreview(null); setNativeBackup(null); setNativeCheck(null);
-    setGenericTable(null); setMapping({}); setAccountMapping({}); setCategoryMapping({});
+    setGenericTable(null); setMapping({}); setAccountMapping({}); setCategoryMapping({}); setPaymentCategoryAccounts({});
     setYnabPlanValid(false); setIncludedDuplicates([]);
     setAcknowledged(false); setFileFingerprint(""); setError(""); setNotice("");
   }
@@ -244,7 +253,7 @@ export default function BudgetDataTransfer(props: Props) {
   async function onFilesChanged(event: ChangeEvent<HTMLInputElement>): Promise<void> {
     setFiles(Array.from(event.target.files ?? []));
     setPreview(null); setNativeBackup(null); setNativeCheck(null); setGenericTable(null);
-    setAccountMapping({}); setCategoryMapping({}); setAcknowledged(false); setYnabPlanValid(false);
+    setAccountMapping({}); setCategoryMapping({}); setPaymentCategoryAccounts({}); setAcknowledged(false); setYnabPlanValid(false);
     setIncludedDuplicates([]); setError(""); setNotice("");
     event.target.value = "";
   }
@@ -266,9 +275,11 @@ export default function BudgetDataTransfer(props: Props) {
       const contents = await Promise.all(files.map(file => file.text()));
       const contentHash = await fingerprint(`${source}\u0000${contents.slice().sort().join("\u0000")}`);
       setFileFingerprint(contentHash);
-      const rawNative = contents.find(text => text.trimStart().startsWith("{"));
+      const nativeFiles = contents.filter(text => text.trimStart().startsWith("{"));
+      const rawNative = nativeFiles[0];
       const choice = source === "detect" ? rawNative ? "native" : undefined : source;
       if (choice === "native") {
+        if (files.length !== 1 || nativeFiles.length !== 1) throw new Error("Choose exactly one native JSON backup file.");
         const raw = rawNative;
         if (!raw) throw new Error("Choose a JSON Budget Tracker backup file.");
         const value: unknown = JSON.parse(raw);
@@ -285,6 +296,7 @@ export default function BudgetDataTransfer(props: Props) {
       const resolved = choice ?? (hasRegister ? "ynab" : "generic");
       let next: ImportPreview;
       if (resolved === "ynab") {
+        if (tables.length !== 2) throw new Error("Choose exactly two YNAB files: one plan export and one transaction register.");
         const register = tables.find(table => hasColumn(table, "Account") && hasColumn(table, "Date") && hasColumn(table, "Payee"));
         if (!register) throw new Error("Could not identify a YNAB register. Choose Generic CSV/TSV and map its columns.");
         const plan = tables.find(table => table !== register);
@@ -292,21 +304,22 @@ export default function BudgetDataTransfer(props: Props) {
           && (hasColumn(plan, "Category") || hasColumn(plan, "Category Group/Category"))
           && (hasColumn(plan, "Budgeted") || hasColumn(plan, "Assigned")));
         setYnabPlanValid(planValid);
-        next = mapYnabCsv(register, plan ?? null, props.preferences.locale, currency);
+        next = mapYnabCsv(register, plan ?? null, importLocale, currency);
         setGenericTable(null);
       } else {
+        if (tables.length !== 1) throw new Error("Choose one generic CSV/TSV file at a time.");
         setYnabPlanValid(false);
         const table = tables[0];
         setGenericTable(table);
         const suggested = suggestCsvMapping(table.headers);
         setMapping(suggested);
-        next = mapGenericCsv(table, suggested, props.preferences.locale, currency);
+        next = mapGenericCsv(table, suggested, importLocale, currency);
       }
       next.duplicateIndices = repeatedRecordIndices(next.records);
       setIncludedDuplicates([]);
       setPreview(next); setNativeBackup(null); setNativeCheck(null);
       rememberAccounts(next);
-      if (source === "ynab" && tables.length < 2) setError("YNAB migration requires both the plan export and the transaction register export.");
+      if (source === "ynab" && tables.length !== 2) setError("YNAB migration requires exactly one plan export and one transaction register export.");
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Could not read the selected file.");
       setPreview(null); setNativeBackup(null); setNativeCheck(null);
@@ -315,7 +328,7 @@ export default function BudgetDataTransfer(props: Props) {
 
   function updateGenericPreview(): void {
     if (!genericTable) return;
-    const next = mapGenericCsv(genericTable, mapping, props.preferences.locale, currency);
+    const next = mapGenericCsv(genericTable, mapping, importLocale, currency);
     next.duplicateIndices = repeatedRecordIndices(next.records);
     setPreview(next); rememberAccounts(next); setIncludedDuplicates([]); setAcknowledged(false); setError("");
   }
@@ -337,10 +350,10 @@ export default function BudgetDataTransfer(props: Props) {
         if (hasUnmappedTransfer) throw new Error("Map a destination account for every transfer before importing.");
         if (mappedPreview.errors.length && !acknowledged) throw new Error("Review invalid rows before importing.");
         payload = prepared.backup;
-        resolved = mappedPreview.source === "ynab" ? "ynab" : "generic";
+        resolved = mappedPreview.source === "ynab" ? "ynab" : "csv";
       }
       const importPayload = { ...payload, source: resolved };
-      const fingerprintInput = `${fileFingerprint}\u0000${resolved}\u0000${JSON.stringify(mapping)}\u0000${JSON.stringify(accountMapping)}\u0000${JSON.stringify(categoryMapping)}\u0000${skipDuplicates}\u0000${includedDuplicates.join(",")}`;
+      const fingerprintInput = `${fileFingerprint}\u0000${resolved}\u0000${currency}\u0000${importLocale}\u0000${JSON.stringify(mapping)}\u0000${JSON.stringify(accountMapping)}\u0000${JSON.stringify(categoryMapping)}\u0000${JSON.stringify(paymentCategoryAccounts)}\u0000${skipDuplicates}\u0000${includedDuplicates.join(",")}`;
       const idempotencyKey = await fingerprint(fingerprintInput);
       const result = await props.client.rpc("restore_budget_backup", {
         p_backup: importPayload,
@@ -349,10 +362,11 @@ export default function BudgetDataTransfer(props: Props) {
       if (result.error) throw new Error(result.error.message);
       const details = result.data as { already_imported?: boolean; records?: number } | null;
       await props.onImported();
-      setNotice(details?.already_imported
+      const successMessage = details?.already_imported
         ? "This exact import was already applied; no records were duplicated."
-        : `Import complete. ${details?.records ?? "Budget"} records restored. Invalid rows were not imported.`);
+        : `Import complete. ${details?.records ?? "Budget"} records restored. Invalid rows were not imported.`;
       resetImport();
+      setNotice(successMessage);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "The import failed. No partial changes were applied.");
     } finally { setBusy(false); }
@@ -366,7 +380,11 @@ export default function BudgetDataTransfer(props: Props) {
     ...account,
     balance: accountBalance(account.id, balanceTransactions, balanceAccounts),
   }));
-  const month = mappedPreview?.records.at(-1)?.date.slice(0, 7) ?? new Date().toISOString().slice(0, 7);
+  const month = mappedPreview
+    ? [...mappedPreview.records.map(record => record.date.slice(0, 7)),
+      ...mappedPreview.assignments.map(assignment => assignment.month.slice(0, 7))].sort().at(-1)
+      ?? new Date().toISOString().slice(0, 7)
+    : new Date().toISOString().slice(0, 7);
   const cardMetrics = prepared.backup
     ? creditCardPaymentMetrics(month, prepared.backup.data.accounts, prepared.backup.data.categories,
       prepared.backup.data.assignments, prepared.backup.data.transactions, currency)
@@ -412,12 +430,23 @@ export default function BudgetDataTransfer(props: Props) {
         Backup or data files
         <input className={`${fieldClass} mt-1`} type="file" multiple accept=".json,.csv,.tsv,.txt,application/json,text/csv,text/tab-separated-values" disabled={busy} onChange={event => void onFilesChanged(event)} />
       </label>
+      {files.length > 0 && <ul className="max-w-xl space-y-1 text-xs text-slate-600 dark:text-slate-300" aria-label="Selected files">
+        {files.map((file, index) => <li key={`${file.name}-${index}`} className="break-all">{file.name} · {Math.ceil(file.size / 1024)} KB</li>)}
+      </ul>}
       <p className="text-xs text-slate-600 dark:text-slate-300">Maximum 20 MB total. YNAB imports need both the plan and register exports. CSV/TSV supports locale-specific dates and amounts.</p>
       <div className="flex flex-wrap items-end gap-3">
         <label className="block min-w-52 text-sm font-medium">
           Import currency
           <select className={`${fieldClass} mt-1`} value={currency} disabled={busy} onChange={event => { setCurrency(event.target.value); setAcknowledged(false); }}>
             {CURRENCIES.map(item => <option key={item.code} value={item.code}>{item.code} — {item.name}</option>)}
+          </select>
+        </label>
+        <label className="block min-w-52 text-sm font-medium">
+          Date and number format
+          <select className={`${fieldClass} mt-1`} value={importLocale} disabled={busy} onChange={event => {
+            setImportLocale(event.target.value); setAcknowledged(false);
+          }}>
+            {LOCALES.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
           </select>
         </label>
         <button type="button" className={actionClass} disabled={busy || !files.length} onClick={() => void previewFiles()}>{busy ? "Reading…" : "Validate and preview"}</button>
@@ -451,12 +480,13 @@ export default function BudgetDataTransfer(props: Props) {
           <p className="font-semibold">Currency: {nativeBackup.data.preferences?.default_currency ?? "PHP"}</p>
           {nativeBackup.data.accounts.map(account => <p key={account.id} className="text-sm">
             {account.name}: {account.type === "credit_card" || account.type === "loan"
-              ? `${formatCurrency(Math.abs(accountBalance(account.id, nativeBackup.data.transactions, nativeBackup.data.accounts)), account.currency_code ?? "PHP", props.preferences.locale)} ${accountBalance(account.id, nativeBackup.data.transactions, nativeBackup.data.accounts) > 0 ? "credit" : "owed"}`
-              : formatCurrency(accountBalance(account.id, nativeBackup.data.transactions, nativeBackup.data.accounts), account.currency_code ?? "PHP", props.preferences.locale)}
+              ? `${formatCurrency(Math.abs(accountBalance(account.id, nativeBackup.data.transactions, nativeBackup.data.accounts)), account.currency_code ?? "PHP", importLocale)} ${accountBalance(account.id, nativeBackup.data.transactions, nativeBackup.data.accounts) > 0 ? "credit" : "owed"}`
+              : formatCurrency(accountBalance(account.id, nativeBackup.data.transactions, nativeBackup.data.accounts), account.currency_code ?? "PHP", importLocale)}
           </p>)}
         </div>}
         {nativeCheck.errors.map((message, index) => <p key={index} className="text-sm text-red-700 dark:text-red-300">{message}</p>)}
         {nativeCheck.missingReferences.length > 0 && <p className="text-sm text-red-700 dark:text-red-300">Missing references: {nativeCheck.missingReferences.slice(0, 10).join(", ")}</p>}
+        {nativeCheck.possibleDuplicates.map((message, index) => <p key={index} className="text-sm text-amber-800 dark:text-amber-200">{message}</p>)}
         {nativeBackup && <><label className="flex items-start gap-2 text-sm">
           <input type="checkbox" checked={acknowledged} onChange={event => setAcknowledged(event.target.checked)} />
           <span>I reviewed the backup preview and authorize restoring it into my empty budget.</span>
@@ -513,6 +543,18 @@ export default function BudgetDataTransfer(props: Props) {
                 setAcknowledged(false);
               }} />
             </label>
+            {item.group.toLocaleLowerCase() === "credit card payments" && <label className="text-sm">
+              Linked credit-card account
+              <select className={`${fieldClass} mt-1`} value={paymentCategoryAccounts[item.key] ?? ""}
+                onChange={event => {
+                  setPaymentCategoryAccounts({ ...paymentCategoryAccounts, [item.key]: event.target.value });
+                  setAcknowledged(false);
+                }}>
+                <option value="">Match category and account names</option>
+                {sourceAccounts.filter(name => accountMapping[name]?.type === "credit_card").map(name =>
+                  <option key={name} value={name}>{accountMapping[name]?.name ?? name}</option>)}
+              </select>
+            </label>}
           </div>)}
         </fieldset>}
 
@@ -526,7 +568,7 @@ export default function BudgetDataTransfer(props: Props) {
               if (!event.target.checked && !skipDuplicates) setSkipDuplicates(true);
               setAcknowledged(false);
             }} />
-            <span>Include possible duplicate row {mappedPreview.records[index].source_row}: {mappedPreview.records[index].date} · {mappedPreview.records[index].payee} · {formatCurrency(mappedPreview.records[index].amount, currency, props.preferences.locale)}</span>
+            <span>Include possible duplicate row {mappedPreview.records[index].source_row}: {mappedPreview.records[index].date} · {mappedPreview.records[index].payee} · {formatCurrency(mappedPreview.records[index].amount, currency, importLocale)}</span>
           </label>)}
         </div>}
         {prepared.backup && <div className="space-y-2">
@@ -535,15 +577,39 @@ export default function BudgetDataTransfer(props: Props) {
           <ul className="grid gap-2 sm:grid-cols-2">
             {accountRows.map(account => <li key={account.id} className="rounded border border-slate-200 p-2 text-sm dark:border-slate-700">
               <span className="font-medium">{account.name}</span>: {account.type === "credit_card" || account.type === "loan"
-                ? `${formatCurrency(Math.abs(account.balance), currency, props.preferences.locale)} ${account.balance > 0 ? "credit" : "owed"}`
-                : formatCurrency(account.balance, currency, props.preferences.locale)}
+                ? `${formatCurrency(Math.abs(account.balance), currency, importLocale)} ${account.balance > 0 ? "credit" : "owed"}`
+                : formatCurrency(account.balance, currency, importLocale)}
             </li>)}
           </ul>
-          {cardMetrics.map(metric => <p key={metric.account_id} className="text-sm">Card reserve {formatCurrency(metric.reserved, currency, props.preferences.locale)} · owed {formatCurrency(metric.owed, currency, props.preferences.locale)}</p>)}
+          {cardMetrics.map(metric => <p key={metric.account_id} className="text-sm">
+            {prepared.backup?.data.accounts.find(account => account.id === metric.account_id)?.name ?? "Credit card"}:
+            {" "}reserve {formatCurrency(metric.reserved, currency, importLocale)} · owed {formatCurrency(metric.owed, currency, importLocale)}
+            {metric.unfunded ? ` · unfunded ${formatCurrency(metric.unfunded, currency, importLocale)}` : ""}
+            {metric.overpayment ? ` · overpayment ${formatCurrency(metric.overpayment, currency, importLocale)}` : ""}
+          </p>)}
           {mappedPreview.assignments.slice(0, 20).map((item, index) => <p key={`${item.month}-${item.group}-${item.category}-${index}`} className="text-sm">
-            {item.month.slice(0, 7)} · {item.group} / {item.category}: assigned {formatCurrency(item.amount, currency, props.preferences.locale)}
-            {item.activity !== null ? ` · source activity ${formatCurrency(item.activity, currency, props.preferences.locale)}` : ""}
-            {item.available !== null ? ` · source available ${formatCurrency(item.available, currency, props.preferences.locale)}` : ""}
+            {item.month.slice(0, 7)} · {item.group} / {item.category}: assigned {formatCurrency(item.amount, currency, importLocale)}
+            {item.activity !== null ? ` · source activity ${formatCurrency(item.activity, currency, importLocale)}` : ""}
+            {item.available !== null ? ` · source available ${formatCurrency(item.available, currency, importLocale)}` : ""}
+            {prepared.backup && (() => {
+              const category = prepared.backup.data.categories.find(value =>
+                value.name.toLocaleLowerCase() === item.category.toLocaleLowerCase()
+                && prepared.backup!.data.category_groups.find(group => group.id === value.group_id)?.name.toLocaleLowerCase() === item.group.toLocaleLowerCase());
+              if (!category) return "";
+              const end = `${item.month.slice(0, 7)}-31`;
+              const assigned = prepared.backup!.data.assignments
+                .filter(value => value.category_id === category.id && value.month <= end)
+                .reduce((total, value) => total + value.amount, 0);
+              const spent = prepared.backup!.data.transactions
+                .filter(value => value.category_id === category.id && value.kind === "expense" && value.date <= end)
+                .reduce((total, value) => total + Number(value.base_amount ?? value.amount), 0);
+              const calculated = category.credit_card_account_id
+                ? cardMetrics.find(metric => metric.category_id === category.id)?.reserved ?? assigned
+                : assigned - spent;
+              const difference = item.available !== null && item.available !== calculated
+                ? ` · difference ${formatCurrency(item.available - calculated, currency, importLocale)}` : "";
+              return ` · calculated available ${formatCurrency(calculated, currency, importLocale)}${difference}`;
+            })()}
           </p>)}
         </div>}
         {skipInvalidAcknowledgement && <label className="flex items-start gap-2 text-sm">
