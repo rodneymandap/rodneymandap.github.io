@@ -488,6 +488,7 @@ test("mobile Plan actions preserve the month, dismiss, and open management and c
   fireEvent.click(within(appbar).getByRole("button", { name: "Manage plan" }));
   const manage = screen.getByRole("dialog", { name: "Manage plan" });
   expect(within(manage).getByText("🛒 Food")).toBeInTheDocument();
+  expect(within(manage).getByRole("button", { name: "Edit target for 🛒 Food" })).toHaveTextContent("25.00");
   expect(within(manage).getByText(/Monthly targets:/)).toHaveTextContent("25.00");
   fireEvent.click(within(manage).getByRole("button", { name: "‹ Plan" }));
   expect(actions).toHaveFocus();
@@ -498,6 +499,13 @@ test("mobile Plan actions preserve the month, dismiss, and open management and c
   expect(within(create).getByLabelText("Group name")).toHaveFocus();
   fireEvent.click(within(create).getByRole("button", { name: "Cancel" }));
   expect(actions).toHaveFocus();
+});
+
+test("mobile Plan actions are unavailable before sign-in", async () => {
+  session = null;
+  render(<BudgetApp redesign />);
+  await screen.findByRole("heading", { name: "Sign in" });
+  expect(screen.queryByRole("button", { name: "Plan actions" })).not.toBeInTheDocument();
 });
 
 test("mobile ordering saves expected IDs, supports empty groups and reports conflicts", async () => {
