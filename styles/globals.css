@@ -399,7 +399,7 @@ progress[value]::-moz-progress-bar {
     right: 18px;
     bottom: 12px;
     display: grid;
-    grid-template-columns: repeat(5, 1fr);
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     height: 82px;
     align-items: end;
     border: 1px solid #515680;
@@ -412,17 +412,36 @@ progress[value]::-moz-progress-bar {
   .budget-mobile-bottom button {
     display: grid;
     height: 80px;
+    min-width: 0;
     place-items: center;
     align-content: center;
     gap: 4px;
     border: 0;
+    border-radius: 999px;
     background: transparent;
     color: #edf1ff;
-    font-size: 12px;
+    font-size: clamp(10px, 3.2vw, 12px);
+    line-height: 1.1;
   }
 
   .budget-mobile-bottom button.active {
     color: white;
+    font-weight: 700;
+  }
+
+  .budget-mobile-bottom button.active .budget-mobile-nav-icon {
+    background: var(--budget-blue);
+    color: var(--budget-canvas);
+  }
+
+  .budget-mobile-bottom button:focus-visible {
+    outline: 2px solid white;
+    outline-offset: -4px;
+  }
+
+  .budget-mobile-bottom button > span:last-child {
+    max-width: 100%;
+    overflow-wrap: anywhere;
   }
 
   .budget-mobile-nav-icon {
