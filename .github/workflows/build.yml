@@ -10,18 +10,6 @@ jobs:
   ci:
     name: CI
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_HOST_AUTH_METHOD: trust
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
     steps:
       - uses: actions/checkout@v4
         with:
@@ -34,33 +22,11 @@ jobs:
       - name: Install dependencies
         run: yarn install --frozen-lockfile
 
-      - name: Check database migration exports
-        run: |
-          yarn db:generate
-          if [ -n "$(git status --porcelain -- drizzle supabase/migrations)" ]; then
-            echo "Database schema changes must include generated migrations and exports."
-            git status --short -- drizzle supabase/migrations
-            exit 1
-          fi
-          yarn db:check
-
-      - name: Test historical exchange rate migration
-        run: bash scripts/test-historical-exchange-migration.sh
-        env:
-          DATABASE_URL: postgresql://postgres@localhost:5432/postgres
-
-      - name: Test MCP authorization and write contracts
-        run: |
-          createdb -h localhost -U postgres mcp_contract
-          psql postgresql://postgres@localhost:5432/mcp_contract -X -v ON_ERROR_STOP=1 -f __tests__/sql/mcp-rls.sql
-
-      - name: Test budget backup restore safety
-        run: |
-          createdb -h localhost -U postgres budget_backup_contract
-          psql postgresql://postgres@localhost:5432/budget_backup_contract -X -v ON_ERROR_STOP=1 -f __tests__/sql/budget-backup.sql
-
       - name: Code lint
         run: yarn lint
 
       - name: Test and coverage
         run: yarn jest --coverage
+
+      - name: Production build
+        run: yarn build

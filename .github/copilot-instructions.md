@@ -2,7 +2,7 @@
 
 ## Project Overview
 - This is a Next.js project (React-based, SSR/SSG support) using TypeScript and Tailwind CSS.
-- Main UI code is in `pages/` (for routes) and `components/` (for reusable UI logic).
+- Main UI code is in `pages/index.tsx` (portfolio landing page).
 - API endpoints are in `pages/api/` and follow Next.js API route conventions.
 - Styling is handled via Tailwind CSS (`tailwind.config.js`, `postcss.config.js`, and `styles/`).
 
@@ -11,7 +11,7 @@
 - Use functional React components and hooks (e.g., `useState`, `useEffect`).
 - Data and config objects (e.g., skills, projects) are defined as typed arrays/objects at the top of files.
 - API route handlers use `NextApiRequest` and `NextApiResponse` types from `next`.
-- Navigation and layout are handled in `components/navigation.js` and `pages/_app.tsx`.
+- Navigation is implemented in `pages/index.tsx`; shared application setup is in `pages/_app.tsx`.
 - Use Tailwind utility classes for all styling; avoid inline styles and CSS modules unless necessary.
 
 ## Developer Workflows
@@ -30,7 +30,7 @@
 ## Examples
 - See `pages/index.tsx` for main page structure, data-driven rendering, and component usage.
 - See `pages/api/hello.ts` for a minimal API route example.
-- See `components/email-template.ts` for a typed, reusable component.
+- See `pages/api/contact.ts` and `lib/logger.ts` for server-side code.
 
 ## Special Notes
 - Keep all code and config cross-platform (no OS-specific logic).
