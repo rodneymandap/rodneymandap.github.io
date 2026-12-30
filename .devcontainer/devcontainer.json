@@ -43,7 +43,7 @@
   "waitFor": "postCreateCommand",
 
   // Use 'forwardPorts' to make a list of ports inside the container available locally
-  "forwardPorts": [3000, 5000, 54321, 54323],
+  "forwardPorts": [3000, 5000],
   
   // Port attributes - configure labels and protocols for forwarded ports
   "portsAttributes": {
@@ -53,14 +53,6 @@
     },
     "5000": {
       "label": "Production Server",
-      "onAutoForward": "ignore"
-    },
-    "54321": {
-      "label": "Local Supabase API",
-      "onAutoForward": "ignore"
-    },
-    "54323": {
-      "label": "Local Supabase Studio",
       "onAutoForward": "ignore"
     }
   },
@@ -75,9 +67,6 @@
   "features": {
     "ghcr.io/devcontainers/features/git:1": {
       "version": "latest"
-    },
-    "ghcr.io/devcontainers/features/docker-in-docker:2": {
-      "moby": true
     }
   },
 

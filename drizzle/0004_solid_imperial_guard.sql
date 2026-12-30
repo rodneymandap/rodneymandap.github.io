@@ -1,2 +1,0 @@
-ALTER TABLE "budget_transactions" DROP CONSTRAINT "budget_transactions_description_check";--> statement-breakpoint
-ALTER TABLE "budget_transactions" ADD CONSTRAINT "budget_transactions_description_check" CHECK (length(trim("budget_transactions"."description")) <= 200);
